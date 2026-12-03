@@ -108,9 +108,13 @@ public class InboxMenu extends InventoryMenu<InboxMenu> {
         for (Mail mail : database().getMails(owner, TriState.NOT_SET, page).stream().sorted().toList().reversed()) {
             clickRegistry.setItem(slot, createMailItem(mail), (_, clickType) -> {
                 if (clickType.isShiftClick() && clickType.isLeftClick() && mail.getAttachmentsInternal().stream().anyMatch(a -> !a.opened() && !a.isExpired())) {
-                    mail.getAttachmentsInternal().stream().filter(a -> !a.opened() && !a.isExpired()).forEach(a -> a.open(viewer));
+                    mail.getAttachmentsInternal().stream().filter(a -> !a.opened() && !a.isExpired()).forEach(a -> {
+                        a.open(viewer);
+                        database().updateMailAttachment(mail, a);
+                    });
+
                     refresh();
-                } else if(clickType.isLeftClick()) {
+                } else if (clickType.isLeftClick()) {
                     openMenu(new MailViewerMenu(viewer, owner, mail, true));
                 } else if (clickType.isRightClick() && mail.getAttachmentsInternal().stream().allMatch(a -> a.opened() || a.isExpired())) {
                     if (clickType.isShiftClick()) {
@@ -146,7 +150,7 @@ public class InboxMenu extends InventoryMenu<InboxMenu> {
             }
             List<Component> lore = messages().mailMenuMailLore
                     .replaceAll("\\{sender}", Matcher.quoteReplacement(mail.getSender().name()))
-                   .replaceAll("\\{time}", Matcher.quoteReplacement(DateUtils.format(mail.getSentTime())))
+                    .replaceAll("\\{time}", Matcher.quoteReplacement(DateUtils.format(mail.getSentTime())))
                     .replaceAll("\\{attachments}", Matcher.quoteReplacement(mail.attachments().size() + " (" + messages().unreceived + " " + mail.getAttachmentsInternal().stream().filter(a -> !a.opened() && !a.isExpired()).count() + ")"))
                     .replaceAll("\\{read}", Matcher.quoteReplacement(mail.isRead() ? messages().read : messages().unread))
                     .transform(s -> Stream.of(s.split("\n")))

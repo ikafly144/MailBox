@@ -18,7 +18,7 @@ public class OfflinePlayerDeserializer implements JsonDeserializer<OfflinePlayer
         } catch (IllegalArgumentException exception) {
             throw new JsonParseException("Invalid UUID format: " + json.getAsString(), exception);
         }
-        return Optional.of(Bukkit.getOfflinePlayer(uuid)).filter(OfflinePlayer::hasPlayedBefore).orElseThrow();
+        return Optional.of(Bukkit.getOfflinePlayer(uuid)).filter(o -> o.hasPlayedBefore() || o.isOnline()).orElseThrow();
     }
 
     @Override
