@@ -8,7 +8,8 @@ import org.bukkit.event.HandlerList;
 import java.util.Objects;
 
 /**
- * Fired after a pending Cash on Delivery (COD) mail expires and is processed for return.
+ * Fired after a pending Cash on Delivery (COD) mail expires and is processed
+ * for return.
  */
 public class MailCodExpireEvent extends Event {
 

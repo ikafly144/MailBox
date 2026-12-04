@@ -24,17 +24,16 @@ public final class PluginMailUser implements PluginUser {
             String name,
             @KeyPattern.Namespace String namespace,
             @Nullable Plugin plugin,
-            @Nullable String skinId
-    ) {
-        return new PluginMailUser(uuid, name, namespace.toLowerCase(Locale.ROOT), plugin, MailUser.sanitizeName(name), skinId);
+            @Nullable String skinId) {
+        return new PluginMailUser(uuid, name, namespace.toLowerCase(Locale.ROOT), plugin, MailUser.sanitizeName(name),
+                skinId);
     }
 
     @SuppressWarnings("PatternValidation")
     public static PluginMailUser createPlugin(
             String name,
             Plugin plugin,
-            @Nullable String skinId
-    ) {
+            @Nullable String skinId) {
         return createPlugin(UUID.randomUUID(), name, plugin.namespace(), plugin, skinId);
     }
 
@@ -53,8 +52,7 @@ public final class PluginMailUser implements PluginUser {
             @KeyPattern.Namespace String namespace,
             @Nullable Plugin plugin,
             @KeyPattern.Value String keyValue,
-            @Nullable String skinId
-    ) {
+            @Nullable String skinId) {
         this.uuid = Objects.requireNonNull(uuid, "uuid");
         this.name = Objects.requireNonNull(name, "name");
         this.namespace = Objects.requireNonNull(namespace, "namespace");
@@ -107,8 +105,10 @@ public final class PluginMailUser implements PluginUser {
 
     @Override
     public boolean equals(@Nullable Object o) {
-        if (this == o) return true;
-        if (!(o instanceof MailUser other)) return false;
+        if (this == o)
+            return true;
+        if (!(o instanceof MailUser other))
+            return false;
         return uuid.equals(other.id());
     }
 

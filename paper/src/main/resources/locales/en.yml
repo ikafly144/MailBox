@@ -25,8 +25,8 @@ attachment-lore: |-
 read: <green>Read</green>
 unread: <red>Unread</red>
 content: Content
-content-info: 'Content: <bold><length> letters</bold>'
-subject-value: 'Subject: <bold><subject></bold>'
+content-info: "Content: <bold><length> letters</bold>"
+subject-value: "Subject: <bold><subject></bold>"
 set-subject: Set Subject
 set-content: Set Content
 attachment-append-item: <gray>Append Item</gray>
@@ -35,7 +35,7 @@ set-attachment: Set Attachment
 send: Send
 create-mail-success: <green>Mail created successfully</green>
 create-mail-error: <red>Mail creation failed</red>
-sender-value: 'Sender: <bold><sender></bold>'
+sender-value: "Sender: <bold><sender></bold>"
 set-sender: Set Sender
 next-page: Next Page
 previous-page: Previous Page
@@ -86,14 +86,14 @@ no-value: <gray>No Value</gray>
 mail-box-full: <red>Receiver's mail box is full</red>
 deposit: Deposit {value}
 set-name: Set Name
-name-value: '<gray>Name: <bold><yellow><name></yellow></bold></gray>'
-command-value: '<gray>Command: <bold><yellow><command></yellow></bold></gray>'
+name-value: "<gray>Name: <bold><yellow><name></yellow></bold></gray>"
+command-value: "<gray>Command: <bold><yellow><command></yellow></bold></gray>"
 set-command: Set Command
 append: Append
 attachment-append-vault: Append {currency}
 display-item: Display Item
 set-expiration: Set Expiration
-expiration-value: '<gray>Expiration: <bold><yellow><expiration></yellow></bold></gray>'
+expiration-value: "<gray>Expiration: <bold><yellow><expiration></yellow></bold></gray>"
 close-button: Close
 attachment-command-error: <red>Error while setting command attachment, please check your command</red>
 submit-button: Submit
@@ -114,15 +114,15 @@ reload-success: <green>Configuration reloaded successfully</green>
 how-to-open-mail: <gray>Use <command> or press <yellow><key:key.quickActions></yellow> to open your mail box.</gray>
 send-template-success: Sent <template> to <count> players.
 not-enough-money: <red>You don't have <missing_amount> <currency> to perform this action</red>
-mail-price-info: '<gray>Mail Price: <yellow><price> <currency></yellow></gray>'
-attachment-price-info: '<gray>Attachment Price: <yellow><price> <currency> × <count></yellow></gray>'
-total-price-info: '<gray>Total Price: <yellow><price> <currency></yellow></gray>'
+mail-price-info: "<gray>Mail Price: <yellow><price> <currency></yellow></gray>"
+attachment-price-info: "<gray>Attachment Price: <yellow><price> <currency> × <count></yellow></gray>"
+total-price-info: "<gray>Total Price: <yellow><price> <currency></yellow></gray>"
 inbox-owner: <dark_gray>{owner}'s inbox</dark_gray>
 template-already-exists: <red>A template with the name <template> already exists</red>
 not-enough-attachment-content: <red>You don't have some contents of attachments.</red>
-template-attachment-list: 'Attachments of <template>:<br><attachments>'
+template-attachment-list: "Attachments of <template>:<br><attachments>"
 template-no-attachments: <template> has no attachments
-invalid-attachment-index: '<red>Invalid attachment index: <index></red>'
+invalid-attachment-index: "<red>Invalid attachment index: <index></red>"
 template-attachment-add-success: Added attachment <attachment> to <template>
 template-attachment-delete-success: Deleted attachment <attachment> from <template>
 template-create-success: Created template <template>
@@ -132,11 +132,11 @@ template-edit-content-success: Edited content of template <template>
 template-edit-sender-success: Edited sender of template <template> to <sender>
 delete-mail-confirm-title: <red>Confirm</red><white> Deletion</white>
 delete-mail-confirm-content: <gray>Are you sure you want to delete mail <mail_title>?</gray>
-attachment-cannot-open: '<red>You cannot open attachment <attachment>, reason: <reason></red>'
+attachment-cannot-open: "<red>You cannot open attachment <attachment>, reason: <reason></red>"
 attachment-expired: <red>Expired</red>
 attachment-already-received: <red>Already received</red>
 attachment-append-message: <gray>Append Message</gray>
-inbox-summary: '<gray>Total: <white><total></white> | Unread: <yellow><unread></yellow> | Page: <white><page>/<total_pages></white></gray>'
+inbox-summary: "<gray>Total: <white><total></white> | Unread: <yellow><unread></yellow> | Page: <white><page>/<total_pages></white></gray>"
 inbox-empty: <gray>No mails found.</gray>
 inbox-search-label: Search (subject, content, sender)
 inbox-filter-label: Filter
@@ -149,7 +149,7 @@ inbox-compose-button: Compose Mail
 inbox-bulk-select-button: Bulk Select
 inbox-back-to-browse-button: Back to Browse
 inbox-select-mode-title: <red>Bulk</red> <white>Select</white> (<count> selected) page {page}/{total_pages}
-inbox-selection-summary: '<gray>Selected across pages: <yellow><count></yellow></gray>'
+inbox-selection-summary: "<gray>Selected across pages: <yellow><count></yellow></gray>"
 inbox-select-all-page-button: Select Page
 inbox-clear-selection-button: Clear Selection
 inbox-bulk-mark-read-button: Mark Read
@@ -157,14 +157,14 @@ inbox-bulk-claim-button: Claim Attachments
 inbox-bulk-delete-button: Delete Selected
 inbox-bulk-none-selected: <red>Please select at least one mail first.</red>
 inbox-bulk-mark-read-result: <green>Marked <count> mail(s) as read.</green>
-inbox-bulk-claim-result: '<green>Claimed <claimed> attachment(s) across <mails> mail(s) (skipped: <skipped>).</green>'
+inbox-bulk-claim-result: "<green>Claimed <claimed> attachment(s) across <mails> mail(s) (skipped: <skipped>).</green>"
 inbox-bulk-delete-confirm-title: <red>Confirm Bulk Deletion</red>
 inbox-bulk-delete-confirm-content: <gray>Delete <yellow><count></yellow> selected mail(s)?<br>Mails with unclaimed, unexpired attachments will be skipped automatically.</gray>
 inbox-bulk-delete-result: <green>Deleted <deleted> mail(s) (skipped <skipped> with unclaimed attachments).</green>
 back-button: Back
 back-to-inbox-button: Back to Inbox
 claim-all-button: Claim All Attachments
-claim-attachment-button: 'Claim: <attachment>'
+claim-attachment-button: "Claim: <attachment>"
 reply-button: Reply
 mark-unread-button: Mark Unread
 delete-has-unclaimed-warning: <red>Claim or expire all attachments before deleting this mail.</red>
@@ -177,32 +177,32 @@ compose-attachment-limit-error: <red>Attachment limit reached.</red>
 compose-message-label: Message
 compose-set-icon-button: Pick Icon (Click Item)
 compose-add-attachment-button: Add Attachment
-compose-remove-attachment-button: 'Remove: <name>'
-compose-set-expiration-button: 'Expiration: <name>'
+compose-remove-attachment-button: "Remove: <name>"
+compose-set-expiration-button: "Expiration: <name>"
 compose-pick-icon-hint: <gray>Click an item in your inventory to use it as the icon.</gray>
 ui-error-generic: <red>An error occurred while loading the menu. Check console for details.</red>
 inbox-filter-cod-pending: COD (Unpaid)
-cod-badge-pending: '[COD: <price>]'
-cod-badge-paid: '[COD Paid]'
-cod-badge-rejected: '[COD Rejected]'
-cod-badge-expired: '[COD Expired]'
+cod-badge-pending: "[COD: <price>]"
+cod-badge-paid: "[COD Paid]"
+cod-badge-rejected: "[COD Rejected]"
+cod-badge-expired: "[COD Expired]"
 cod-status-pending: <gold>Awaiting Payment</gold>
 cod-status-paid: <green>Paid</green>
 cod-status-rejected: <gray>Rejected</gray>
 cod-status-expired: <red>Expired</red>
 cod-attachment-locked: <gold>Pay COD to claim</gold>
 cod-attachment-returned: <gray>Returned to sender</gray>
-cod-tooltip-line: '<gold>COD: <white><price></white> | Status: <status> | Expires: <white><expires></white></gold>'
+cod-tooltip-line: "<gold>COD: <white><price></white> | Status: <status> | Expires: <white><expires></white></gold>"
 compose-cod-price-label: COD Amount (0 or blank = disabled)
-compose-cod-fee-info: '<gray>COD Send Fee: <yellow><fee></yellow></gray>'
-compose-cod-tax-info: '<gray>COD Sales Tax: <yellow><tax>%</yellow></gray>'
+compose-cod-fee-info: "<gray>COD Send Fee: <yellow><fee></yellow></gray>"
+compose-cod-tax-info: "<gray>COD Sales Tax: <yellow><tax>%</yellow></gray>"
 compose-invalid-cod-price: <red>Please enter 0 or a positive number for the COD amount.</red>
 compose-cod-price-range-error: <red>COD amount must be between <min> and <max>.</red>
 compose-cod-price-min-error: <red>COD amount must be at least <min>.</red>
 compose-cod-requires-attachment-error: <red>COD mail requires at least one attachment.</red>
 compose-cod-vault-attachment-forbidden: <red>COD mail cannot contain currency attachments.</red>
 cod-disabled-error: <red>Cash on Delivery is currently disabled.</red>
-cod-detail-banner: '<gold>Cash on Delivery</gold> | Amount: <yellow><price></yellow> | Status: <status> | Deadline: <white><expires></white>'
+cod-detail-banner: "<gold>Cash on Delivery</gold> | Amount: <yellow><price></yellow> | Status: <status> | Deadline: <white><expires></white>"
 cod-pay-button: <gold>Pay COD (<price>)</gold>
 cod-pay-confirm-title: <gold>Confirm COD Payment</gold>
 cod-pay-confirm-content: <gray>Pay <yellow><price></yellow> to unlock attachments in <white><mail_title></white>?</gray>
@@ -213,14 +213,14 @@ cod-reject-confirm-content: <gray>Reject <white><mail_title></white> and return 
 cod-reject-success: <yellow>Rejected COD mail and returned attachments to the sender.</yellow>
 delete-cod-pending-warning: <red>Pay or reject this COD mail before deleting it.</red>
 pending-cod-mail: <gold>You have <count> unpaid COD mail(s) awaiting action.</gold>
-cod-payout-mail-subject: '[COD Payout] <subject>'
-cod-payout-mail-content: '<gray>Player <white><buyer></white> paid COD for <white><subject></white>.<br>Price: <yellow><price></yellow> | Tax: <yellow><tax></yellow> | Payout: <green><net></green></gray>'
-cod-return-rejected-mail-subject: '[COD Returned] <subject>'
-cod-return-rejected-mail-content: '<gray>Player <white><receiver></white> rejected your COD mail <white><subject></white> (<yellow><price></yellow>).<br>Attached items have been returned.</gray>'
-cod-return-expired-mail-subject: '[COD Expired] <subject>'
-cod-return-expired-mail-content: '<gray>Your COD mail <white><subject></white> (<yellow><price></yellow>) to <white><receiver></white> expired.<br>Attached items have been returned.</gray>'
+cod-payout-mail-subject: "[COD Payout] <subject>"
+cod-payout-mail-content: "<gray>Player <white><buyer></white> paid COD for <white><subject></white>.<br>Price: <yellow><price></yellow> | Tax: <yellow><tax></yellow> | Payout: <green><net></green></gray>"
+cod-return-rejected-mail-subject: "[COD Returned] <subject>"
+cod-return-rejected-mail-content: "<gray>Player <white><receiver></white> rejected your COD mail <white><subject></white> (<yellow><price></yellow>).<br>Attached items have been returned.</gray>"
+cod-return-expired-mail-subject: "[COD Expired] <subject>"
+cod-return-expired-mail-content: "<gray>Your COD mail <white><subject></white> (<yellow><price></yellow>) to <white><receiver></white> expired.<br>Attached items have been returned.</gray>"
 template-cod-price: COD Price
 set-template-cod-price: Set COD Price (0 = disabled)
 template-edit-cod-success: Edited COD price of template <template> to <price>
 template-cod-vault-forbidden: <red>Cannot combine COD price with currency attachments in a template.</red>
-template-cod-lore-line: '<gray>COD Price: <gold><price></gold>'
+template-cod-lore-line: "<gray>COD Price: <gold><price></gold>"

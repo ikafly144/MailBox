@@ -10,7 +10,9 @@ import org.jspecify.annotations.Nullable;
 public non-sealed interface PluginUser extends MailUser, Namespaced {
 
     /**
-     * @return the owning plugin if currently loaded on the server, or {@code null} if offline/unloaded
+     * @return the owning plugin if currently loaded on the server, or {@code null}
+     *         if offline/unloaded
      */
-    @Nullable Plugin plugin();
+    @Nullable
+    Plugin plugin();
 }

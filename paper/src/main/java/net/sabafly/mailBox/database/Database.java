@@ -35,9 +35,11 @@ public interface Database {
 
     <U extends MailUser> U getOrCreateUser(U user);
 
-    @Nullable <U extends MailUser> U getUser(@Nullable UUID uuid);
+    @Nullable
+    <U extends MailUser> U getUser(@Nullable UUID uuid);
 
-    @Nullable <U extends MailUser> U getUserByAddress(Key address);
+    @Nullable
+    <U extends MailUser> U getUserByAddress(Key address);
 
     boolean isUserExists(UUID uuid);
 
@@ -146,8 +148,7 @@ public interface Database {
             CodStatus expectedStatus,
             CodStatus newStatus,
             @Nullable LocalDateTime paidAt,
-            @Nullable LocalDateTime requireNotExpiredAt
-    );
+            @Nullable LocalDateTime requireNotExpiredAt);
 
     void resetMailAttachmentsReceiveTime(UUID mailId, LocalDateTime receiveTime);
 

@@ -32,92 +32,91 @@ import static net.sabafly.mailBox.MailBox.messages;
 @NullMarked
 public class CommandAttachmentDialogScreen extends DialogScreen {
 
-    private final Consumer<CommandAttachment> onCreate;
-    private String name = "";
-    private String command = "";
-    private ItemStack icon = ItemType.COMMAND_BLOCK.createItemStack();
-    private @Nullable Component errorBanner;
+        private final Consumer<CommandAttachment> onCreate;
+        private String name = "";
+        private String command = "";
+        private ItemStack icon = ItemType.COMMAND_BLOCK.createItemStack();
+        private @Nullable Component errorBanner;
 
-    public CommandAttachmentDialogScreen(
-            Player viewer,
-            ScreenNavigator navigator,
-            Consumer<CommandAttachment> onCreate
-    ) {
-        super(viewer, navigator);
-        this.onCreate = Objects.requireNonNull(onCreate, "onCreate");
-    }
-
-    @Override
-    protected CompletableFuture<Dialog> buildDialog() {
-        Messages msg = messages();
-        List<DialogBody> body = new ArrayList<>();
-        if (errorBanner != null) {
-            body.add(DialogBody.plainMessage(errorBanner, 320));
+        public CommandAttachmentDialogScreen(
+                        Player viewer,
+                        ScreenNavigator navigator,
+                        Consumer<CommandAttachment> onCreate) {
+                super(viewer, navigator);
+                this.onCreate = Objects.requireNonNull(onCreate, "onCreate");
         }
-        body.add(DialogBody.item(icon)
-                .description(DialogBody.plainMessage(miniMessage().deserialize(msg.displayItem), 260))
-                .showTooltip(true)
-                .build());
 
-        List<DialogInput> inputs = List.of(
-                DialogInput.text("name", miniMessage().deserialize(msg.setName))
-                        .initial(name)
-                        .maxLength(50)
-                        .width(260)
-                        .build(),
-                DialogInput.text("command", miniMessage().deserialize(msg.setCommand))
-                        .initial(command)
-                        .maxLength(2000)
-                        .width(260)
-                        .build()
-        );
+        @Override
+        protected CompletableFuture<Dialog> buildDialog() {
+                Messages msg = messages();
+                List<DialogBody> body = new ArrayList<>();
+                if (errorBanner != null) {
+                        body.add(DialogBody.plainMessage(errorBanner, 320));
+                }
+                body.add(DialogBody.item(icon)
+                                .description(DialogBody.plainMessage(miniMessage().deserialize(msg.displayItem), 260))
+                                .showTooltip(true)
+                                .build());
 
-        var buttons = List.of(
-                DialogBuilderHelper.button(
-                        miniMessage().deserialize(msg.composeSetIconButton),
-                        DialogBuilderHelper.DEFAULT_TWO_COL_WIDTH,
-                        (response, _) -> {
-                            name = Objects.requireNonNullElse(response.getText("name"), "").trim();
-                            command = Objects.requireNonNullElse(response.getText("command"), "").trim();
-                            navigator.push(ItemPickerScreen.forIcon(
-                                    viewer,
-                                    navigator,
-                                    miniMessage().deserialize(msg.displayItem),
-                                    icon,
-                                    picked -> this.icon = picked
-                            ));
-                        }
-                ),
-                DialogBuilderHelper.button(
-                        miniMessage().deserialize(msg.composeAddAttachmentButton),
-                        DialogBuilderHelper.DEFAULT_TWO_COL_WIDTH,
-                        (response, _) -> {
-                            name = Objects.requireNonNullElse(response.getText("name"), "").trim();
-                            command = Objects.requireNonNullElse(response.getText("command"), "").trim();
-                            if (name.isBlank() || command.isBlank()) {
-                                errorBanner = miniMessage().deserialize(msg.attachmentCommandError);
-                                refresh();
-                                return;
-                            }
-                            onCreate.accept(new CommandAttachment(name, false, icon.clone(), null, Duration.ZERO, command));
-                            navigator.pop();
-                        }
-                )
-        );
+                List<DialogInput> inputs = List.of(
+                                DialogInput.text("name", miniMessage().deserialize(msg.setName))
+                                                .initial(name)
+                                                .maxLength(50)
+                                                .width(260)
+                                                .build(),
+                                DialogInput.text("command", miniMessage().deserialize(msg.setCommand))
+                                                .initial(command)
+                                                .maxLength(2000)
+                                                .width(260)
+                                                .build());
 
-        Dialog dialog = Dialog.create(factory -> factory.empty()
-                .base(DialogBase.builder(miniMessage().deserialize(msg.attachmentAppendCommand))
-                        .canCloseWithEscape(false)
-                        .body(body)
-                        .inputs(inputs)
-                        .build())
-                .type(DialogType.multiAction(buttons)
-                        .columns(2)
-                        .exitAction(DialogBuilderHelper.button(
-                                miniMessage().deserialize(msg.cancelButton),
-                                (_, _) -> navigator.pop()
-                        ))
-                        .build()));
-        return CompletableFuture.completedFuture(dialog);
-    }
+                var buttons = List.of(
+                                DialogBuilderHelper.button(
+                                                miniMessage().deserialize(msg.composeSetIconButton),
+                                                DialogBuilderHelper.DEFAULT_TWO_COL_WIDTH,
+                                                (response, _) -> {
+                                                        name = Objects.requireNonNullElse(response.getText("name"), "")
+                                                                        .trim();
+                                                        command = Objects.requireNonNullElse(
+                                                                        response.getText("command"), "").trim();
+                                                        navigator.push(ItemPickerScreen.forIcon(
+                                                                        viewer,
+                                                                        navigator,
+                                                                        miniMessage().deserialize(msg.displayItem),
+                                                                        icon,
+                                                                        picked -> this.icon = picked));
+                                                }),
+                                DialogBuilderHelper.button(
+                                                miniMessage().deserialize(msg.composeAddAttachmentButton),
+                                                DialogBuilderHelper.DEFAULT_TWO_COL_WIDTH,
+                                                (response, _) -> {
+                                                        name = Objects.requireNonNullElse(response.getText("name"), "")
+                                                                        .trim();
+                                                        command = Objects.requireNonNullElse(
+                                                                        response.getText("command"), "").trim();
+                                                        if (name.isBlank() || command.isBlank()) {
+                                                                errorBanner = miniMessage().deserialize(
+                                                                                msg.attachmentCommandError);
+                                                                refresh();
+                                                                return;
+                                                        }
+                                                        onCreate.accept(new CommandAttachment(name, false, icon.clone(),
+                                                                        null, Duration.ZERO, command));
+                                                        navigator.pop();
+                                                }));
+
+                Dialog dialog = Dialog.create(factory -> factory.empty()
+                                .base(DialogBase.builder(miniMessage().deserialize(msg.attachmentAppendCommand))
+                                                .canCloseWithEscape(false)
+                                                .body(body)
+                                                .inputs(inputs)
+                                                .build())
+                                .type(DialogType.multiAction(buttons)
+                                                .columns(2)
+                                                .exitAction(DialogBuilderHelper.button(
+                                                                miniMessage().deserialize(msg.cancelButton),
+                                                                (_, _) -> navigator.pop()))
+                                                .build()));
+                return CompletableFuture.completedFuture(dialog);
+        }
 }

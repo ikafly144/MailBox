@@ -28,8 +28,7 @@ public class CommandAttachment extends BaseAttachment<CommandAttachment, Command
             ItemStack previewItem,
             @Nullable LocalDateTime receivedTime,
             @Nullable Duration expireDuration,
-            String command
-    ) {
+            String command) {
         super(name, AttachmentType.COMMAND, opened, previewItem, receivedTime, expireDuration);
         this.command = new CommandContent(command);
     }
@@ -41,8 +40,7 @@ public class CommandAttachment extends BaseAttachment<CommandAttachment, Command
             ItemStack previewItem,
             @Nullable LocalDateTime receivedTime,
             @Nullable Duration expireDuration,
-            String command
-    ) {
+            String command) {
         super(id, name, AttachmentType.COMMAND, received, previewItem, receivedTime, expireDuration);
         this.command = new CommandContent(command);
     }
@@ -51,8 +49,7 @@ public class CommandAttachment extends BaseAttachment<CommandAttachment, Command
     public void apply(Player player) {
         Bukkit.dispatchCommand(
                 Bukkit.getConsoleSender(),
-                content().value().replaceAll("\\{player}", Matcher.quoteReplacement(player.getName()))
-        );
+                content().value().replaceAll("\\{player}", Matcher.quoteReplacement(player.getName())));
     }
 
     @Override
@@ -77,9 +74,9 @@ public class CommandAttachment extends BaseAttachment<CommandAttachment, Command
             byte[] data,
             ItemStack previewItem,
             @Nullable LocalDateTime receivedTime,
-            @Nullable Duration expireDuration
-    ) {
-        return new CommandAttachment(id, name, received, previewItem, receivedTime, expireDuration, new String(data, StandardCharsets.UTF_8));
+            @Nullable Duration expireDuration) {
+        return new CommandAttachment(id, name, received, previewItem, receivedTime, expireDuration,
+                new String(data, StandardCharsets.UTF_8));
     }
 
     @Override
@@ -90,8 +87,7 @@ public class CommandAttachment extends BaseAttachment<CommandAttachment, Command
                 getPreviewItem().clone(),
                 LocalDateTime.now(),
                 defaultExpiration(expireDuration()),
-                content().value()
-        );
+                content().value());
     }
 
     @Override
@@ -102,8 +98,7 @@ public class CommandAttachment extends BaseAttachment<CommandAttachment, Command
                 getPreviewItem().clone(),
                 null,
                 expireDuration(),
-                content().value()
-        );
+                content().value());
     }
 
     @Override

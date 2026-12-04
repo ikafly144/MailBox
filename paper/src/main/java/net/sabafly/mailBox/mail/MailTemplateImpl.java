@@ -59,8 +59,7 @@ public class MailTemplateImpl implements Comparable<MailTemplateImpl>, MailTempl
                 template.endTime,
                 template.interval,
                 template.permission,
-                template.codPrice
-        );
+                template.codPrice);
     }
 
     public MailTemplateImpl(
@@ -73,8 +72,7 @@ public class MailTemplateImpl implements Comparable<MailTemplateImpl>, MailTempl
             @Nullable LocalDateTime startTime,
             @Nullable LocalDateTime endTime,
             @Nullable Duration interval,
-            @Nullable String permission
-    ) {
+            @Nullable String permission) {
         this(id, subject, content, attachments, autoSend, sender, startTime, endTime, interval, permission, 0.0);
     }
 
@@ -89,8 +87,7 @@ public class MailTemplateImpl implements Comparable<MailTemplateImpl>, MailTempl
             @Nullable LocalDateTime endTime,
             @Nullable Duration interval,
             @Nullable String permission,
-            double codPrice
-    ) {
+            double codPrice) {
         this.id = Objects.requireNonNull(id, "id");
         this.subject = Objects.requireNonNull(subject, "subject");
         this.content = Objects.requireNonNull(content, "content");
@@ -108,8 +105,7 @@ public class MailTemplateImpl implements Comparable<MailTemplateImpl>, MailTempl
             MailUser sender,
             String subject,
             String content,
-            List<IAttachment<?, ?>> attachments
-    ) {
+            List<IAttachment<?, ?>> attachments) {
         return new MailTemplateImpl(
                 UUID.randomUUID(),
                 subject,
@@ -121,8 +117,7 @@ public class MailTemplateImpl implements Comparable<MailTemplateImpl>, MailTempl
                 null,
                 null,
                 null,
-                0.0
-        );
+                0.0);
     }
 
     public static MailTemplateImpl fromDraft(MailTemplateDraft draft, MailUser defaultSender) {
@@ -140,8 +135,7 @@ public class MailTemplateImpl implements Comparable<MailTemplateImpl>, MailTempl
                 draft.endTime(),
                 draft.interval(),
                 draft.permission(),
-                draft.codPrice()
-        );
+                draft.codPrice());
     }
 
     @Override
@@ -237,7 +231,8 @@ public class MailTemplateImpl implements Comparable<MailTemplateImpl>, MailTempl
                         .map(d -> LocalDateTime.now().plus(d))
                         .orElse(null)
                 : null;
-        return MailImpl.createFromTemplateNow(sender, receiver, resolvedTitle, resolvedContent, newAttachments, codPrice, codStatus, codExpiresAt);
+        return MailImpl.createFromTemplateNow(sender, receiver, resolvedTitle, resolvedContent, newAttachments,
+                codPrice, codStatus, codExpiresAt);
     }
 
     public long intervalCount() {
@@ -254,8 +249,10 @@ public class MailTemplateImpl implements Comparable<MailTemplateImpl>, MailTempl
 
     @Override
     public boolean equals(@Nullable Object obj) {
-        if (obj == this) return true;
-        if (!(obj instanceof MailTemplateImpl that)) return false;
+        if (obj == this)
+            return true;
+        if (!(obj instanceof MailTemplateImpl that))
+            return false;
         return Objects.equals(this.id, that.id)
                 && Objects.equals(this.subject, that.subject)
                 && Objects.equals(this.content, that.content)
@@ -271,11 +268,13 @@ public class MailTemplateImpl implements Comparable<MailTemplateImpl>, MailTempl
 
     @Override
     public int hashCode() {
-        return Objects.hash(id, subject, content, attachments, autoSend, sender, startTime, endTime, interval, permission, codPrice);
+        return Objects.hash(id, subject, content, attachments, autoSend, sender, startTime, endTime, interval,
+                permission, codPrice);
     }
 
     @Override
     public String toString() {
-        return "MailTemplateImpl[id=" + id + ", subject=" + subject + ", autoSend=" + autoSend + ", codPrice=" + codPrice + ", sender=" + sender.key().asMinimalString() + ']';
+        return "MailTemplateImpl[id=" + id + ", subject=" + subject + ", autoSend=" + autoSend + ", codPrice="
+                + codPrice + ", sender=" + sender.key().asMinimalString() + ']';
     }
 }

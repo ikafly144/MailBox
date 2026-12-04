@@ -45,7 +45,7 @@ public class H2 extends Base {
     public void setup() {
         String jdbcUrl = this.explicitJdbcUrl;
         if (jdbcUrl == null) {
-            //noinspection ResultOfMethodCallIgnored
+            // noinspection ResultOfMethodCallIgnored
             MailBox.getInstance().getDataFolder().mkdirs();
             jdbcUrl = "jdbc:h2:./" + MailBox.getInstance().getDataFolder() + "/data;mode=MySQL";
         }

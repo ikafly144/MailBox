@@ -52,8 +52,7 @@ public class TemplateEditScreen extends InventoryScreen {
             ScreenNavigator navigator,
             MailTemplateImpl template,
             TemplateService templateService,
-            UserService userService
-    ) {
+            UserService userService) {
         super(viewer, navigator);
         this.template = Objects.requireNonNull(template, "template");
         this.templateService = Objects.requireNonNull(templateService, "templateService");
@@ -100,8 +99,7 @@ public class TemplateEditScreen extends InventoryScreen {
                             MailUser sender = userService.findByAddress(key).join()
                                     .orElseThrow(() -> new IllegalStateException("User not found!"));
                             template.setSender(sender);
-                        }
-                ));
+                        }));
             } else if (click.isRightClick()) {
                 template.setSender(SystemMailUser.SYSTEM_USER);
                 refresh();
@@ -112,7 +110,8 @@ public class TemplateEditScreen extends InventoryScreen {
             if (click.isLeftClick()) {
                 String def = Optional.ofNullable(template.startTime())
                         .map(DateUtils::format)
-                        .orElse(DateUtils.format(LocalDateTime.ofEpochSecond(0, 0, ZoneOffset.UTC).withSecond(0).withNano(0)));
+                        .orElse(DateUtils
+                                .format(LocalDateTime.ofEpochSecond(0, 0, ZoneOffset.UTC).withSecond(0).withNano(0)));
                 navigator.push(new TextInputDialogScreen(
                         viewer,
                         navigator,
@@ -120,8 +119,7 @@ public class TemplateEditScreen extends InventoryScreen {
                         def,
                         false,
                         30,
-                        value -> template.setStartTime(DateUtils.parse(value))
-                ));
+                        value -> template.setStartTime(DateUtils.parse(value))));
             } else if (click.isRightClick()) {
                 template.setStartTime(null);
                 refresh();
@@ -132,7 +130,8 @@ public class TemplateEditScreen extends InventoryScreen {
             if (click.isLeftClick()) {
                 String def = Optional.ofNullable(template.endTime())
                         .map(DateUtils::format)
-                        .orElse(DateUtils.format(LocalDateTime.ofEpochSecond(0, 0, ZoneOffset.UTC).withSecond(0).withNano(0)));
+                        .orElse(DateUtils
+                                .format(LocalDateTime.ofEpochSecond(0, 0, ZoneOffset.UTC).withSecond(0).withNano(0)));
                 navigator.push(new TextInputDialogScreen(
                         viewer,
                         navigator,
@@ -140,8 +139,7 @@ public class TemplateEditScreen extends InventoryScreen {
                         def,
                         false,
                         30,
-                        value -> template.setEndTime(DateUtils.parse(value))
-                ));
+                        value -> template.setEndTime(DateUtils.parse(value))));
             } else if (click.isRightClick()) {
                 template.setEndTime(null);
                 refresh();
@@ -153,8 +151,7 @@ public class TemplateEditScreen extends InventoryScreen {
                 String def = Optional.ofNullable(template.interval())
                         .map(d -> net.sabafly.mailBox.configuration.type.Duration.of("%d%s".formatted(
                                 d.toMinutes() == 0 ? d.toSeconds() : d.toHours() == 0 ? d.toMinutes() : d.toHours(),
-                                d.toMinutes() == 0 ? "s" : d.toHours() == 0 ? "m" : "h"
-                        )).value())
+                                d.toMinutes() == 0 ? "s" : d.toHours() == 0 ? "m" : "h")).value())
                         .orElse(null);
                 navigator.push(new TextInputDialogScreen(
                         viewer,
@@ -163,8 +160,8 @@ public class TemplateEditScreen extends InventoryScreen {
                         def,
                         false,
                         12,
-                        value -> template.setInterval(Duration.ofSeconds(net.sabafly.mailBox.configuration.type.Duration.of(value).seconds()))
-                ));
+                        value -> template.setInterval(Duration
+                                .ofSeconds(net.sabafly.mailBox.configuration.type.Duration.of(value).seconds()))));
             } else if (click.isRightClick()) {
                 template.setInterval(null);
                 refresh();
@@ -180,8 +177,7 @@ public class TemplateEditScreen extends InventoryScreen {
                         template.permission(),
                         false,
                         80,
-                        template::setPermission
-                ));
+                        template::setPermission));
             } else if (click.isRightClick()) {
                 template.setPermission(null);
                 refresh();
@@ -203,17 +199,20 @@ public class TemplateEditScreen extends InventoryScreen {
                             try {
                                 parsed = Double.parseDouble(value);
                             } catch (NumberFormatException e) {
-                                throw new IllegalArgumentException(plainText().serialize(miniMessage().deserialize(msg.composeInvalidCodPrice)));
+                                throw new IllegalArgumentException(
+                                        plainText().serialize(miniMessage().deserialize(msg.composeInvalidCodPrice)));
                             }
                             if (!Double.isFinite(parsed) || parsed < 0.0) {
-                                throw new IllegalArgumentException(plainText().serialize(miniMessage().deserialize(msg.composeInvalidCodPrice)));
+                                throw new IllegalArgumentException(
+                                        plainText().serialize(miniMessage().deserialize(msg.composeInvalidCodPrice)));
                             }
-                            if (parsed > 0.0 && template.attachmentsInternal().stream().anyMatch(a -> a.getType() == AttachmentType.VAULT_VALUE)) {
-                                throw new IllegalStateException(plainText().serialize(miniMessage().deserialize(msg.templateCodVaultForbidden)));
+                            if (parsed > 0.0 && template.attachmentsInternal().stream()
+                                    .anyMatch(a -> a.getType() == AttachmentType.VAULT_VALUE)) {
+                                throw new IllegalStateException(plainText()
+                                        .serialize(miniMessage().deserialize(msg.templateCodVaultForbidden)));
                             }
                             template.setCodPrice(parsed);
-                        }
-                ));
+                        }));
             } else if (click.isRightClick()) {
                 template.setCodPrice(0.0);
                 refresh();
@@ -223,7 +222,8 @@ public class TemplateEditScreen extends InventoryScreen {
         ItemStack delete = ItemStack.of(Material.BARRIER);
         delete.editMeta(meta -> meta.itemName(miniMessage().deserialize(msg.delete)));
         slots.setItem(8, delete, (_, click) -> {
-            if (!click.isLeftClick()) return;
+            if (!click.isLeftClick())
+                return;
             if (click.isShiftClick()) {
                 deleted = true;
                 templateService.delete(template.id()).thenRun(() -> navigator.pop());
@@ -235,21 +235,19 @@ public class TemplateEditScreen extends InventoryScreen {
                     miniMessage().deserialize(msg.deleteMailConfirmTitle),
                     miniMessage().deserialize(
                             msg.deleteMailConfirmContent,
-                            Placeholder.component("mail_title", plainText().deserialize(template.subject()))
-                    ),
+                            Placeholder.component("mail_title", plainText().deserialize(template.subject()))),
                     () -> {
                         deleted = true;
                         templateService.delete(template.id()).thenRun(() -> navigator.pop(2));
-                    }
-            ));
+                    }));
         });
 
         ItemStack subjectItem = ItemStack.of(Material.PAPER);
         subjectItem.editMeta(meta -> {
             meta.itemName(miniMessage().deserialize(
                     msg.subjectValue,
-                    TagResolver.builder().tag("subject", Tag.inserting(plainText().deserialize(template.subject()))).build()
-            ));
+                    TagResolver.builder().tag("subject", Tag.inserting(plainText().deserialize(template.subject())))
+                            .build()));
             meta.lore(List.of(miniMessage().deserialize(msg.leftClickTo.replace("{action}", msg.clickActionSet))));
         });
         slots.setItem(9, subjectItem, (_, click) -> {
@@ -261,8 +259,7 @@ public class TemplateEditScreen extends InventoryScreen {
                         template.subject(),
                         false,
                         80,
-                        template::setSubject
-                ));
+                        template::setSubject));
             }
         });
 
@@ -270,8 +267,8 @@ public class TemplateEditScreen extends InventoryScreen {
         contentItem.editMeta(meta -> {
             meta.itemName(miniMessage().deserialize(
                     msg.contentInfo,
-                    TagResolver.builder().tag("length", Tag.inserting(Component.text(template.content().length()))).build()
-            ));
+                    TagResolver.builder().tag("length", Tag.inserting(Component.text(template.content().length())))
+                            .build()));
             meta.lore(List.of(miniMessage().deserialize(msg.leftClickTo.replace("{action}", msg.clickActionEdit))));
         });
         slots.setItem(10, contentItem, (_, click) -> {
@@ -283,8 +280,7 @@ public class TemplateEditScreen extends InventoryScreen {
                         template.content(),
                         true,
                         2000,
-                        template::setContent
-                ));
+                        template::setContent));
             }
         });
 
@@ -293,8 +289,7 @@ public class TemplateEditScreen extends InventoryScreen {
             meta.itemName(miniMessage().deserialize(msg.attachments));
             meta.lore(List.of(
                     miniMessage().deserialize(msg.leftClickTo.replace("{action}", msg.clickActionEdit)),
-                    miniMessage().deserialize("<yellow>" + template.attachmentsInternal().size())
-            ));
+                    miniMessage().deserialize("<yellow>" + template.attachmentsInternal().size())));
         });
         slots.setItem(11, attachmentsItem, (_, click) -> {
             if (click.isLeftClick()) {
@@ -307,8 +302,7 @@ public class TemplateEditScreen extends InventoryScreen {
                         updated -> {
                             template.setAttachments(updated);
                             templateService.update(template);
-                        }
-                ));
+                        }));
             }
         });
     }
@@ -324,8 +318,7 @@ public class TemplateEditScreen extends InventoryScreen {
             meta.lore(List.of(
                     miniMessage().deserialize(msg.leftClickTo.replace("{action}", msg.clickActionSet)),
                     miniMessage().deserialize(msg.rightClickTo.replace("{action}", msg.clickActionUnset)),
-                    miniMessage().deserialize("<yellow>" + valueDisplay)
-            ));
+                    miniMessage().deserialize("<yellow>" + valueDisplay)));
         });
         return item;
     }
@@ -338,8 +331,8 @@ public class TemplateEditScreen extends InventoryScreen {
             meta.lore(List.of(
                     miniMessage().deserialize(msg.leftClickTo.replace("{action}", msg.clickActionSet)),
                     miniMessage().deserialize(msg.rightClickTo.replace("{action}", msg.clickActionUnset)),
-                    miniMessage().deserialize("<yellow>" + Optional.ofNullable(template.permission()).orElse(msg.noValue))
-            ));
+                    miniMessage()
+                            .deserialize("<yellow>" + Optional.ofNullable(template.permission()).orElse(msg.noValue))));
         });
         return item;
     }
@@ -354,8 +347,7 @@ public class TemplateEditScreen extends InventoryScreen {
                     miniMessage().deserialize(msg.rightClickTo.replace("{action}", msg.clickActionUnset)),
                     miniMessage().deserialize("<yellow>" + Optional.ofNullable(template.interval())
                             .map(d -> d.toHours() + "h" + d.toMinutesPart() + "m" + d.toSecondsPart() + "s")
-                            .orElse(msg.noValue))
-            ));
+                            .orElse(msg.noValue))));
         });
         return item;
     }
@@ -368,8 +360,8 @@ public class TemplateEditScreen extends InventoryScreen {
             meta.lore(List.of(
                     miniMessage().deserialize(msg.leftClickTo.replace("{action}", msg.clickActionSet)),
                     miniMessage().deserialize(msg.rightClickTo.replace("{action}", msg.clickActionUnset)),
-                    miniMessage().deserialize("<yellow>" + Optional.ofNullable(template.endTime()).map(LocalDateTime::toString).orElse(msg.noValue))
-            ));
+                    miniMessage().deserialize("<yellow>" + Optional.ofNullable(template.endTime())
+                            .map(LocalDateTime::toString).orElse(msg.noValue))));
         });
         return item;
     }
@@ -382,8 +374,8 @@ public class TemplateEditScreen extends InventoryScreen {
             meta.lore(List.of(
                     miniMessage().deserialize(msg.leftClickTo.replace("{action}", msg.clickActionSet)),
                     miniMessage().deserialize(msg.rightClickTo.replace("{action}", msg.clickActionUnset)),
-                    miniMessage().deserialize("<yellow>" + Optional.ofNullable(template.startTime()).map(LocalDateTime::toString).orElse(msg.noValue))
-            ));
+                    miniMessage().deserialize("<yellow>" + Optional.ofNullable(template.startTime())
+                            .map(LocalDateTime::toString).orElse(msg.noValue))));
         });
         return item;
     }
@@ -394,12 +386,12 @@ public class TemplateEditScreen extends InventoryScreen {
         item.editMeta(meta -> {
             meta.customName(miniMessage().deserialize(
                     msg.senderValue,
-                    TagResolver.builder().tag("sender", Tag.inserting(miniMessage().deserialize(template.sender().name()))).build()
-            ));
+                    TagResolver.builder()
+                            .tag("sender", Tag.inserting(miniMessage().deserialize(template.sender().name())))
+                            .build()));
             meta.lore(List.of(
                     miniMessage().deserialize(msg.leftClickTo.replace("{action}", msg.clickActionSet)),
-                    miniMessage().deserialize(msg.rightClickTo.replace("{action}", msg.clickActionUnset))
-            ));
+                    miniMessage().deserialize(msg.rightClickTo.replace("{action}", msg.clickActionUnset))));
         });
         return item;
     }

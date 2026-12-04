@@ -23,8 +23,7 @@ public record InboxState(
         int pageSize,
         boolean selectionMode,
         Set<UUID> selectedIds,
-        @Nullable Component statusMessage
-) {
+        @Nullable Component statusMessage) {
 
     public InboxState {
         Objects.requireNonNull(owner, "owner");
@@ -45,7 +44,8 @@ public record InboxState(
     }
 
     public InboxState withPage(int newPage) {
-        return new InboxState(owner, searchText, filter, sort, Math.max(1, newPage), pageSize, selectionMode, selectedIds, null);
+        return new InboxState(owner, searchText, filter, sort, Math.max(1, newPage), pageSize, selectionMode,
+                selectedIds, null);
     }
 
     public InboxState enterSelectionMode() {

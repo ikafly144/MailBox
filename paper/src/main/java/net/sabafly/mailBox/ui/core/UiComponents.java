@@ -79,8 +79,7 @@ public final class UiComponents {
                 : Component.text("● ", NamedTextColor.GREEN);
         Component subject = Component.text(
                 truncate(mail.subject(), maxSubjectChars),
-                mail.read() ? NamedTextColor.WHITE : NamedTextColor.YELLOW
-        );
+                mail.read() ? NamedTextColor.WHITE : NamedTextColor.YELLOW);
         if (mail.isCodPending()) {
             String formattedPrice = EconomyUtils.formatSafe(mail.codPrice());
             Component badge = messages != null
@@ -120,9 +119,10 @@ public final class UiComponents {
                 messages.mailMenuMailLore
                         .replace("{sender}", mail.sender().name())
                         .replace("{time}", formattedTime)
-                        .replace("{attachments}", mail.attachments().size() + " (" + messages.unreceived + " " + mail.unclaimedAttachmentCount() + ")")
-                        .replace("{read}", mail.read() ? messages.read : messages.unread)
-        ));
+                        .replace("{attachments}",
+                                mail.attachments().size() + " (" + messages.unreceived + " "
+                                        + mail.unclaimedAttachmentCount() + ")")
+                        .replace("{read}", mail.read() ? messages.read : messages.unread)));
         if (mail.isCod()) {
             String datePattern = MailBox.tryConfig()
                     .map(c -> c.mail.dateFormat)
@@ -131,8 +131,7 @@ public final class UiComponents {
                     messages.codTooltipLine,
                     Placeholder.unparsed("price", EconomyUtils.formatSafe(mail.codPrice())),
                     Placeholder.component("status", codStatusComponent(mail.codStatus(), messages)),
-                    Placeholder.unparsed("expires", formatInstant(mail.codExpiresAt(), datePattern, messages))
-            ));
+                    Placeholder.unparsed("expires", formatInstant(mail.codExpiresAt(), datePattern, messages))));
         }
         if (!bodyPreview.isEmpty()) {
             lines.add(Component.text(bodyPreview, NamedTextColor.GRAY));
@@ -155,8 +154,7 @@ public final class UiComponents {
                 messages.codDetailBanner,
                 Placeholder.unparsed("price", EconomyUtils.formatSafe(mail.codPrice())),
                 Placeholder.component("status", codStatusComponent(mail.codStatus(), messages)),
-                Placeholder.unparsed("expires", formatInstant(mail.codExpiresAt(), config.mail.dateFormat, messages))
-        );
+                Placeholder.unparsed("expires", formatInstant(mail.codExpiresAt(), config.mail.dateFormat, messages)));
     }
 
     private static String formatInstant(@Nullable Instant instant, String dateFormat, Messages messages) {
@@ -175,8 +173,7 @@ public final class UiComponents {
             MailAttachment<?> attachment,
             Config config,
             Messages messages,
-            CodStatus codStatus
-    ) {
+            CodStatus codStatus) {
         String status;
         if (codStatus == CodStatus.PENDING) {
             status = messages.codAttachmentLocked;
@@ -196,12 +193,12 @@ public final class UiComponents {
         Component details = miniMessage().deserialize(
                 messages.attachmentLore
                         .replace("{received}", status)
-                        .replace("{expires}", expiresStr)
-        );
+                        .replace("{expires}", expiresStr));
         return attachment.displayName().append(Component.newline()).append(details);
     }
 
-    public static List<Component> draftAttachmentLore(IAttachment<?, ?> attachment, boolean isTemplate, Messages messages) {
+    public static List<Component> draftAttachmentLore(IAttachment<?, ?> attachment, boolean isTemplate,
+            Messages messages) {
         String expirationStr = Optional.ofNullable(attachment.expireDuration())
                 .map(Duration::toMillis)
                 .map(ms -> DurationFormatUtils.formatDuration(ms, "HH:mm:ss"))
@@ -209,10 +206,10 @@ public final class UiComponents {
         List<Component> lore = new ArrayList<>();
         lore.add(miniMessage().deserialize(
                 messages.expirationValue,
-                Placeholder.parsed("expiration", expirationStr)
-        ));
+                Placeholder.parsed("expiration", expirationStr)));
         if (isTemplate) {
-            lore.add(miniMessage().deserialize(messages.leftClickTo.replace("{action}", messages.clickActionSetExpiration)));
+            lore.add(miniMessage()
+                    .deserialize(messages.leftClickTo.replace("{action}", messages.clickActionSetExpiration)));
         }
         lore.add(miniMessage().deserialize(messages.rightClickTo.replace("{action}", messages.clickActionDelete)));
         return lore;

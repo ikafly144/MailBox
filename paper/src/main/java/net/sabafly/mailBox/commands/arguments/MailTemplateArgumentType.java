@@ -20,8 +20,7 @@ import static net.sabafly.mailBox.MailBox.database;
 public class MailTemplateArgumentType implements CustomArgumentType<MailTemplateImpl, String> {
 
     private static final DynamicCommandExceptionType NO_SUCH_TEMPLATE_EXCEPTION = new DynamicCommandExceptionType(
-            input -> () -> "No mail template found with id or subject: " + input
-    );
+            input -> () -> "No mail template found with id or subject: " + input);
 
     @Override
     public @NonNull MailTemplateImpl parse(@NonNull StringReader reader) throws CommandSyntaxException {
@@ -29,7 +28,8 @@ public class MailTemplateArgumentType implements CustomArgumentType<MailTemplate
         try {
             var id = UUID.fromString(input);
             var template = database().getMailTemplate(id).orElse(null);
-            if (template != null) return template;
+            if (template != null)
+                return template;
         } catch (IllegalArgumentException ignored) {
         }
         var result = database().getAllMailTemplates().stream()
@@ -43,7 +43,8 @@ public class MailTemplateArgumentType implements CustomArgumentType<MailTemplate
     }
 
     @Override
-    public <S> @NonNull CompletableFuture<Suggestions> listSuggestions(@NonNull CommandContext<S> context, SuggestionsBuilder builder) {
+    public <S> @NonNull CompletableFuture<Suggestions> listSuggestions(@NonNull CommandContext<S> context,
+            SuggestionsBuilder builder) {
         var input = builder.getRemainingLowerCase();
         database().getAllMailTemplates().stream()
                 .map(MailTemplateImpl::subject)

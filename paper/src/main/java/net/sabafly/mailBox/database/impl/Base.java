@@ -176,21 +176,26 @@ public abstract class Base implements Database {
     @Override
     public void reload() {
         try (Connection conn = getConnection()) {
-            runner.execute(conn, "ALTER TABLE mailbox_mail_attachments ADD COLUMN IF NOT EXISTS preview_item LONGBLOB DEFAULT NULL");
+            runner.execute(conn,
+                    "ALTER TABLE mailbox_mail_attachments ADD COLUMN IF NOT EXISTS preview_item LONGBLOB DEFAULT NULL");
             runner.execute(conn, "ALTER TABLE mailbox_mail_attachments DROP COLUMN IF EXISTS item_type");
-            int nullMailPreviews = runner.query(conn, "SELECT COUNT(*) FROM mailbox_mail_attachments WHERE preview_item IS NULL",
+            int nullMailPreviews = runner.query(conn,
+                    "SELECT COUNT(*) FROM mailbox_mail_attachments WHERE preview_item IS NULL",
                     rs -> rs.next() ? rs.getInt(1) : 0);
             if (nullMailPreviews > 0) {
                 runner.execute(conn, "UPDATE mailbox_mail_attachments SET preview_item = ? WHERE preview_item IS NULL",
                         itemCodec.fallbackPreviewBytes());
             }
 
-            runner.execute(conn, "ALTER TABLE mailbox_template_attachments ADD COLUMN IF NOT EXISTS preview_item LONGBLOB DEFAULT NULL");
+            runner.execute(conn,
+                    "ALTER TABLE mailbox_template_attachments ADD COLUMN IF NOT EXISTS preview_item LONGBLOB DEFAULT NULL");
             runner.execute(conn, "ALTER TABLE mailbox_template_attachments DROP COLUMN IF EXISTS item_type");
-            int nullTemplatePreviews = runner.query(conn, "SELECT COUNT(*) FROM mailbox_template_attachments WHERE preview_item IS NULL",
+            int nullTemplatePreviews = runner.query(conn,
+                    "SELECT COUNT(*) FROM mailbox_template_attachments WHERE preview_item IS NULL",
                     rs -> rs.next() ? rs.getInt(1) : 0);
             if (nullTemplatePreviews > 0) {
-                runner.execute(conn, "UPDATE mailbox_template_attachments SET preview_item = ? WHERE preview_item IS NULL",
+                runner.execute(conn,
+                        "UPDATE mailbox_template_attachments SET preview_item = ? WHERE preview_item IS NULL",
                         itemCodec.fallbackPreviewBytes());
             }
 
@@ -210,7 +215,8 @@ public abstract class Base implements Database {
         }
     }
 
-    private void addColumnIfMissing(Connection conn, String tableName, String columnName, String columnDefinition) throws SQLException {
+    private void addColumnIfMissing(Connection conn, String tableName, String columnName, String columnDefinition)
+            throws SQLException {
         DatabaseMetaData meta = conn.getMetaData();
         boolean exists = false;
         try (ResultSet rs = meta.getColumns(conn.getCatalog(), conn.getSchema(), "%", "%")) {
@@ -270,7 +276,8 @@ public abstract class Base implements Database {
             return null;
         }
         Reader reader = new InputStreamReader(stream, StandardCharsets.UTF_8);
-        @Nullable Key key = Optional.ofNullable(rs.getString("address")).map(Key::key).orElse(null);
+        @Nullable
+        Key key = Optional.ofNullable(rs.getString("address")).map(Key::key).orElse(null);
         return UserConverter.readUser(uuid, reader, key);
     }
 
@@ -281,8 +288,7 @@ public abstract class Base implements Database {
                     conn,
                     "SELECT 1 FROM mailbox_users WHERE uuid = ?",
                     ResultSet::next,
-                    user.id().toString()
-            ));
+                    user.id().toString()));
             if (exists) {
                 runner.execute(conn,
                         "UPDATE mailbox_users SET user_data = ?, address = ? WHERE uuid = ?",
@@ -376,8 +382,8 @@ public abstract class Base implements Database {
                     ? "SELECT * FROM mailbox_mails WHERE receiver = ? AND is_read = ? ORDER BY sentTime DESC LIMIT ? OFFSET ?"
                     : "SELECT * FROM mailbox_mails WHERE receiver = ? ORDER BY sentTime DESC LIMIT ? OFFSET ?";
             Object[] params = read != TriState.NOT_SET
-                    ? new Object[]{user.id().toString(), read.toBoolean(), limit, offset}
-                    : new Object[]{user.id().toString(), limit, offset};
+                    ? new Object[] { user.id().toString(), read.toBoolean(), limit, offset }
+                    : new Object[] { user.id().toString(), limit, offset };
 
             List<MailImpl> loaded = runner.query(conn, sql, rs -> readMailRows(rs, user, new HashMap<>()), params);
             attachBatch(loaded);
@@ -406,7 +412,8 @@ public abstract class Base implements Database {
         params.add((query.page() - 1) * query.pageSize());
 
         try (Connection conn = getConnection()) {
-            List<MailImpl> loaded = runner.query(conn, sql, rs -> readMailRows(rs, owner, new HashMap<>()), params.toArray());
+            List<MailImpl> loaded = runner.query(conn, sql, rs -> readMailRows(rs, owner, new HashMap<>()),
+                    params.toArray());
             attachBatch(loaded);
             return loaded;
         } catch (SQLException e) {
@@ -442,7 +449,8 @@ public abstract class Base implements Database {
         if (searchText != null && !searchText.isBlank()) {
             String escaped = escapeLike(searchText.toLowerCase(Locale.ROOT));
             String pattern = "%" + escaped + "%";
-            where.append(" AND (LOWER(m.title) LIKE ? ESCAPE '!' OR LOWER(m.content) LIKE ? ESCAPE '!' OR LOWER(COALESCE(u.address, '')) LIKE ? ESCAPE '!')");
+            where.append(
+                    " AND (LOWER(m.title) LIKE ? ESCAPE '!' OR LOWER(m.content) LIKE ? ESCAPE '!' OR LOWER(COALESCE(u.address, '')) LIKE ? ESCAPE '!')");
             params.add(pattern);
             params.add(pattern);
             params.add(pattern);
@@ -478,7 +486,8 @@ public abstract class Base implements Database {
             case PAID -> where.append(" AND m.cod_status = 'PAID'");
             case COD_ONLY -> where.append(" AND m.cod_status <> 'NONE'");
             case NON_COD -> where.append(" AND m.cod_status = 'NONE'");
-            case ALL -> {}
+            case ALL -> {
+            }
         }
 
         return new SqlCriteria(where.toString(), params);
@@ -502,7 +511,8 @@ public abstract class Base implements Database {
         }
     }
 
-    private List<MailImpl> readMailRows(ResultSet rs, @Nullable MailUser knownReceiver, Map<UUID, MailUser> userCache) throws SQLException {
+    private List<MailImpl> readMailRows(ResultSet rs, @Nullable MailUser knownReceiver, Map<UUID, MailUser> userCache)
+            throws SQLException {
         if (knownReceiver != null) {
             userCache.put(knownReceiver.id(), knownReceiver);
         }
@@ -519,13 +529,16 @@ public abstract class Base implements Database {
             LocalDateTime sentTime = rs.getTimestamp("sentTime").toLocalDateTime();
             double codPrice = rs.getDouble("cod_price");
             CodStatus codStatus = parseCodStatus(rs.getString("cod_status"));
-            @Nullable LocalDateTime codExpiresAt = Optional.ofNullable(rs.getTimestamp("cod_expires_at"))
+            @Nullable
+            LocalDateTime codExpiresAt = Optional.ofNullable(rs.getTimestamp("cod_expires_at"))
                     .map(Timestamp::toLocalDateTime)
                     .orElse(null);
-            @Nullable LocalDateTime codPaidAt = Optional.ofNullable(rs.getTimestamp("cod_paid_at"))
+            @Nullable
+            LocalDateTime codPaidAt = Optional.ofNullable(rs.getTimestamp("cod_paid_at"))
                     .map(Timestamp::toLocalDateTime)
                     .orElse(null);
-            mails.add(new MailImpl(id, sender, receiver, title, content, List.of(), isRead, sentTime, codPrice, codStatus, codExpiresAt, codPaidAt));
+            mails.add(new MailImpl(id, sender, receiver, title, content, List.of(), isRead, sentTime, codPrice,
+                    codStatus, codExpiresAt, codPaidAt));
         }
         return mails;
     }
@@ -545,7 +558,8 @@ public abstract class Base implements Database {
     public int countMails(MailUser user, TriState read) {
         try (Connection conn = getConnection()) {
             if (read != TriState.NOT_SET) {
-                Integer count = runner.query(conn, "SELECT COUNT(*) FROM mailbox_mails WHERE receiver = ? AND is_read = ?",
+                Integer count = runner.query(conn,
+                        "SELECT COUNT(*) FROM mailbox_mails WHERE receiver = ? AND is_read = ?",
                         rs -> rs.next() ? rs.getInt(1) : 0, user.id().toString(), read.toBoolean());
                 return count == null ? 0 : count;
             } else {
@@ -588,8 +602,7 @@ public abstract class Base implements Database {
                     conn,
                     "SELECT * FROM mailbox_mails WHERE id IN (" + placeholders + ")",
                     rs -> readMailRows(rs, null, new HashMap<>()),
-                    params
-            );
+                    params);
             attachBatch(rows);
             return rows;
         } catch (SQLException e) {
@@ -649,7 +662,8 @@ public abstract class Base implements Database {
         params.add(read);
         uniqueIds.forEach(id -> params.add(id.toString()));
         try (Connection conn = getConnection()) {
-            return runner.execute(conn, "UPDATE mailbox_mails SET is_read = ? WHERE id IN (" + placeholders + ")", params.toArray());
+            return runner.execute(conn, "UPDATE mailbox_mails SET is_read = ? WHERE id IN (" + placeholders + ")",
+                    params.toArray());
         } catch (SQLException e) {
             LOGGER.error("Failed to mark mails read state", e);
             throw MailException.databaseError("Failed to mark mails read state", e);
@@ -670,8 +684,10 @@ public abstract class Base implements Database {
         String placeholders = String.join(",", Collections.nCopies(uniqueIds.size(), "?"));
         Object[] params = uniqueIds.stream().map(UUID::toString).toArray();
         try (Connection conn = getConnection()) {
-            runner.execute(conn, "DELETE FROM mailbox_mail_attachments WHERE mail_id IN (" + placeholders + ")", params);
-            runner.execute(conn, "DELETE FROM mailbox_user_notifications WHERE mail_id IN (" + placeholders + ")", params);
+            runner.execute(conn, "DELETE FROM mailbox_mail_attachments WHERE mail_id IN (" + placeholders + ")",
+                    params);
+            runner.execute(conn, "DELETE FROM mailbox_user_notifications WHERE mail_id IN (" + placeholders + ")",
+                    params);
             return runner.execute(conn, "DELETE FROM mailbox_mails WHERE id IN (" + placeholders + ")", params);
         } catch (SQLException e) {
             LOGGER.error("Failed to delete mails", e);
@@ -733,17 +749,22 @@ public abstract class Base implements Database {
         boolean autoSend = rs.getBoolean("auto_send");
         UUID senderId = parseNullableUuid(rs.getString("sender"));
         MailUser sender = resolveUserCached(senderId, userCache);
-        @Nullable LocalDateTime startTime = Optional.ofNullable(rs.getTimestamp("start_time"))
+        @Nullable
+        LocalDateTime startTime = Optional.ofNullable(rs.getTimestamp("start_time"))
                 .map(ts -> LocalDateTime.ofInstant(ts.toInstant(), ZoneId.systemDefault()))
                 .orElse(null);
-        @Nullable LocalDateTime endTime = Optional.ofNullable(rs.getTimestamp("end_time"))
+        @Nullable
+        LocalDateTime endTime = Optional.ofNullable(rs.getTimestamp("end_time"))
                 .map(ts -> LocalDateTime.ofInstant(ts.toInstant(), ZoneId.systemDefault()))
                 .orElse(null);
         long intervalRaw = rs.getLong("send_interval");
-        @Nullable Duration interval = (!rs.wasNull() && intervalRaw > 0) ? Duration.ofSeconds(intervalRaw) : null;
-        @Nullable String permission = rs.getString("permission");
+        @Nullable
+        Duration interval = (!rs.wasNull() && intervalRaw > 0) ? Duration.ofSeconds(intervalRaw) : null;
+        @Nullable
+        String permission = rs.getString("permission");
         double codPrice = rs.getDouble("cod_price");
-        MailTemplateImpl template = new MailTemplateImpl(id, title, content, List.of(), autoSend, sender, startTime, endTime, interval, permission, codPrice);
+        MailTemplateImpl template = new MailTemplateImpl(id, title, content, List.of(), autoSend, sender, startTime,
+                endTime, interval, permission, codPrice);
         template.setAttachments(getTemplateAttachments(template));
         return template;
     }
@@ -783,7 +804,8 @@ public abstract class Base implements Database {
     @Override
     public int countMailTemplates() {
         try (Connection conn = getConnection()) {
-            Integer count = runner.query(conn, "SELECT COUNT(*) FROM mailbox_templates", rs -> rs.next() ? rs.getInt(1) : 0);
+            Integer count = runner.query(conn, "SELECT COUNT(*) FROM mailbox_templates",
+                    rs -> rs.next() ? rs.getInt(1) : 0);
             return count == null ? 0 : count;
         } catch (SQLException e) {
             LOGGER.error("Failed to count mail templates", e);
@@ -794,15 +816,16 @@ public abstract class Base implements Database {
     @Override
     public List<MailTemplateImpl> getMailTemplatesBySender(MailUser sender, int page, int pageSize) {
         try (Connection conn = getConnection()) {
-            return runner.query(conn, "SELECT * FROM mailbox_templates WHERE sender = ? ORDER BY id LIMIT ? OFFSET ?", rs -> {
-                Map<UUID, MailUser> cache = new HashMap<>();
-                cache.put(sender.id(), sender);
-                List<MailTemplateImpl> templates = new ArrayList<>();
-                while (rs.next()) {
-                    templates.add(readTemplateRow(rs, cache));
-                }
-                return templates;
-            }, sender.id().toString(), pageSize, (page - 1) * pageSize);
+            return runner.query(conn, "SELECT * FROM mailbox_templates WHERE sender = ? ORDER BY id LIMIT ? OFFSET ?",
+                    rs -> {
+                        Map<UUID, MailUser> cache = new HashMap<>();
+                        cache.put(sender.id(), sender);
+                        List<MailTemplateImpl> templates = new ArrayList<>();
+                        while (rs.next()) {
+                            templates.add(readTemplateRow(rs, cache));
+                        }
+                        return templates;
+                    }, sender.id().toString(), pageSize, (page - 1) * pageSize);
         } catch (SQLException e) {
             LOGGER.error("Failed to list mail templates by sender: {}", sender.id(), e);
             throw MailException.databaseError("Failed to list mail templates by sender", e);
@@ -856,14 +879,17 @@ public abstract class Base implements Database {
         boolean received = rs.getBoolean("received");
         ItemStack previewItem = itemCodec.deserialize(rs.getBytes("preview_item"));
         byte[] data = rs.getBytes("data");
-        @Nullable LocalDateTime receivedTime = includeReceiveTime
+        @Nullable
+        LocalDateTime receivedTime = includeReceiveTime
                 ? Optional.ofNullable(rs.getTimestamp("receive_time"))
                         .map(ts -> LocalDateTime.ofInstant(ts.toInstant(), ZoneId.systemDefault()))
                         .orElse(null)
                 : null;
         long expireSec = rs.getLong("expire_duration");
-        @Nullable Duration expireDuration = (!rs.wasNull() && expireSec > 0) ? Duration.ofSeconds(expireSec) : null;
-        return IAttachment.deserialize(type, id, name, received, data, previewItem, receivedTime, expireDuration, itemCodec);
+        @Nullable
+        Duration expireDuration = (!rs.wasNull() && expireSec > 0) ? Duration.ofSeconds(expireSec) : null;
+        return IAttachment.deserialize(type, id, name, received, data, previewItem, receivedTime, expireDuration,
+                itemCodec);
     }
 
     @Override
@@ -949,15 +975,16 @@ public abstract class Base implements Database {
         String placeholders = String.join(",", Collections.nCopies(uniqueIds.size(), "?"));
         Object[] params = uniqueIds.stream().map(UUID::toString).toArray();
         try (Connection conn = getConnection()) {
-            return runner.query(conn, "SELECT * FROM mailbox_mail_attachments WHERE mail_id IN (" + placeholders + ")", rs -> {
-                Map<UUID, List<IAttachment<?, ?>>> map = new LinkedHashMap<>();
-                while (rs.next()) {
-                    UUID mailId = UUID.fromString(rs.getString("mail_id"));
-                    map.computeIfAbsent(mailId, _ -> new ArrayList<>())
-                            .add(deserializeAttachmentRow(rs, true));
-                }
-                return map;
-            }, params);
+            return runner.query(conn, "SELECT * FROM mailbox_mail_attachments WHERE mail_id IN (" + placeholders + ")",
+                    rs -> {
+                        Map<UUID, List<IAttachment<?, ?>>> map = new LinkedHashMap<>();
+                        while (rs.next()) {
+                            UUID mailId = UUID.fromString(rs.getString("mail_id"));
+                            map.computeIfAbsent(mailId, _ -> new ArrayList<>())
+                                    .add(deserializeAttachmentRow(rs, true));
+                        }
+                        return map;
+                    }, params);
         } catch (SQLException e) {
             LOGGER.error("Failed to batch load mail attachments", e);
             throw MailException.databaseError("Failed to batch load mail attachments", e);
@@ -1001,7 +1028,8 @@ public abstract class Base implements Database {
     @Override
     public void deleteTemplateAttachment(MailTemplateImpl template, IAttachment<?, ?> attachment) {
         try (Connection conn = getConnection()) {
-            runner.execute(conn, "DELETE FROM mailbox_template_attachments WHERE id = ?", attachment.getId().toString());
+            runner.execute(conn, "DELETE FROM mailbox_template_attachments WHERE id = ?",
+                    attachment.getId().toString());
         } catch (SQLException e) {
             LOGGER.error("Failed to delete template attachment: {}", attachment.getId(), e);
             throw MailException.databaseError("Failed to delete template attachment", e);
@@ -1011,7 +1039,8 @@ public abstract class Base implements Database {
     @Override
     public void deleteAllTemplateAttachments(MailTemplateImpl template) {
         try (Connection conn = getConnection()) {
-            runner.execute(conn, "DELETE FROM mailbox_template_attachments WHERE template_id = ?", template.id().toString());
+            runner.execute(conn, "DELETE FROM mailbox_template_attachments WHERE template_id = ?",
+                    template.id().toString());
         } catch (SQLException e) {
             LOGGER.error("Failed to delete template attachments for template: {}", template.id(), e);
             throw MailException.databaseError("Failed to delete template attachments", e);
@@ -1058,12 +1087,13 @@ public abstract class Base implements Database {
     @Override
     public Optional<IAttachment<?, ?>> getTemplateAttachment(UUID id) {
         try (Connection conn = getConnection()) {
-            return Optional.ofNullable(runner.query(conn, "SELECT * FROM mailbox_template_attachments WHERE id = ?", rs -> {
-                if (rs.next()) {
-                    return deserializeAttachmentRow(rs, false);
-                }
-                return null;
-            }, id.toString()));
+            return Optional
+                    .ofNullable(runner.query(conn, "SELECT * FROM mailbox_template_attachments WHERE id = ?", rs -> {
+                        if (rs.next()) {
+                            return deserializeAttachmentRow(rs, false);
+                        }
+                        return null;
+                    }, id.toString()));
         } catch (SQLException e) {
             LOGGER.error("Failed to get template attachment: {}", id, e);
             throw MailException.databaseError("Failed to get template attachment", e);
@@ -1219,15 +1249,16 @@ public abstract class Base implements Database {
             CodStatus expectedStatus,
             CodStatus newStatus,
             @Nullable LocalDateTime paidAt,
-            @Nullable LocalDateTime requireNotExpiredAt
-    ) {
+            @Nullable LocalDateTime requireNotExpiredAt) {
         try (Connection conn = getConnection()) {
-            @Nullable Timestamp paidTs = Optional.ofNullable(paidAt).map(Timestamp::valueOf).orElse(null);
+            @Nullable
+            Timestamp paidTs = Optional.ofNullable(paidAt).map(Timestamp::valueOf).orElse(null);
             int updated;
             if (requireNotExpiredAt != null) {
                 updated = runner.execute(conn,
                         "UPDATE mailbox_mails SET cod_status = ?, cod_paid_at = ? WHERE id = ? AND cod_status = ? AND (cod_expires_at IS NULL OR cod_expires_at > ?)",
-                        newStatus.name(), paidTs, mailId.toString(), expectedStatus.name(), Timestamp.valueOf(requireNotExpiredAt));
+                        newStatus.name(), paidTs, mailId.toString(), expectedStatus.name(),
+                        Timestamp.valueOf(requireNotExpiredAt));
             } else {
                 updated = runner.execute(conn,
                         "UPDATE mailbox_mails SET cod_status = ?, cod_paid_at = ? WHERE id = ? AND cod_status = ?",

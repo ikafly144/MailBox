@@ -70,7 +70,8 @@ public interface IAttachment<T extends IAttachment<T, C>, C extends AttachmentCo
 
     void setOpened(boolean opened);
 
-    @Nullable LocalDateTime getReceivedTime();
+    @Nullable
+    LocalDateTime getReceivedTime();
 
     void setReceivedTime(LocalDateTime receivedTime);
 
@@ -79,7 +80,8 @@ public interface IAttachment<T extends IAttachment<T, C>, C extends AttachmentCo
     boolean isExpired();
 
     @Override
-    @Nullable Duration expireDuration();
+    @Nullable
+    Duration expireDuration();
 
     void setExpireDuration(@Nullable Duration expireDuration);
 
@@ -106,8 +108,7 @@ public interface IAttachment<T extends IAttachment<T, C>, C extends AttachmentCo
             byte[] data,
             ItemStack previewItem,
             @Nullable LocalDateTime receivedTime,
-            @Nullable Duration expireTime
-    ) {
+            @Nullable Duration expireTime) {
         return deserialize(type, uuid, name, received, data, previewItem, receivedTime, expireTime, ItemCodec.BUKKIT);
     }
 
@@ -120,13 +121,16 @@ public interface IAttachment<T extends IAttachment<T, C>, C extends AttachmentCo
             ItemStack previewItem,
             @Nullable LocalDateTime receivedTime,
             @Nullable Duration expireTime,
-            ItemCodec codec
-    ) {
+            ItemCodec codec) {
         return switch (type) {
-            case ITEM -> ItemAttachment.deserialize(uuid, name, received, data, previewItem, receivedTime, expireTime, codec);
-            case VAULT_VALUE -> VaultValueAttachment.deserialize(uuid, name, received, data, previewItem, receivedTime, expireTime);
-            case COMMAND -> CommandAttachment.deserialize(uuid, name, received, data, previewItem, receivedTime, expireTime);
-            case MESSAGE -> MessageAttachment.deserialize(uuid, name, received, data, previewItem, receivedTime, expireTime);
+            case ITEM ->
+                ItemAttachment.deserialize(uuid, name, received, data, previewItem, receivedTime, expireTime, codec);
+            case VAULT_VALUE ->
+                VaultValueAttachment.deserialize(uuid, name, received, data, previewItem, receivedTime, expireTime);
+            case COMMAND ->
+                CommandAttachment.deserialize(uuid, name, received, data, previewItem, receivedTime, expireTime);
+            case MESSAGE ->
+                MessageAttachment.deserialize(uuid, name, received, data, previewItem, receivedTime, expireTime);
         };
     }
 
@@ -142,32 +146,28 @@ public interface IAttachment<T extends IAttachment<T, C>, C extends AttachmentCo
                     attachment.icon(),
                     LocalDateTime.now(),
                     attachment.expireDuration(),
-                    itemContent.value()
-            );
+                    itemContent.value());
             case CommandContent commandContent -> new CommandAttachment(
                     attachment.name(),
                     false,
                     attachment.icon(),
                     LocalDateTime.now(),
                     attachment.expireDuration(),
-                    commandContent.value()
-            );
+                    commandContent.value());
             case MessageContent messageContent -> new MessageAttachment(
                     attachment.name(),
                     false,
                     attachment.icon(),
                     LocalDateTime.now(),
                     attachment.expireDuration(),
-                    messageContent.value()
-            );
+                    messageContent.value());
             case VaultValueContent vaultContent -> new VaultValueAttachment(
                     attachment.name(),
                     false,
                     attachment.icon(),
                     LocalDateTime.now(),
                     attachment.expireDuration(),
-                    vaultContent.amount()
-            );
+                    vaultContent.amount());
         };
     }
 
@@ -183,32 +183,28 @@ public interface IAttachment<T extends IAttachment<T, C>, C extends AttachmentCo
                     attachment.icon(),
                     null,
                     attachment.expireDuration(),
-                    itemContent.value()
-            );
+                    itemContent.value());
             case CommandContent commandContent -> new CommandAttachment(
                     attachment.name(),
                     false,
                     attachment.icon(),
                     null,
                     attachment.expireDuration(),
-                    commandContent.value()
-            );
+                    commandContent.value());
             case MessageContent messageContent -> new MessageAttachment(
                     attachment.name(),
                     false,
                     attachment.icon(),
                     null,
                     attachment.expireDuration(),
-                    messageContent.value()
-            );
+                    messageContent.value());
             case VaultValueContent vaultContent -> new VaultValueAttachment(
                     attachment.name(),
                     false,
                     attachment.icon(),
                     null,
                     attachment.expireDuration(),
-                    vaultContent.amount()
-            );
+                    vaultContent.amount());
         };
     }
 

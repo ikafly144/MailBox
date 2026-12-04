@@ -18,7 +18,8 @@ import java.util.UUID;
 import static net.kyori.adventure.text.minimessage.MiniMessage.miniMessage;
 
 @NullMarked
-public abstract class BaseAttachment<T extends BaseAttachment<T, C>, C extends AttachmentContent<?>> implements IAttachment<T, C> {
+public abstract class BaseAttachment<T extends BaseAttachment<T, C>, C extends AttachmentContent<?>>
+        implements IAttachment<T, C> {
 
     private final UUID id;
     private final String name;
@@ -34,8 +35,7 @@ public abstract class BaseAttachment<T extends BaseAttachment<T, C>, C extends A
             boolean opened,
             ItemStack previewItem,
             @Nullable LocalDateTime receivedTime,
-            @Nullable Duration expireDuration
-    ) {
+            @Nullable Duration expireDuration) {
         this(UUID.randomUUID(), name, type, opened, previewItem, receivedTime, expireDuration);
     }
 
@@ -46,8 +46,7 @@ public abstract class BaseAttachment<T extends BaseAttachment<T, C>, C extends A
             boolean opened,
             ItemStack previewItem,
             @Nullable LocalDateTime receivedTime,
-            @Nullable Duration expireDuration
-    ) {
+            @Nullable Duration expireDuration) {
         this.id = Objects.requireNonNull(id, "id");
         this.name = Objects.requireNonNull(name, "name");
         this.type = Objects.requireNonNull(type, "type");
@@ -139,7 +138,8 @@ public abstract class BaseAttachment<T extends BaseAttachment<T, C>, C extends A
 
     @Override
     public boolean equals(@Nullable Object obj) {
-        if (this == obj) return true;
+        if (this == obj)
+            return true;
         if (obj instanceof BaseAttachment<?, ?> that) {
             return id.equals(that.id);
         }

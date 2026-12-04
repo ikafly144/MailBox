@@ -11,8 +11,7 @@ public record BulkOperationResult(
         int succeeded,
         int skipped,
         List<UUID> affectedIds,
-        List<UUID> skippedIds
-) {
+        List<UUID> skippedIds) {
 
     public BulkOperationResult {
         affectedIds = List.copyOf(Objects.requireNonNull(affectedIds, "affectedIds"));

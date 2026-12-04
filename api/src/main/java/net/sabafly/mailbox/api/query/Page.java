@@ -14,8 +14,7 @@ public record Page<T>(
         List<T> items,
         int page,
         int pageSize,
-        long totalItems
-) {
+        long totalItems) {
 
     public Page {
         items = List.copyOf(Objects.requireNonNull(items, "items"));

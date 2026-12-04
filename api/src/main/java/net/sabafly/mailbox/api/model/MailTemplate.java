@@ -25,13 +25,17 @@ public interface MailTemplate {
 
     boolean autoSend();
 
-    @Nullable LocalDateTime startTime();
+    @Nullable
+    LocalDateTime startTime();
 
-    @Nullable LocalDateTime endTime();
+    @Nullable
+    LocalDateTime endTime();
 
-    @Nullable Duration interval();
+    @Nullable
+    Duration interval();
 
-    @Nullable String permission();
+    @Nullable
+    String permission();
 
     default double codPrice() {
         return 0.0;

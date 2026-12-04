@@ -69,8 +69,7 @@ class MailServiceBulkLogicTest {
                         deleteEvent.setCancelled(true);
                     }
                 },
-                (_, task) -> task.run()
-        );
+                (_, task) -> task.run());
 
         receiver = SystemMailUser.createUser(UUID.randomUUID(), "Receiver", "receiver", null);
         database.getOrCreateUser(receiver);
@@ -86,17 +85,25 @@ class MailServiceBulkLogicTest {
     void deleteBulkSkipsUnclaimedUnexpiredAttachmentsAndCancelledEvents() {
         LocalDateTime now = LocalDateTime.now();
 
-        MailImpl noAttachments = new MailImpl(UUID.randomUUID(), SystemMailUser.SYSTEM_USER, receiver, "NoAtt", "body", List.of(), false, now);
-        IAttachment<?, ?> claimed = new CommandAttachment(UUID.randomUUID(), "Claimed", true, dummyIcon, now, Duration.ofDays(1), "say 1");
-        MailImpl onlyClaimed = new MailImpl(UUID.randomUUID(), SystemMailUser.SYSTEM_USER, receiver, "Claimed", "body", List.of(claimed), false, now);
+        MailImpl noAttachments = new MailImpl(UUID.randomUUID(), SystemMailUser.SYSTEM_USER, receiver, "NoAtt", "body",
+                List.of(), false, now);
+        IAttachment<?, ?> claimed = new CommandAttachment(UUID.randomUUID(), "Claimed", true, dummyIcon, now,
+                Duration.ofDays(1), "say 1");
+        MailImpl onlyClaimed = new MailImpl(UUID.randomUUID(), SystemMailUser.SYSTEM_USER, receiver, "Claimed", "body",
+                List.of(claimed), false, now);
 
-        IAttachment<?, ?> expired = new CommandAttachment(UUID.randomUUID(), "Expired", false, dummyIcon, now.minusHours(2), Duration.ofHours(1), "say 2");
-        MailImpl onlyExpired = new MailImpl(UUID.randomUUID(), SystemMailUser.SYSTEM_USER, receiver, "Expired", "body", List.of(expired), false, now.minusHours(2));
+        IAttachment<?, ?> expired = new CommandAttachment(UUID.randomUUID(), "Expired", false, dummyIcon,
+                now.minusHours(2), Duration.ofHours(1), "say 2");
+        MailImpl onlyExpired = new MailImpl(UUID.randomUUID(), SystemMailUser.SYSTEM_USER, receiver, "Expired", "body",
+                List.of(expired), false, now.minusHours(2));
 
-        IAttachment<?, ?> active = new CommandAttachment(UUID.randomUUID(), "Active", false, dummyIcon, now, Duration.ofDays(1), "say 3");
-        MailImpl withUnclaimed = new MailImpl(UUID.randomUUID(), SystemMailUser.SYSTEM_USER, receiver, "Active", "body", List.of(active), false, now);
+        IAttachment<?, ?> active = new CommandAttachment(UUID.randomUUID(), "Active", false, dummyIcon, now,
+                Duration.ofDays(1), "say 3");
+        MailImpl withUnclaimed = new MailImpl(UUID.randomUUID(), SystemMailUser.SYSTEM_USER, receiver, "Active", "body",
+                List.of(active), false, now);
 
-        MailImpl cancelledByEvent = new MailImpl(UUID.randomUUID(), SystemMailUser.SYSTEM_USER, receiver, "Cancelled", "body", List.of(), false, now);
+        MailImpl cancelledByEvent = new MailImpl(UUID.randomUUID(), SystemMailUser.SYSTEM_USER, receiver, "Cancelled",
+                "body", List.of(), false, now);
         blockedMailId = cancelledByEvent.id();
 
         database.createMail(noAttachments);
@@ -106,9 +113,9 @@ class MailServiceBulkLogicTest {
         database.createMail(cancelledByEvent);
 
         BulkOperationResult result = mailService.deleteBulk(
-                List.of(noAttachments.id(), onlyClaimed.id(), onlyExpired.id(), withUnclaimed.id(), cancelledByEvent.id()),
-                true
-        ).join();
+                List.of(noAttachments.id(), onlyClaimed.id(), onlyExpired.id(), withUnclaimed.id(),
+                        cancelledByEvent.id()),
+                true).join();
 
         assertEquals(3, result.succeeded());
         assertEquals(2, result.skipped());
@@ -125,8 +132,10 @@ class MailServiceBulkLogicTest {
     @Test
     void markReadBulkUpdatesOnlyUnreadMails() {
         LocalDateTime now = LocalDateTime.now();
-        MailImpl unread = new MailImpl(UUID.randomUUID(), SystemMailUser.SYSTEM_USER, receiver, "Unread", "body", List.of(), false, now);
-        MailImpl alreadyRead = new MailImpl(UUID.randomUUID(), SystemMailUser.SYSTEM_USER, receiver, "Read", "body", List.of(), true, now);
+        MailImpl unread = new MailImpl(UUID.randomUUID(), SystemMailUser.SYSTEM_USER, receiver, "Unread", "body",
+                List.of(), false, now);
+        MailImpl alreadyRead = new MailImpl(UUID.randomUUID(), SystemMailUser.SYSTEM_USER, receiver, "Read", "body",
+                List.of(), true, now);
         database.createMail(unread);
         database.createMail(alreadyRead);
 

@@ -19,13 +19,15 @@ public record PlayerMailUser(OfflinePlayer player, Key key) implements PlayerUse
     public PlayerMailUser {
         Objects.requireNonNull(player, "player");
         Objects.requireNonNull(key, "key");
-        Preconditions.checkArgument(key.namespace().equals("minecraft"), "Key namespace must be 'minecraft' for PlayerMailUser");
+        Preconditions.checkArgument(key.namespace().equals("minecraft"),
+                "Key namespace must be 'minecraft' for PlayerMailUser");
     }
 
     @SuppressWarnings("PatternValidation")
     public static Key keyOf(OfflinePlayer offlinePlayer) {
         var name = offlinePlayer.getName();
-        Preconditions.checkArgument(name != null && !name.isBlank(), "OfflinePlayer must have a name to generate a key");
+        Preconditions.checkArgument(name != null && !name.isBlank(),
+                "OfflinePlayer must have a name to generate a key");
         return Key.key("minecraft", MailUser.sanitizeName(name));
     }
 

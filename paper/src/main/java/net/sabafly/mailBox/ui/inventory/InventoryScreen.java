@@ -89,7 +89,8 @@ public abstract class InventoryScreen implements Screen {
     @Override
     public void close() {
         ThreadUtils.runSync(viewer, () -> {
-            if (viewer.isOnline() && viewer.getOpenInventory().getTopInventory().getHolder() instanceof Holder h && h.screen() == this) {
+            if (viewer.isOnline() && viewer.getOpenInventory().getTopInventory().getHolder() instanceof Holder h
+                    && h.screen() == this) {
                 viewer.closeInventory();
             }
         });

@@ -36,9 +36,11 @@ public interface Attachment<C extends AttachmentContent<?>> {
     ItemStack icon();
 
     /**
-     * @return duration after delivery before expiration, or {@code null} for no expiration
+     * @return duration after delivery before expiration, or {@code null} for no
+     *         expiration
      */
-    @Nullable Duration expireDuration();
+    @Nullable
+    Duration expireDuration();
 
     C content();
 

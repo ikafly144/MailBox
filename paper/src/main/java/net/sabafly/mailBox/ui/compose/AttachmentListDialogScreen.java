@@ -55,8 +55,7 @@ public class AttachmentListDialogScreen extends DialogScreen {
             ScreenNavigator navigator,
             List<IAttachment<?, ?>> initialAttachments,
             boolean templateMode,
-            Consumer<List<IAttachment<?, ?>>> onSave
-    ) {
+            Consumer<List<IAttachment<?, ?>>> onSave) {
         this(viewer, navigator, initialAttachments, templateMode, false, onSave);
     }
 
@@ -66,8 +65,7 @@ public class AttachmentListDialogScreen extends DialogScreen {
             List<IAttachment<?, ?>> initialAttachments,
             boolean templateMode,
             boolean codMode,
-            Consumer<List<IAttachment<?, ?>>> onSave
-    ) {
+            Consumer<List<IAttachment<?, ?>>> onSave) {
         super(viewer, navigator);
         this.attachments = new ArrayList<>(Objects.requireNonNull(initialAttachments, "initialAttachments"));
         this.templateMode = templateMode;
@@ -125,17 +123,15 @@ public class AttachmentListDialogScreen extends DialogScreen {
                                 viewer,
                                 navigator,
                                 miniMessage().deserialize(msg.attachmentAppendItem),
-                                picked -> addAttachment(new ItemAttachment(picked, false, null, java.time.Duration.ZERO), cfg)
-                        ));
-                    }
-            ));
+                                picked -> addAttachment(
+                                        new ItemAttachment(picked, false, null, java.time.Duration.ZERO), cfg)));
+                    }));
         }
 
         if (!codMode && viewer.hasPermission("mailbox.attachment.vault") && MailBox.isVaultEnabled()) {
             String currency = EconomyUtils.getEconomy().currencyNamePlural();
             Component title = miniMessage().deserialize(
-                    msg.attachmentAppendVault.replaceAll("\\{currency}", Matcher.quoteReplacement(currency))
-            );
+                    msg.attachmentAppendVault.replaceAll("\\{currency}", Matcher.quoteReplacement(currency)));
             actions.add(DialogBuilderHelper.button(
                     title,
                     BUTTON_WIDTH,
@@ -160,10 +156,8 @@ public class AttachmentListDialogScreen extends DialogScreen {
                                     } catch (NumberFormatException e) {
                                         errorBanner = miniMessage().deserialize(msg.composeInvalidVaultAmount);
                                     }
-                                }
-                        ));
-                    }
-            ));
+                                }));
+                    }));
         }
 
         if (viewer.hasPermission("mailbox.attachment.command")) {
@@ -179,10 +173,8 @@ public class AttachmentListDialogScreen extends DialogScreen {
                         navigator.push(new CommandAttachmentDialogScreen(
                                 viewer,
                                 navigator,
-                                attachment -> addAttachment(attachment, cfg)
-                        ));
-                    }
-            ));
+                                attachment -> addAttachment(attachment, cfg)));
+                    }));
         }
 
         if (viewer.hasPermission("mailbox.attachment.message")) {
@@ -198,10 +190,8 @@ public class AttachmentListDialogScreen extends DialogScreen {
                         navigator.push(new MessageAttachmentDialogScreen(
                                 viewer,
                                 navigator,
-                                attachment -> addAttachment(attachment, cfg)
-                        ));
-                    }
-            ));
+                                attachment -> addAttachment(attachment, cfg)));
+                    }));
         }
 
         for (int i = 0; i < attachments.size(); i++) {
@@ -210,20 +200,17 @@ public class AttachmentListDialogScreen extends DialogScreen {
             actions.add(DialogBuilderHelper.button(
                     miniMessage().deserialize(
                             msg.composeRemoveAttachmentButton,
-                            Placeholder.component("name", att.getName())
-                    ),
+                            Placeholder.component("name", att.getName())),
                     BUTTON_WIDTH,
                     (_, _) -> {
                         attachments.remove(idx);
                         refresh();
-                    }
-            ));
+                    }));
             if (templateMode) {
                 actions.add(DialogBuilderHelper.button(
                         miniMessage().deserialize(
                                 msg.composeSetExpirationButton,
-                                Placeholder.component("name", att.getName())
-                        ),
+                                Placeholder.component("name", att.getName())),
                         BUTTON_WIDTH,
                         (_, _) -> navigator.push(new TextInputDialogScreen(
                                 viewer,
@@ -231,9 +218,9 @@ public class AttachmentListDialogScreen extends DialogScreen {
                                 miniMessage().deserialize(msg.setExpiration),
                                 Optional.ofNullable(att.expireDuration())
                                         .map(d -> Duration.of("%d%s".formatted(
-                                                d.toMinutes() == 0 ? d.toSeconds() : d.toHours() == 0 ? d.toMinutes() : d.toHours(),
-                                                d.toMinutes() == 0 ? "s" : d.toHours() == 0 ? "m" : "h"
-                                        )).value())
+                                                d.toMinutes() == 0 ? d.toSeconds()
+                                                        : d.toHours() == 0 ? d.toMinutes() : d.toHours(),
+                                                d.toMinutes() == 0 ? "s" : d.toHours() == 0 ? "m" : "h")).value())
                                         .orElse(null),
                                 false,
                                 30,
@@ -244,9 +231,7 @@ public class AttachmentListDialogScreen extends DialogScreen {
                                     } catch (Exception e) {
                                         errorBanner = Component.text(e.getMessage(), NamedTextColor.RED);
                                     }
-                                }
-                        ))
-                ));
+                                }))));
             }
         }
 
@@ -262,8 +247,7 @@ public class AttachmentListDialogScreen extends DialogScreen {
                                 (_, _) -> {
                                     onSave.accept(List.copyOf(attachments));
                                     navigator.pop();
-                                }
-                        ))
+                                }))
                         .build()));
         return CompletableFuture.completedFuture(dialog);
     }

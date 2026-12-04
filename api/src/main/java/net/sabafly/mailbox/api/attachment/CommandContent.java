@@ -5,7 +5,8 @@ import com.google.common.base.Preconditions;
 import java.util.Objects;
 
 /**
- * Console command payload executed when claimed ({@code {player}} is replaced with player name).
+ * Console command payload executed when claimed ({@code {player}} is replaced
+ * with player name).
  */
 public record CommandContent(String value) implements AttachmentContent<String> {
 

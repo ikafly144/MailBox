@@ -6,7 +6,8 @@ import java.time.Instant;
 import java.util.UUID;
 
 /**
- * Represents a persisted attachment bound to a delivered {@link net.sabafly.mailbox.api.model.Mail}.
+ * Represents a persisted attachment bound to a delivered
+ * {@link net.sabafly.mailbox.api.model.Mail}.
  *
  * @param <C> content payload type
  */
@@ -20,7 +21,9 @@ public interface MailAttachment<C extends AttachmentContent<?>> extends Attachme
 
     boolean canClaim();
 
-    @Nullable Instant receivedAt();
+    @Nullable
+    Instant receivedAt();
 
-    @Nullable Instant expiresAt();
+    @Nullable
+    Instant expiresAt();
 }

@@ -24,8 +24,7 @@ public final class MailBoxApiImpl implements MailBoxAPI {
             UserService users,
             MailService mails,
             TemplateService templates,
-            MailBoxUI ui
-    ) {
+            MailBoxUI ui) {
         this.users = Objects.requireNonNull(users, "users");
         this.mails = Objects.requireNonNull(mails, "mails");
         this.templates = Objects.requireNonNull(templates, "templates");

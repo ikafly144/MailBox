@@ -26,14 +26,13 @@ import static net.kyori.adventure.text.serializer.plain.PlainTextComponentSerial
 
 public class DurationArgumentType implements CustomArgumentType<Duration, String> {
 
-    private static final SimpleCommandExceptionType ERROR_INVALID_UNIT = new SimpleCommandExceptionType(() -> plainText().serialize(Component.translatable("argument.time.invalid_unit")));
+    private static final SimpleCommandExceptionType ERROR_INVALID_UNIT = new SimpleCommandExceptionType(
+            () -> plainText().serialize(Component.translatable("argument.time.invalid_unit")));
     private static final Dynamic2CommandExceptionType ERROR_TICK_COUNT_TOO_LOW = new Dynamic2CommandExceptionType(
-            (value, limit) -> ()-> plainText().serialize(miniMessage().deserialize(
+            (value, limit) -> () -> plainText().serialize(miniMessage().deserialize(
                     "The duration must not be less than <limit>: found <value>",
                     Placeholder.parsed("value", String.valueOf(value)),
-                    Placeholder.parsed("limit", String.valueOf(limit))
-            ))
-    );
+                    Placeholder.parsed("limit", String.valueOf(limit)))));
     private static final Object2IntMap<String> UNITS = new Object2IntOpenHashMap<>();
     private final int minimum;
 
@@ -71,7 +70,8 @@ public class DurationArgumentType implements CustomArgumentType<Duration, String
     }
 
     @Override
-    public <S> @NonNull CompletableFuture<Suggestions> listSuggestions(@NonNull CommandContext<S> context, SuggestionsBuilder builder) {
+    public <S> @NonNull CompletableFuture<Suggestions> listSuggestions(@NonNull CommandContext<S> context,
+            SuggestionsBuilder builder) {
         StringReader reader = new StringReader(builder.getRemaining());
 
         try {
@@ -86,7 +86,7 @@ public class DurationArgumentType implements CustomArgumentType<Duration, String
     static CompletableFuture<Suggestions> suggest(Iterable<String> values, SuggestionsBuilder builder) {
         String lowerPrefix = builder.getRemaining().toLowerCase(Locale.ROOT);
 
-        for(String name : values) {
+        for (String name : values) {
             if (matchesSubStr(lowerPrefix, name.toLowerCase(Locale.ROOT))) {
                 builder.suggest(name);
             }
@@ -99,7 +99,7 @@ public class DurationArgumentType implements CustomArgumentType<Duration, String
 
     static boolean matchesSubStr(String pattern, String input) {
         int indexOfSplitter;
-        for(int index = 0; !input.startsWith(pattern, index); index = indexOfSplitter + 1) {
+        for (int index = 0; !input.startsWith(pattern, index); index = indexOfSplitter + 1) {
             indexOfSplitter = MATCH_SPLITTER.indexIn(input, index);
             if (indexOfSplitter < 0) {
                 return false;

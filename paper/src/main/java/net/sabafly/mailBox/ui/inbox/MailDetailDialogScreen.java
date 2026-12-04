@@ -60,8 +60,7 @@ public class MailDetailDialogScreen extends DialogScreen {
             ScreenNavigator navigator,
             MailUser owner,
             Mail initialMail,
-            MailServiceImpl mailService
-    ) {
+            MailServiceImpl mailService) {
         super(viewer, navigator);
         this.owner = Objects.requireNonNull(owner, "owner");
         this.currentMail = Objects.requireNonNull(initialMail, "initialMail");
@@ -105,8 +104,8 @@ public class MailDetailDialogScreen extends DialogScreen {
         LocalDateTime sent = LocalDateTime.ofInstant(mail.sentAt(), ZoneId.systemDefault());
         Component headerDesc = miniMessage().deserialize(
                 msg.senderValue,
-                Placeholder.parsed("sender", mail.sender().name())
-        ).append(Component.newline()).append(Component.text(DateUtils.format(sent), NamedTextColor.GRAY));
+                Placeholder.parsed("sender", mail.sender().name())).append(Component.newline())
+                .append(Component.text(DateUtils.format(sent), NamedTextColor.GRAY));
 
         body.add(DialogBody.item(UiComponents.senderHead(mail.sender()))
                 .description(DialogBody.plainMessage(headerDesc, 260))
@@ -123,8 +122,7 @@ public class MailDetailDialogScreen extends DialogScreen {
             body.add(DialogBody.item(attachment.icon())
                     .description(DialogBody.plainMessage(
                             UiComponents.attachmentDescription(attachment, cfg, msg, mail.codStatus()),
-                            260
-                    ))
+                            260))
                     .showDecorations(true)
                     .showTooltip(true)
                     .build());
@@ -137,8 +135,7 @@ public class MailDetailDialogScreen extends DialogScreen {
                 actions.add(DialogBuilderHelper.button(
                         miniMessage().deserialize(
                                 msg.codPayButton,
-                                Placeholder.unparsed("price", formattedPrice)
-                        ),
+                                Placeholder.unparsed("price", formattedPrice)),
                         BUTTON_WIDTH,
                         (_, _) -> navigator.push(new ConfirmDialogScreen(
                                 viewer,
@@ -147,22 +144,19 @@ public class MailDetailDialogScreen extends DialogScreen {
                                 miniMessage().deserialize(
                                         msg.codPayConfirmContent,
                                         Placeholder.unparsed("price", formattedPrice),
-                                        Placeholder.component("mail_title", plainText().deserialize(mail.subject()))
-                                ),
+                                        Placeholder.component("mail_title", plainText().deserialize(mail.subject()))),
                                 () -> mailService.payCod(viewer, mail.id())
                                         .whenComplete((_, err) -> {
                                             if (err != null) {
-                                                this.statusBanner = Component.text(UiManager.describeError(err), NamedTextColor.RED);
+                                                this.statusBanner = Component.text(UiManager.describeError(err),
+                                                        NamedTextColor.RED);
                                             } else {
                                                 this.statusBanner = miniMessage().deserialize(
                                                         msg.codPaySuccess,
-                                                        Placeholder.unparsed("price", formattedPrice)
-                                                );
+                                                        Placeholder.unparsed("price", formattedPrice));
                                             }
                                             navigator.pop();
-                                        })
-                        ))
-                ));
+                                        })))));
 
                 actions.add(DialogBuilderHelper.button(
                         miniMessage().deserialize(msg.codRejectButton),
@@ -173,19 +167,17 @@ public class MailDetailDialogScreen extends DialogScreen {
                                 miniMessage().deserialize(msg.codRejectConfirmTitle),
                                 miniMessage().deserialize(
                                         msg.codRejectConfirmContent,
-                                        Placeholder.component("mail_title", plainText().deserialize(mail.subject()))
-                                ),
+                                        Placeholder.component("mail_title", plainText().deserialize(mail.subject()))),
                                 () -> mailService.rejectCod(viewer, mail.id())
                                         .whenComplete((_, err) -> {
                                             if (err != null) {
-                                                this.statusBanner = Component.text(UiManager.describeError(err), NamedTextColor.RED);
+                                                this.statusBanner = Component.text(UiManager.describeError(err),
+                                                        NamedTextColor.RED);
                                             } else {
                                                 this.statusBanner = miniMessage().deserialize(msg.codRejectSuccess);
                                             }
                                             navigator.pop();
-                                        })
-                        ))
-                ));
+                                        })))));
             } else if (mail.canClaimAttachments()) {
                 if (mail.hasUnclaimedAttachments()) {
                     actions.add(DialogBuilderHelper.button(
@@ -194,20 +186,21 @@ public class MailDetailDialogScreen extends DialogScreen {
                             (_, _) -> mailService.claimAllAttachments(viewer, List.of(mail.id()))
                                     .whenComplete((result, err) -> {
                                         if (err != null) {
-                                            this.statusBanner = Component.text(UiManager.describeError(err), NamedTextColor.RED);
+                                            this.statusBanner = Component.text(UiManager.describeError(err),
+                                                    NamedTextColor.RED);
                                         } else {
                                             this.statusBanner = miniMessage().deserialize(
                                                     msg.inboxBulkClaimResult,
-                                                    Placeholder.parsed("claimed", String.valueOf(result.attachmentsClaimed())),
+                                                    Placeholder.parsed("claimed",
+                                                            String.valueOf(result.attachmentsClaimed())),
                                                     Placeholder.parsed("mails", String.valueOf(result.mailsAffected())),
-                                                    Placeholder.parsed("skipped", String.valueOf(result.attachmentsSkipped()))
-                                            );
+                                                    Placeholder.parsed("skipped",
+                                                            String.valueOf(result.attachmentsSkipped())));
                                         }
                                         if (navigator.current().orElse(null) == this) {
                                             refresh();
                                         }
-                                    })
-                    ));
+                                    })));
                 }
 
                 for (MailAttachment<?> attachment : mail.attachments()) {
@@ -217,21 +210,20 @@ public class MailDetailDialogScreen extends DialogScreen {
                     actions.add(DialogBuilderHelper.button(
                             miniMessage().deserialize(
                                     msg.claimAttachmentButton,
-                                    Placeholder.component("attachment", attachment.displayName())
-                            ),
+                                    Placeholder.component("attachment", attachment.displayName())),
                             BUTTON_WIDTH,
                             (_, _) -> mailService.claimAttachment(viewer, mail.id(), attachment.id())
                                     .whenComplete((_, err) -> {
                                         if (err != null) {
-                                            this.statusBanner = Component.text(UiManager.describeError(err), NamedTextColor.RED);
+                                            this.statusBanner = Component.text(UiManager.describeError(err),
+                                                    NamedTextColor.RED);
                                         } else {
                                             this.statusBanner = null;
                                         }
                                         if (navigator.current().orElse(null) == this) {
                                             refresh();
                                         }
-                                    })
-                    ));
+                                    })));
                 }
             }
         }
@@ -250,9 +242,7 @@ public class MailDetailDialogScreen extends DialogScreen {
                             mailService,
                             MailBox.api().users(),
                             mail.sender().key().asMinimalString(),
-                            replySubject
-                    ))
-            ));
+                            replySubject))));
         }
 
         if (isOwnerView()) {
@@ -262,13 +252,13 @@ public class MailDetailDialogScreen extends DialogScreen {
                     (_, _) -> mailService.markRead(mail.id(), false)
                             .whenComplete((_, err) -> {
                                 if (err != null) {
-                                    this.statusBanner = Component.text(UiManager.describeError(err), NamedTextColor.RED);
+                                    this.statusBanner = Component.text(UiManager.describeError(err),
+                                            NamedTextColor.RED);
                                     refresh();
                                 } else {
                                     navigator.pop();
                                 }
-                            })
-            ));
+                            })));
         }
 
         actions.add(DialogBuilderHelper.button(
@@ -291,20 +281,18 @@ public class MailDetailDialogScreen extends DialogScreen {
                             miniMessage().deserialize(msg.deleteMailConfirmTitle),
                             miniMessage().deserialize(
                                     msg.deleteMailConfirmContent,
-                                    Placeholder.component("mail_title", plainText().deserialize(mail.subject()))
-                            ),
+                                    Placeholder.component("mail_title", plainText().deserialize(mail.subject()))),
                             () -> mailService.delete(mail.id(), false)
                                     .whenComplete((_, err) -> {
                                         if (err != null) {
-                                            this.statusBanner = Component.text(UiManager.describeError(err), NamedTextColor.RED);
+                                            this.statusBanner = Component.text(UiManager.describeError(err),
+                                                    NamedTextColor.RED);
                                             navigator.pop();
                                         } else {
                                             navigator.pop(2);
                                         }
-                                    })
-                    ));
-                }
-        ));
+                                    })));
+                }));
 
         return Dialog.create(factory -> factory.empty()
                 .base(DialogBase.builder(plainText().deserialize(mail.subject()))
@@ -315,8 +303,7 @@ public class MailDetailDialogScreen extends DialogScreen {
                         .columns(2)
                         .exitAction(DialogBuilderHelper.button(
                                 miniMessage().deserialize(msg.backToInboxButton),
-                                (_, _) -> navigator.pop()
-                        ))
+                                (_, _) -> navigator.pop()))
                         .build()));
     }
 }

@@ -67,8 +67,7 @@ class ItemPickerScreenTest {
                 Component.text("Pick Item"),
                 null,
                 pickedItems::add,
-                queuedTasks::add
-        );
+                queuedTasks::add);
     }
 
     @Test

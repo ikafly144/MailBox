@@ -53,7 +53,14 @@ public class LocaleManager {
         ensureLocaleFilesExist();
         Path localeFile = dataDir.resolve("locales").resolve(locale.fileName() + ".yml");
 
-        YamlConfigurationLoader loader = YamlConfigurationLoader.builder().path(localeFile).nodeStyle(NodeStyle.BLOCK).indent(2).defaultOptions(options -> options.shouldCopyDefaults(true).mapFactory(MapFactories.insertionOrdered()).serializers(builder -> builder.register(DurationSerializer.SERIALIZER).register(DurationOrDisabledSerializer.SERIALIZER).build())).build();
+        YamlConfigurationLoader loader = YamlConfigurationLoader
+                .builder().path(localeFile).nodeStyle(
+                        NodeStyle.BLOCK)
+                .indent(2)
+                .defaultOptions(options -> options.shouldCopyDefaults(true).mapFactory(MapFactories.insertionOrdered())
+                        .serializers(builder -> builder.register(DurationSerializer.SERIALIZER)
+                                .register(DurationOrDisabledSerializer.SERIALIZER).build()))
+                .build();
 
         this.currentLocale = locale;
         this.messages = loader.load().get(Messages.class, new Messages());
@@ -64,13 +71,20 @@ public class LocaleManager {
      * Save the given Messages instance to the specified locale file.
      *
      * @param messages the Messages instance to save
-     * @param locale the locale to save the messages for
+     * @param locale   the locale to save the messages for
      */
     public void saveLocale(Messages messages, Locale locale) {
         ensureLocaleFilesExist();
         Path localeFile = dataDir.resolve("locales").resolve(locale.fileName() + ".yml");
 
-        YamlConfigurationLoader loader = YamlConfigurationLoader.builder().path(localeFile).nodeStyle(NodeStyle.BLOCK).indent(2).defaultOptions(options -> options.shouldCopyDefaults(true).mapFactory(MapFactories.insertionOrdered()).serializers(builder -> builder.register(DurationSerializer.SERIALIZER).register(DurationOrDisabledSerializer.SERIALIZER).build())).build();
+        YamlConfigurationLoader loader = YamlConfigurationLoader
+                .builder().path(localeFile).nodeStyle(
+                        NodeStyle.BLOCK)
+                .indent(2)
+                .defaultOptions(options -> options.shouldCopyDefaults(true).mapFactory(MapFactories.insertionOrdered())
+                        .serializers(builder -> builder.register(DurationSerializer.SERIALIZER)
+                                .register(DurationOrDisabledSerializer.SERIALIZER).build()))
+                .build();
         try {
             loader.save(loader.createNode().set(Messages.class, messages));
             logger.info("Saved locale: {}", locale.fileName());
@@ -92,12 +106,14 @@ public class LocaleManager {
         }
 
         for (Locale locale : Locale.values()) {
-            copyResourceIfMissing("/locales/" + locale.fileName() + ".yml", localesDir.resolve(locale.fileName() + ".yml"));
+            copyResourceIfMissing("/locales/" + locale.fileName() + ".yml",
+                    localesDir.resolve(locale.fileName() + ".yml"));
         }
     }
 
     private void copyResourceIfMissing(String resource, Path target) {
-        if (Files.exists(target)) return;
+        if (Files.exists(target))
+            return;
         try (InputStream in = getClass().getResourceAsStream(resource)) {
             if (in == null) {
                 logger.warn("Bundled locale resource not found: {}", resource);

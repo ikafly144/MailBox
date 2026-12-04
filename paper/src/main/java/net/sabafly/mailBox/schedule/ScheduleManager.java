@@ -49,8 +49,10 @@ public class ScheduleManager {
         task = Bukkit.getAsyncScheduler().runAtFixedRate(plugin, _ -> {
             List<MailTemplateImpl> templates = database().getAllMailTemplates().stream()
                     .filter(MailTemplateImpl::autoSend)
-                    .filter(mailTemplate -> mailTemplate.startTime() != null && mailTemplate.startTime().isBefore(LocalDateTime.now()))
-                    .filter(mailTemplate -> mailTemplate.endTime() == null || mailTemplate.endTime().isAfter(LocalDateTime.now()))
+                    .filter(mailTemplate -> mailTemplate.startTime() != null
+                            && mailTemplate.startTime().isBefore(LocalDateTime.now()))
+                    .filter(mailTemplate -> mailTemplate.endTime() == null
+                            || mailTemplate.endTime().isAfter(LocalDateTime.now()))
                     .toList();
             Bukkit.getOnlinePlayers().forEach(player -> {
                 if (!(database().getUser(player.getUniqueId()) instanceof PlayerMailUser playerMailUser)) {
@@ -58,12 +60,14 @@ public class ScheduleManager {
                 }
                 ThreadUtils.runSync(player, () -> {
                     for (MailTemplateImpl template : templates) {
-                        if (!Optional.ofNullable(template.permission()).map(permission -> player.permissionValue(permission) == TriState.TRUE).orElse(true)) {
+                        if (!Optional.ofNullable(template.permission())
+                                .map(permission -> player.permissionValue(permission) == TriState.TRUE).orElse(true)) {
                             continue;
                         }
                         if (template.codPrice() > 0.0) {
                             boolean invalidCodTemplate = template.attachmentsInternal().isEmpty()
-                                    || template.attachmentsInternal().stream().anyMatch(a -> a.getType() == AttachmentType.VAULT_VALUE)
+                                    || template.attachmentsInternal().stream()
+                                            .anyMatch(a -> a.getType() == AttachmentType.VAULT_VALUE)
                                     || !MailBox.config().cod.enabled
                                     || !MailBox.isVaultEnabled();
                             if (invalidCodTemplate) {
@@ -73,8 +77,12 @@ public class ScheduleManager {
                         long intervalCount = template.intervalCount();
                         Bukkit.getAsyncScheduler().runNow(plugin, _ -> {
                             if (database().hasUserTemplate(playerMailUser, template, (int) intervalCount)) {
-                                Optional<LocalDateTime> time = database().getUserTemplateTime(playerMailUser, template, (int) intervalCount);
-                                if (template.interval() == null || time.map(t -> Optional.ofNullable(template.interval()).map(Duration.between(t, LocalDateTime.now())::compareTo).map(i -> i < 0).orElse(false)).orElse(false)) {
+                                Optional<LocalDateTime> time = database().getUserTemplateTime(playerMailUser, template,
+                                        (int) intervalCount);
+                                if (template.interval() == null
+                                        || time.map(t -> Optional.ofNullable(template.interval())
+                                                .map(Duration.between(t, LocalDateTime.now())::compareTo)
+                                                .map(i -> i < 0).orElse(false)).orElse(false)) {
                                     return;
                                 }
                                 database().deleteUserTemplate(playerMailUser, template, (int) intervalCount);
@@ -121,21 +129,25 @@ public class ScheduleManager {
                         .count();
                 if (!mails.isEmpty()) {
                     ThreadUtils.runSync(player, () -> {
-                        player.sendMessage(PlaceholderUtils.deserialize(player, messages().unreadMail, TagResolver.builder().tag("count", Tag.inserting(Component.text(mails.size()))).build()));
+                        player.sendMessage(PlaceholderUtils.deserialize(player, messages().unreadMail, TagResolver
+                                .builder().tag("count", Tag.inserting(Component.text(mails.size()))).build()));
                         player.playSound(Sound.sound().type(org.bukkit.Sound.UI_BUTTON_CLICK).pitch(2).build());
                     });
                     notified = true;
                 }
                 if (unreceivedAttachments > 0) {
                     ThreadUtils.runSync(player, () -> {
-                        player.sendMessage(PlaceholderUtils.deserialize(player, messages().unreceivedAttachment, TagResolver.builder().tag("count", Tag.inserting(Component.text(unreceivedAttachments))).build()));
+                        player.sendMessage(PlaceholderUtils.deserialize(player, messages().unreceivedAttachment,
+                                TagResolver.builder().tag("count", Tag.inserting(Component.text(unreceivedAttachments)))
+                                        .build()));
                         player.playSound(Sound.sound().type(org.bukkit.Sound.UI_BUTTON_CLICK).pitch(2).build());
                     });
                     notified = true;
                 }
                 if (pendingCod > 0) {
                     ThreadUtils.runSync(player, () -> {
-                        player.sendMessage(PlaceholderUtils.deserialize(player, messages().pendingCodMail, TagResolver.builder().tag("count", Tag.inserting(Component.text(pendingCod))).build()));
+                        player.sendMessage(PlaceholderUtils.deserialize(player, messages().pendingCodMail,
+                                TagResolver.builder().tag("count", Tag.inserting(Component.text(pendingCod))).build()));
                         player.playSound(Sound.sound().type(org.bukkit.Sound.UI_BUTTON_CLICK).pitch(2).build());
                     });
                     notified = true;
@@ -143,7 +155,8 @@ public class ScheduleManager {
             }
             List<MailImpl> notifications = database().getAllUserNotification(user);
             database().deleteAllUserNotification(user);
-            if (notifications.isEmpty()) return;
+            if (notifications.isEmpty())
+                return;
             int size = notifications.size();
             size -= (int) notifications.stream()
                     .filter(MailImpl::read)
@@ -151,14 +164,17 @@ public class ScheduleManager {
             if (size > 0) {
                 final int finalSize = size;
                 ThreadUtils.runSync(player, () -> {
-                    player.sendMessage(PlaceholderUtils.deserialize(player, messages().newMail, TagResolver.builder().tag("count", Tag.inserting(Component.text(finalSize))).build()));
+                    player.sendMessage(PlaceholderUtils.deserialize(player, messages().newMail,
+                            TagResolver.builder().tag("count", Tag.inserting(Component.text(finalSize))).build()));
                     player.playSound(Sound.sound().type(org.bukkit.Sound.UI_TOAST_IN).build());
                 });
                 notified = true;
             }
         } finally {
             if (notified) {
-                ThreadUtils.runSync(player, () -> player.sendMessage(PlaceholderUtils.deserialize(player, messages().howToOpenMail, TagResolver.builder().tag("command", Tag.inserting(Component.text("/mail"))).build())));
+                ThreadUtils.runSync(player,
+                        () -> player.sendMessage(PlaceholderUtils.deserialize(player, messages().howToOpenMail,
+                                TagResolver.builder().tag("command", Tag.inserting(Component.text("/mail"))).build())));
             }
         }
     }

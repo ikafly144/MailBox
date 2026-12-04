@@ -13,7 +13,8 @@ import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 
 /**
- * Asynchronous service for creating, querying, updating, and sending mail templates.
+ * Asynchronous service for creating, querying, updating, and sending mail
+ * templates.
  */
 public interface TemplateService {
 

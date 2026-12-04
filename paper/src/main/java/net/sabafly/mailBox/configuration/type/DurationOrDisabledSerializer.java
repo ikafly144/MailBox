@@ -18,7 +18,8 @@ public class DurationOrDisabledSerializer extends ScalarSerializer<DurationOrDis
 
     public DurationOrDisabled deserialize(@NonNull Type type, @NonNull Object obj) throws SerializationException {
         if (obj instanceof String string) {
-            return "disabled".equalsIgnoreCase(string) ? DurationOrDisabled.USE_DISABLED : new DurationOrDisabled(Optional.of(DurationSerializer.SERIALIZER.deserialize(string)));
+            return "disabled".equalsIgnoreCase(string) ? DurationOrDisabled.USE_DISABLED
+                    : new DurationOrDisabled(Optional.of(DurationSerializer.SERIALIZER.deserialize(string)));
         } else {
             String var10002 = String.valueOf(obj);
             throw new SerializationException(var10002 + "(" + type + ") is not a duration or 'disabled'");

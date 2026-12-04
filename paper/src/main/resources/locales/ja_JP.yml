@@ -25,8 +25,8 @@ attachment-lore: |-
 read: <green>既読</green>
 unread: <red>未読</red>
 content: 内容
-content-info: '内容: <bold><length> 文字</bold>'
-subject-value: '件名: <bold><subject></bold>'
+content-info: "内容: <bold><length> 文字</bold>"
+subject-value: "件名: <bold><subject></bold>"
 set-subject: 件名を設定
 set-content: 内容を設定
 attachment-append-item: <gray>アイテムを追加</gray>
@@ -35,7 +35,7 @@ set-attachment: 添付を設定
 send: 送信
 create-mail-success: <green>メールが作成されました</green>
 create-mail-error: <red>メールの作成に失敗しました</red>
-sender-value: '送信者: <bold><sender></bold>'
+sender-value: "送信者: <bold><sender></bold>"
 set-sender: 送信者を設定
 next-page: 次のページ
 previous-page: 前のページ
@@ -84,16 +84,16 @@ page: ページ
 mails: 通のメール
 no-value: <gray>なし</gray>
 mail-box-full: <red>受信者のメールボックスが満杯です</red>
-deposit: '{value} を預入'
+deposit: "{value} を預入"
 set-name: 名前を設定
-name-value: '<gray>名前: <bold><yellow><name></yellow></bold></gray>'
-command-value: '<gray>コマンド: <bold><yellow><command></yellow></bold></gray>'
+name-value: "<gray>名前: <bold><yellow><name></yellow></bold></gray>"
+command-value: "<gray>コマンド: <bold><yellow><command></yellow></bold></gray>"
 set-command: コマンドを設定
 append: 追加
-attachment-append-vault: '{currency} を追加'
+attachment-append-vault: "{currency} を追加"
 display-item: 表示アイテム
 set-expiration: 有効期限を設定
-expiration-value: '<gray>有効期限: <bold><yellow><expiration></yellow></bold></gray>'
+expiration-value: "<gray>有効期限: <bold><yellow><expiration></yellow></bold></gray>"
 close-button: 閉じる
 attachment-command-error: <red>コマンド添付の設定中にエラーが発生しました。コマンドを確認してください</red>
 submit-button: 送信
@@ -114,15 +114,15 @@ reload-success: <green>設定がリロードされました</green>
 how-to-open-mail: <gray><command> を使用するか、<yellow><key:key.quickActions></yellow> を押してメールボックスを開きます。</gray>
 send-template-success: <template> を <count> 人のプレイヤーに送信しました。
 not-enough-money: <red>この操作に必要な <missing_amount> <currency> が不足しています</red>
-mail-price-info: '<gray>メール料金: <yellow><price> <currency></yellow></gray>'
-attachment-price-info: '<gray>添付料金: <yellow><price> <currency> × <count></yellow></gray>'
-total-price-info: '<gray>合計: <yellow><price> <currency></yellow></gray>'
+mail-price-info: "<gray>メール料金: <yellow><price> <currency></yellow></gray>"
+attachment-price-info: "<gray>添付料金: <yellow><price> <currency> × <count></yellow></gray>"
+total-price-info: "<gray>合計: <yellow><price> <currency></yellow></gray>"
 inbox-owner: <dark_gray>{owner} の受信箱</dark_gray>
 template-already-exists: <red><template> というテンプレートは既に存在します</red>
 not-enough-attachment-content: <red>添付コンテンツの一部が不足しています。</red>
-template-attachment-list: '<template> の添付:<br><attachments>'
+template-attachment-list: "<template> の添付:<br><attachments>"
 template-no-attachments: <template> に添付はありません
-invalid-attachment-index: '<red>無効な添付インデックス: <index></red>'
+invalid-attachment-index: "<red>無効な添付インデックス: <index></red>"
 template-attachment-add-success: <template> に添付 <attachment> を追加しました
 template-attachment-delete-success: <template> から添付 <attachment> を削除しました
 template-create-success: テンプレート <template> を作成しました
@@ -132,11 +132,11 @@ template-edit-content-success: テンプレート <template> の内容を編集�
 template-edit-sender-success: テンプレート <template> の送信者を <sender> に編集しました
 delete-mail-confirm-title: <red>削除</red><white>確認</white>
 delete-mail-confirm-content: <gray>メール <mail_title> を削除しますか？</gray>
-attachment-cannot-open: '<red>添付 <attachment> を開けません。理由: <reason></red>'
+attachment-cannot-open: "<red>添付 <attachment> を開けません。理由: <reason></red>"
 attachment-expired: <red>期限切れ</red>
 attachment-already-received: <red>受取済</red>
 attachment-append-message: <gray>メッセージを追加</gray>
-inbox-summary: '<gray>合計: <white><total></white> | 未読: <yellow><unread></yellow> | ページ: <white><page>/<total_pages></white></gray>'
+inbox-summary: "<gray>合計: <white><total></white> | 未読: <yellow><unread></yellow> | ページ: <white><page>/<total_pages></white></gray>"
 inbox-empty: <gray>メールが見つかりませんでした。</gray>
 inbox-search-label: 検索 (件名・本文・差出人)
 inbox-filter-label: 絞り込み
@@ -149,7 +149,7 @@ inbox-compose-button: メール作成
 inbox-bulk-select-button: 一括選択
 inbox-back-to-browse-button: 通常表示に戻る
 inbox-select-mode-title: <red>一括</red><white>選択</white> (<count> 件選択中) {page}/{total_pages} ページ
-inbox-selection-summary: '<gray>全ページ合計選択数: <yellow><count></yellow> 件</gray>'
+inbox-selection-summary: "<gray>全ページ合計選択数: <yellow><count></yellow> 件</gray>"
 inbox-select-all-page-button: このページを全選択
 inbox-clear-selection-button: 選択をすべて解除
 inbox-bulk-mark-read-button: 選択を既読にする
@@ -164,7 +164,7 @@ inbox-bulk-delete-result: <green><deleted> 件を削除しました (未受取�
 back-button: 戻る
 back-to-inbox-button: 受信箱に戻る
 claim-all-button: 添付をすべて受取
-claim-attachment-button: '受取: <attachment>'
+claim-attachment-button: "受取: <attachment>"
 reply-button: 返信する
 mark-unread-button: 未読にする
 delete-has-unclaimed-warning: <red>未受取の添付が残っているため削除できません。</red>
@@ -177,32 +177,32 @@ compose-attachment-limit-error: <red>添付数の上限に達しています。<
 compose-message-label: メッセージ
 compose-set-icon-button: アイコン選択 (手持ちからクリック)
 compose-add-attachment-button: 添付を追加
-compose-remove-attachment-button: '削除: <name>'
-compose-set-expiration-button: '期限設定: <name>'
+compose-remove-attachment-button: "削除: <name>"
+compose-set-expiration-button: "期限設定: <name>"
 compose-pick-icon-hint: <gray>自分のインベントリ内のアイテムをクリックしてアイコンに設定してください。</gray>
 ui-error-generic: <red>画面の読み込み中にエラーが発生しました。コンソールを確認してください。</red>
 inbox-filter-cod-pending: 代引き（未払い）
-cod-badge-pending: '[代引き: <price>]'
-cod-badge-paid: '[支払済]'
-cod-badge-rejected: '[拒否済]'
-cod-badge-expired: '[期限切]'
+cod-badge-pending: "[代引き: <price>]"
+cod-badge-paid: "[支払済]"
+cod-badge-rejected: "[拒否済]"
+cod-badge-expired: "[期限切]"
 cod-status-pending: <gold>支払い待ち</gold>
 cod-status-paid: <green>支払済</green>
 cod-status-rejected: <gray>受取拒否</gray>
 cod-status-expired: <red>期限切れ</red>
 cod-attachment-locked: <gold>代引き支払い後に受取可能</gold>
 cod-attachment-returned: <gray>差出人へ返送済</gray>
-cod-tooltip-line: '<gold>代引き: <white><price></white> | 状態: <status> | 期限: <white><expires></white></gold>'
+cod-tooltip-line: "<gold>代引き: <white><price></white> | 状態: <status> | 期限: <white><expires></white></gold>"
 compose-cod-price-label: 代引き金額 (0または空欄 = 無効)
-compose-cod-fee-info: '<gray>代引き送信手数料: <yellow><fee></yellow></gray>'
-compose-cod-tax-info: '<gray>代引き売上税率: <yellow><tax>%</yellow></gray>'
+compose-cod-fee-info: "<gray>代引き送信手数料: <yellow><fee></yellow></gray>"
+compose-cod-tax-info: "<gray>代引き売上税率: <yellow><tax>%</yellow></gray>"
 compose-invalid-cod-price: <red>代引き金額には 0 または正の数値を入力してください。</red>
 compose-cod-price-range-error: <red>代引き金額は <min> ～ <max> の間で指定してください。</red>
 compose-cod-price-min-error: <red>代引き金額は <min> 以上で指定してください。</red>
 compose-cod-requires-attachment-error: <red>代引きメールには1つ以上の添付が必要です。</red>
 compose-cod-vault-attachment-forbidden: <red>代引きメールには通貨添付を同梱できません。</red>
 cod-disabled-error: <red>現在代引きメール機能は無効です。</red>
-cod-detail-banner: '<gold>代引きメール</gold> | 金額: <yellow><price></yellow> | 状態: <status> | 支払期限: <white><expires></white>'
+cod-detail-banner: "<gold>代引きメール</gold> | 金額: <yellow><price></yellow> | 状態: <status> | 支払期限: <white><expires></white>"
 cod-pay-button: <gold>代金を支払う (<price>)</gold>
 cod-pay-confirm-title: <gold>代引き支払いの確認</gold>
 cod-pay-confirm-content: <gray><yellow><price></yellow> を支払って <white><mail_title></white> の添付を受取可能にしますか？</gray>
@@ -213,14 +213,14 @@ cod-reject-confirm-content: <gray><white><mail_title></white> の受取を拒否
 cod-reject-success: <yellow>代引きメールの受取を拒否し、差出人へ返送しました。</yellow>
 delete-cod-pending-warning: <red>未払いの代引きメールは、支払うか受取拒否するまで削除できません。</red>
 pending-cod-mail: <gold><count> 件の未払いの代引きメールがあります。</gold>
-cod-payout-mail-subject: '[代引き売上] <subject>'
-cod-payout-mail-content: '<gray><white><buyer></white> が <white><subject></white> の代引きを支払いました。<br>請求額: <yellow><price></yellow> | 手数料: <yellow><tax></yellow> | 入金額: <green><net></green></gray>'
-cod-return-rejected-mail-subject: '[代引き返送] <subject>'
-cod-return-rejected-mail-content: '<gray><white><receiver></white> が代引きメール <white><subject></white> (<yellow><price></yellow>) の受取を拒否しました。<br>添付アイテムを返送します。</gray>'
-cod-return-expired-mail-subject: '[代引き期限切れ返送] <subject>'
-cod-return-expired-mail-content: '<gray><white><receiver></white> 宛の代引きメール <white><subject></white> (<yellow><price></yellow>) が期限切れになりました。<br>添付アイテムを返送します。</gray>'
+cod-payout-mail-subject: "[代引き売上] <subject>"
+cod-payout-mail-content: "<gray><white><buyer></white> が <white><subject></white> の代引きを支払いました。<br>請求額: <yellow><price></yellow> | 手数料: <yellow><tax></yellow> | 入金額: <green><net></green></gray>"
+cod-return-rejected-mail-subject: "[代引き返送] <subject>"
+cod-return-rejected-mail-content: "<gray><white><receiver></white> が代引きメール <white><subject></white> (<yellow><price></yellow>) の受取を拒否しました。<br>添付アイテムを返送します。</gray>"
+cod-return-expired-mail-subject: "[代引き期限切れ返送] <subject>"
+cod-return-expired-mail-content: "<gray><white><receiver></white> 宛の代引きメール <white><subject></white> (<yellow><price></yellow>) が期限切れになりました。<br>添付アイテムを返送します。</gray>"
 template-cod-price: 代引き金額
 set-template-cod-price: 代引き金額を設定 (0 = 無効)
 template-edit-cod-success: テンプレート <template> の代引き金額を <price> に編集しました
 template-cod-vault-forbidden: <red>テンプレートで代引き金額と通貨添付を併用することはできません。</red>
-template-cod-lore-line: '<gray>代引き金額: <gold><price></gold>'
+template-cod-lore-line: "<gray>代引き金額: <gold><price></gold>"

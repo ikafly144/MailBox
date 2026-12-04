@@ -25,8 +25,7 @@ public final class ComposeState {
             String subject,
             String content,
             List<IAttachment<?, ?>> attachments,
-            boolean templateMode
-    ) {
+            boolean templateMode) {
         this.recipientInput = Objects.requireNonNullElse(recipientInput, "");
         this.subject = Objects.requireNonNullElse(subject, "");
         this.content = Objects.requireNonNullElse(content, "");

@@ -46,8 +46,7 @@ public class MailImpl implements Comparable<MailImpl>, Mail {
             MailUser receiver,
             String subject,
             String plainContent,
-            List<IAttachment<?, ?>> attachments
-    ) {
+            List<IAttachment<?, ?>> attachments) {
         return new MailImpl(
                 UUID.randomUUID(),
                 sender,
@@ -56,8 +55,7 @@ public class MailImpl implements Comparable<MailImpl>, Mail {
                 escapeMiniMessage(plainContent),
                 attachments,
                 false,
-                LocalDateTime.now()
-        );
+                LocalDateTime.now());
     }
 
     public static MailImpl createFromTemplateNow(
@@ -65,8 +63,7 @@ public class MailImpl implements Comparable<MailImpl>, Mail {
             MailUser receiver,
             String subject,
             String content,
-            List<IAttachment<?, ?>> attachments
-    ) {
+            List<IAttachment<?, ?>> attachments) {
         return createFromTemplateNow(sender, receiver, subject, content, attachments, 0.0, CodStatus.NONE, null);
     }
 
@@ -78,8 +75,7 @@ public class MailImpl implements Comparable<MailImpl>, Mail {
             List<IAttachment<?, ?>> attachments,
             double codPrice,
             CodStatus codStatus,
-            @Nullable LocalDateTime codExpiresAt
-    ) {
+            @Nullable LocalDateTime codExpiresAt) {
         return new MailImpl(
                 UUID.randomUUID(),
                 sender,
@@ -92,8 +88,7 @@ public class MailImpl implements Comparable<MailImpl>, Mail {
                 codPrice,
                 codStatus,
                 codExpiresAt,
-                null
-        );
+                null);
     }
 
     private static String applyPlaceholder(MailUser user, String text) {
@@ -110,8 +105,7 @@ public class MailImpl implements Comparable<MailImpl>, Mail {
             String content,
             List<IAttachment<?, ?>> attachments,
             boolean read,
-            LocalDateTime sentTime
-    ) {
+            LocalDateTime sentTime) {
         this(id, sender, receiver, subject, content, attachments, read, sentTime, 0.0, CodStatus.NONE, null, null);
     }
 
@@ -127,8 +121,7 @@ public class MailImpl implements Comparable<MailImpl>, Mail {
             double codPrice,
             CodStatus codStatus,
             @Nullable LocalDateTime codExpiresAt,
-            @Nullable LocalDateTime codPaidAt
-    ) {
+            @Nullable LocalDateTime codPaidAt) {
         this.id = Objects.requireNonNull(id, "id");
         this.sender = Objects.requireNonNull(sender, "sender");
         this.receiver = Objects.requireNonNull(receiver, "receiver");
@@ -203,7 +196,8 @@ public class MailImpl implements Comparable<MailImpl>, Mail {
     }
 
     public MailImpl withRead(boolean newRead) {
-        return new MailImpl(id, sender, receiver, subject, content, attachments, newRead, sentTime, codPrice, codStatus, codExpiresAt, codPaidAt);
+        return new MailImpl(id, sender, receiver, subject, content, attachments, newRead, sentTime, codPrice, codStatus,
+                codExpiresAt, codPaidAt);
     }
 
     @Override

@@ -20,7 +20,8 @@ class MailExceptionTest {
         assertTrue(first.getMessage().contains(id.toString()));
 
         assertEquals(MailException.ErrorCode.USER_NOT_FOUND, MailException.userNotFound("alice").errorCode());
-        assertEquals(MailException.ErrorCode.ATTACHMENT_UNCLAIMABLE, MailException.attachmentUnclaimable("expired").errorCode());
+        assertEquals(MailException.ErrorCode.ATTACHMENT_UNCLAIMABLE,
+                MailException.attachmentUnclaimable("expired").errorCode());
         assertEquals(MailException.ErrorCode.CANCELLED, MailException.cancelled("cancelled").errorCode());
     }
 }

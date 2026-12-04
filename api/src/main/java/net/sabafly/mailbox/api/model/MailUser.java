@@ -28,7 +28,8 @@ public sealed interface MailUser extends Keyed permits PlayerUser, PluginUser, S
     /**
      * @return optional texture URI used for rendering this user's head icon
      */
-    @Nullable URI skinUrl();
+    @Nullable
+    URI skinUrl();
 
     /**
      * Sanitizes an arbitrary display name into a valid Adventure key value.

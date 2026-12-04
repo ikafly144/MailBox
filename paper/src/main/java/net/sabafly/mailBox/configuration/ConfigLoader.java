@@ -43,8 +43,7 @@ public class ConfigLoader {
                         .serializers(builder -> builder
                                 .register(DurationSerializer.SERIALIZER)
                                 .register(DurationOrDisabledSerializer.SERIALIZER)
-                                .build())
-                )
+                                .build()))
                 .build();
         try {
             if (dataDir.resolve("config.yml").toFile().exists()) {
@@ -57,7 +56,8 @@ public class ConfigLoader {
 
                     if (messages != null) {
                         this.localeManager.saveLocale(messages, Locale.CUSTOM);
-                        logger.warn("The 'messages' block in config.yml has been migrated to locales/custom.yml. Please remove the 'messages' block from config.yml.");
+                        logger.warn(
+                                "The 'messages' block in config.yml has been migrated to locales/custom.yml. Please remove the 'messages' block from config.yml.");
                     }
 
                     root.removeChild("messages");

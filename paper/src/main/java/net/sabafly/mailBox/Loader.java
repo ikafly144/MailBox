@@ -15,7 +15,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.stream.Stream;
 
-@SuppressWarnings({"UnstableApiUsage", "unused"})
+@SuppressWarnings({ "UnstableApiUsage", "unused" })
 public class Loader implements PluginLoader {
     @Override
     public void classloader(@NotNull PluginClasspathBuilder classpathBuilder) {
@@ -23,8 +23,12 @@ public class Loader implements PluginLoader {
         PluginLibraries pluginLibraries = loadLibraries();
         pluginLibraries.asDependencies().forEach(resolver::addDependency);
 
-        resolver.addRepository(new RemoteRepository.Builder("central", "default", MavenLibraryResolver.MAVEN_CENTRAL_DEFAULT_MIRROR).build());
-        resolver.addRepository(new RemoteRepository.Builder("papermc", "default", "https://repo.papermc.io/repository/maven-public/").build());
+        resolver.addRepository(
+                new RemoteRepository.Builder("central", "default", MavenLibraryResolver.MAVEN_CENTRAL_DEFAULT_MIRROR)
+                        .build());
+        resolver.addRepository(
+                new RemoteRepository.Builder("papermc", "default", "https://repo.papermc.io/repository/maven-public/")
+                        .build());
 
         classpathBuilder.addLibrary(resolver);
     }

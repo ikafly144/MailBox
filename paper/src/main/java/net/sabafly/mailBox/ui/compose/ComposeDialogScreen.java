@@ -60,8 +60,7 @@ public class ComposeDialogScreen extends DialogScreen {
             @Nullable MailServiceImpl mailService,
             @Nullable UserService userService,
             @Nullable TemplateService templateService,
-            ComposeState state
-    ) {
+            ComposeState state) {
         super(viewer, navigator);
         this.mailService = mailService;
         this.userService = userService;
@@ -74,16 +73,14 @@ public class ComposeDialogScreen extends DialogScreen {
             ScreenNavigator navigator,
             MailServiceImpl mailService,
             UserService userService,
-            String recipientAddress
-    ) {
+            String recipientAddress) {
         return new ComposeDialogScreen(
                 viewer,
                 navigator,
                 Objects.requireNonNull(mailService, "mailService"),
                 Objects.requireNonNull(userService, "userService"),
                 null,
-                new ComposeState(recipientAddress, "", "", List.of(), false)
-        );
+                new ComposeState(recipientAddress, "", "", List.of(), false));
     }
 
     public static ComposeDialogScreen forReply(
@@ -92,31 +89,27 @@ public class ComposeDialogScreen extends DialogScreen {
             MailServiceImpl mailService,
             UserService userService,
             String recipientAddress,
-            String subject
-    ) {
+            String subject) {
         return new ComposeDialogScreen(
                 viewer,
                 navigator,
                 Objects.requireNonNull(mailService, "mailService"),
                 Objects.requireNonNull(userService, "userService"),
                 null,
-                new ComposeState(recipientAddress, subject, "", List.of(), false)
-        );
+                new ComposeState(recipientAddress, subject, "", List.of(), false));
     }
 
     public static ComposeDialogScreen forTemplate(
             Player viewer,
             ScreenNavigator navigator,
-            TemplateService templateService
-    ) {
+            TemplateService templateService) {
         return new ComposeDialogScreen(
                 viewer,
                 navigator,
                 null,
                 null,
                 Objects.requireNonNull(templateService, "templateService"),
-                new ComposeState("", "", "", List.of(), true)
-        );
+                new ComposeState("", "", "", List.of(), true));
     }
 
     @Override
@@ -124,7 +117,8 @@ public class ComposeDialogScreen extends DialogScreen {
         Messages msg = messages();
         Config cfg = config();
 
-        Component title = miniMessage().deserialize(state.templateMode() ? msg.createMailTemplate : msg.createMailMenuTitle);
+        Component title = miniMessage()
+                .deserialize(state.templateMode() ? msg.createMailTemplate : msg.createMailMenuTitle);
 
         List<DialogBody> body = new ArrayList<>();
         if (state.errorMessage() != null) {
@@ -136,7 +130,8 @@ public class ComposeDialogScreen extends DialogScreen {
         double currentCodPrice = parsedCod.isPresent() ? parsedCod.getAsDouble() : 0.0;
 
         if (!state.templateMode() && MailBox.isVaultEnabled()
-                && (cfg.mail.mailPrice > 0 || cfg.mail.attachmentPrice > 0 || (currentCodPrice > 0.0 && cfg.cod.sendFee > 0.0))) {
+                && (cfg.mail.mailPrice > 0 || cfg.mail.attachmentPrice > 0
+                        || (currentCodPrice > 0.0 && cfg.cod.sendFee > 0.0))) {
             double sendFee = (currentCodPrice > 0.0 && !viewer.hasPermission("mailbox.cod.fee.bypass"))
                     ? Math.max(0.0, cfg.cod.sendFee)
                     : 0.0;
@@ -146,10 +141,8 @@ public class ComposeDialogScreen extends DialogScreen {
                     miniMessage().deserialize(
                             msg.totalPriceInfo,
                             Placeholder.parsed("price", EconomyUtils.formatSafe(totalPrice)),
-                            Placeholder.parsed("currency", currency)
-                    ),
-                    320
-            ));
+                            Placeholder.parsed("currency", currency)),
+                    320));
         }
 
         if (codInputAvailable) {
@@ -157,19 +150,15 @@ public class ComposeDialogScreen extends DialogScreen {
                 body.add(DialogBody.plainMessage(
                         miniMessage().deserialize(
                                 msg.composeCodFeeInfo,
-                                Placeholder.unparsed("fee", EconomyUtils.formatSafe(cfg.cod.sendFee))
-                        ),
-                        320
-                ));
+                                Placeholder.unparsed("fee", EconomyUtils.formatSafe(cfg.cod.sendFee))),
+                        320));
             }
             if (cfg.cod.taxRate > 0.0) {
                 body.add(DialogBody.plainMessage(
                         miniMessage().deserialize(
                                 msg.composeCodTaxInfo,
-                                Placeholder.unparsed("tax", String.valueOf(cfg.cod.taxRate))
-                        ),
-                        320
-                ));
+                                Placeholder.unparsed("tax", String.valueOf(cfg.cod.taxRate))),
+                        320));
             }
         }
 
@@ -217,8 +206,7 @@ public class ComposeDialogScreen extends DialogScreen {
         actions.add(DialogBuilderHelper.button(
                 miniMessage().deserialize(
                         msg.composeManageAttachmentsButton,
-                        Placeholder.parsed("count", String.valueOf(state.attachments().size()))
-                ),
+                        Placeholder.parsed("count", String.valueOf(state.attachments().size()))),
                 BUTTON_WIDTH,
                 (response, _) -> {
                     captureInputs(response);
@@ -233,10 +221,8 @@ public class ComposeDialogScreen extends DialogScreen {
                             updated -> {
                                 state.attachments().clear();
                                 state.attachments().addAll(updated);
-                            }
-                    ));
-                }
-        ));
+                            }));
+                }));
 
         actions.add(DialogBuilderHelper.button(
                 miniMessage().deserialize(state.templateMode() ? msg.createMailTemplate : msg.send),
@@ -248,8 +234,7 @@ public class ComposeDialogScreen extends DialogScreen {
                     } else {
                         submitMail(msg);
                     }
-                }
-        ));
+                }));
 
         Dialog dialog = Dialog.create(factory -> factory.empty()
                 .base(DialogBase.builder(title)
@@ -261,8 +246,7 @@ public class ComposeDialogScreen extends DialogScreen {
                         .columns(2)
                         .exitAction(DialogBuilderHelper.button(
                                 miniMessage().deserialize(navigator.depth() > 1 ? msg.backButton : msg.cancelButton),
-                                (_, _) -> closeOrPop()
-                        ))
+                                (_, _) -> closeOrPop()))
                         .build()));
         return CompletableFuture.completedFuture(dialog);
     }
@@ -321,10 +305,10 @@ public class ComposeDialogScreen extends DialogScreen {
             return;
         }
         Objects.requireNonNull(templateService).create(builder -> builder
-                        .subject(state.subject())
-                        .content(state.content())
-                        .attachments(state.attachments())
-                        .codPrice(codPrice))
+                .subject(state.subject())
+                .content(state.content())
+                .attachments(state.attachments())
+                .codPrice(codPrice))
                 .whenComplete((_, err) -> {
                     if (err != null) {
                         state.setErrorMessage(Component.text(UiManager.describeError(err), NamedTextColor.RED));
@@ -373,8 +357,7 @@ public class ComposeDialogScreen extends DialogScreen {
             if (codPrice < cfg.cod.minPrice) {
                 state.setErrorMessage(miniMessage().deserialize(
                         msg.composeCodPriceMinError,
-                        Placeholder.unparsed("min", EconomyUtils.formatSafe(cfg.cod.minPrice))
-                ));
+                        Placeholder.unparsed("min", EconomyUtils.formatSafe(cfg.cod.minPrice))));
                 refresh();
                 return;
             }
@@ -382,8 +365,7 @@ public class ComposeDialogScreen extends DialogScreen {
                 state.setErrorMessage(miniMessage().deserialize(
                         msg.composeCodPriceRangeError,
                         Placeholder.unparsed("min", EconomyUtils.formatSafe(cfg.cod.minPrice)),
-                        Placeholder.unparsed("max", EconomyUtils.formatSafe(cfg.cod.maxPrice))
-                ));
+                        Placeholder.unparsed("max", EconomyUtils.formatSafe(cfg.cod.maxPrice))));
                 refresh();
                 return;
             }
@@ -424,11 +406,10 @@ public class ComposeDialogScreen extends DialogScreen {
                             state.subject(),
                             state.content(),
                             List.copyOf(state.attachments()),
-                            codPrice
-                    ).thenAccept(_ -> ThreadUtils.runSync(viewer, () -> {
-                        viewer.sendMessage(miniMessage().deserialize(msg.createMailSuccess));
-                        closeOrPop();
-                    }));
+                            codPrice).thenAccept(_ -> ThreadUtils.runSync(viewer, () -> {
+                                viewer.sendMessage(miniMessage().deserialize(msg.createMailSuccess));
+                                closeOrPop();
+                            }));
                 })
                 .exceptionally(err -> {
                     state.setErrorMessage(Component.text(UiManager.describeError(err), NamedTextColor.RED));

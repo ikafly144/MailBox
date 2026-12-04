@@ -34,18 +34,20 @@ public class VaultValueAttachment extends BaseAttachment<VaultValueAttachment, V
             ItemStack previewItem,
             @Nullable LocalDateTime receivedTime,
             @Nullable Duration expireDuration,
-            double value
-    ) {
+            double value) {
         super(name, AttachmentType.VAULT_VALUE, received, previewItem, receivedTime, expireDuration);
         this.value = new VaultValueContent(value);
     }
 
-    private VaultValueAttachment(@Nullable LocalDateTime receivedTime, @Nullable Duration expireDuration, double value) {
+    private VaultValueAttachment(@Nullable LocalDateTime receivedTime, @Nullable Duration expireDuration,
+            double value) {
         this(formatAmountSafe(value), false, ItemType.EMERALD.createItemStack(), receivedTime, expireDuration, value);
     }
 
-    protected VaultValueAttachment(UUID id, boolean received, @Nullable LocalDateTime receivedTime, @Nullable Duration expireDuration, double value) {
-        super(id, formatAmountSafe(value), AttachmentType.VAULT_VALUE, received, ItemType.EMERALD.createItemStack(), receivedTime, expireDuration);
+    protected VaultValueAttachment(UUID id, boolean received, @Nullable LocalDateTime receivedTime,
+            @Nullable Duration expireDuration, double value) {
+        super(id, formatAmountSafe(value), AttachmentType.VAULT_VALUE, received, ItemType.EMERALD.createItemStack(),
+                receivedTime, expireDuration);
         this.value = new VaultValueContent(value);
     }
 
@@ -63,8 +65,8 @@ public class VaultValueAttachment extends BaseAttachment<VaultValueAttachment, V
     public void apply(Player player) {
         EconomyUtils.getEconomy().depositPlayer(player, content().amount());
         player.sendMessage(miniMessage().deserialize(messages().deposit
-                .replaceAll("\\{value}", Matcher.quoteReplacement(EconomyUtils.getEconomy().format(content().amount())))
-        ));
+                .replaceAll("\\{value}",
+                        Matcher.quoteReplacement(EconomyUtils.getEconomy().format(content().amount())))));
     }
 
     @Override
@@ -89,8 +91,7 @@ public class VaultValueAttachment extends BaseAttachment<VaultValueAttachment, V
             byte[] data,
             ItemStack ignoredPreviewItem,
             @Nullable LocalDateTime receivedTime,
-            @Nullable Duration expireDuration
-    ) {
+            @Nullable Duration expireDuration) {
         return new VaultValueAttachment(id, received, receivedTime, expireDuration, ByteBuffer.wrap(data).getDouble());
     }
 
@@ -102,8 +103,7 @@ public class VaultValueAttachment extends BaseAttachment<VaultValueAttachment, V
                 getPreviewItem().clone(),
                 LocalDateTime.now(),
                 defaultExpiration(expireDuration()),
-                content().amount()
-        );
+                content().amount());
     }
 
     @Override
@@ -114,8 +114,7 @@ public class VaultValueAttachment extends BaseAttachment<VaultValueAttachment, V
                 getPreviewItem().clone(),
                 null,
                 expireDuration(),
-                content().amount()
-        );
+                content().amount());
     }
 
     public static VaultValueAttachment createNew(double value) {
@@ -143,7 +142,8 @@ public class VaultValueAttachment extends BaseAttachment<VaultValueAttachment, V
     public static final class Builder extends BaseBuilder<VaultValueContent> {
 
         public static Builder of(double value) {
-            return new Builder(formatAmountSafe(value), ItemType.EMERALD.createItemStack(), null, new VaultValueContent(value));
+            return new Builder(formatAmountSafe(value), ItemType.EMERALD.createItemStack(), null,
+                    new VaultValueContent(value));
         }
 
         private Builder(String name, ItemStack icon, @Nullable Duration expireDuration, VaultValueContent content) {

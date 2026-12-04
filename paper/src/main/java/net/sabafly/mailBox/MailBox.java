@@ -85,8 +85,7 @@ public final class MailBox extends JavaPlugin {
                 this.database,
                 this.asyncExecutor,
                 MailBox::config,
-                MailBox::isVaultEnabled
-        );
+                MailBox::isVaultEnabled);
         var templateService = new TemplateServiceImpl(this.database, this.asyncExecutor, mailService);
         this.uiManager = new UiManager(this, userService, mailService, templateService);
         this.uiManager.register();
@@ -214,7 +213,9 @@ public final class MailBox extends JavaPlugin {
     private void updateCheck() {
         getSLF4JLogger().info("Checking for updates");
         try (var client = HttpClient.newHttpClient()) {
-            var param = URLEncoder.encode("loaders=[\"paper\"]&game_versions=[\"" + ServerBuildInfo.buildInfo().minecraftVersionId() + "\"]", StandardCharsets.UTF_8);
+            var param = URLEncoder.encode(
+                    "loaders=[\"paper\"]&game_versions=[\"" + ServerBuildInfo.buildInfo().minecraftVersionId() + "\"]",
+                    StandardCharsets.UTF_8);
             var uri = URI.create("https://api.modrinth.com/v2/project/S5JhwTNt/version?" + param);
             var request = HttpRequest.newBuilder()
                     .uri(uri)
@@ -223,7 +224,8 @@ public final class MailBox extends JavaPlugin {
             client.sendAsync(request, HttpResponse.BodyHandlers.ofString())
                     .thenApplyAsync(HttpResponse::body).thenAcceptAsync(buf -> {
                         var raw = new Gson().fromJson(buf, Object.class);
-                        if (raw instanceof java.util.List<?> list && !list.isEmpty() && list.getFirst() instanceof java.util.Map<?, ?> map) {
+                        if (raw instanceof java.util.List<?> list && !list.isEmpty()
+                                && list.getFirst() instanceof java.util.Map<?, ?> map) {
                             var versionString = (String) map.get("version_number");
                             if (versionString == null) {
                                 return;

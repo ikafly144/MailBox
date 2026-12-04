@@ -58,7 +58,8 @@ public interface Mail {
     }
 
     /**
-     * @return {@code true} if attachments can currently be claimed and at least one is unclaimed and unexpired
+     * @return {@code true} if attachments can currently be claimed and at least one
+     *         is unclaimed and unexpired
      */
     default boolean hasUnclaimedAttachments() {
         if (!canClaimAttachments()) {
@@ -68,7 +69,8 @@ public interface Mail {
     }
 
     /**
-     * @return count of attachments that can currently be claimed and are unclaimed and unexpired
+     * @return count of attachments that can currently be claimed and are unclaimed
+     *         and unexpired
      */
     default long unclaimedAttachmentCount() {
         if (!canClaimAttachments()) {

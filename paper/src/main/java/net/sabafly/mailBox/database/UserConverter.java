@@ -47,7 +47,8 @@ public class UserConverter {
     public static byte[] toJson(MailUser user) {
         BaseUser<?> baseUser = switch (user) {
             case PlayerMailUser playerMailUser -> new PlayerUser(playerMailUser.player());
-            case PluginMailUser pluginMailUser -> new PluginUser(pluginMailUser.namespace(), pluginMailUser.name(), pluginMailUser.skinId());
+            case PluginMailUser pluginMailUser ->
+                new PluginUser(pluginMailUser.namespace(), pluginMailUser.name(), pluginMailUser.skinId());
             case SystemMailUser systemMailUser -> new DummyUser(systemMailUser.name(), systemMailUser.skinId());
             default -> throw new IllegalArgumentException("Unknown user type: " + user.getClass().getSimpleName());
         };
@@ -87,7 +88,8 @@ public class UserConverter {
                     .create();
 
             @Override
-            public BaseUser<?> deserialize(JsonElement json, Type typeOfT, JsonDeserializationContext context) throws JsonParseException {
+            public BaseUser<?> deserialize(JsonElement json, Type typeOfT, JsonDeserializationContext context)
+                    throws JsonParseException {
                 var obj = json.getAsJsonObject();
                 var type = CHILD_GSON.fromJson(obj.get("type"), UserType.class);
                 return CHILD_GSON.fromJson(obj.get("data"), type.clazz);
@@ -147,11 +149,14 @@ public class UserConverter {
                     .create();
 
             @Override
-            public PlayerUser deserialize(JsonElement json, Type typeOfT, JsonDeserializationContext context) throws JsonParseException {
+            public PlayerUser deserialize(JsonElement json, Type typeOfT, JsonDeserializationContext context)
+                    throws JsonParseException {
                 var jsonObj = json.getAsJsonObject();
-                if (jsonObj == null) throw new JsonParseException("Expected JsonObject");
+                if (jsonObj == null)
+                    throw new JsonParseException("Expected JsonObject");
                 var player = OFFLINE_PLAYER_GSON.fromJson(jsonObj.get("player"), OfflinePlayer.class);
-                if (player == null) throw new JsonParseException("Player cannot be null");
+                if (player == null)
+                    throw new JsonParseException("Player cannot be null");
                 return new PlayerUser(player);
             }
         }
@@ -189,9 +194,11 @@ public class UserConverter {
 
         static class DummyUserDeserializer implements JsonDeserializer<DummyUser> {
             @Override
-            public DummyUser deserialize(JsonElement json, Type typeOfT, JsonDeserializationContext context) throws JsonParseException {
+            public DummyUser deserialize(JsonElement json, Type typeOfT, JsonDeserializationContext context)
+                    throws JsonParseException {
                 var jsonObj = json.getAsJsonObject();
-                if (jsonObj == null) throw new JsonParseException("Expected JsonObject");
+                if (jsonObj == null)
+                    throw new JsonParseException("Expected JsonObject");
                 var nameElem = jsonObj.get("name");
                 if (nameElem == null || nameElem.isJsonNull()) {
                     throw new JsonParseException("Name cannot be null for dummy user");
@@ -227,7 +234,8 @@ public class UserConverter {
             if (key != null && !key.namespace().equalsIgnoreCase(namespace)) {
                 throw new IllegalStateException("Key namespace does not match plugin user namespace");
             }
-            @Nullable Plugin plugin = Bukkit.getServer() != null
+            @Nullable
+            Plugin plugin = Bukkit.getServer() != null
                     ? Bukkit.getPluginManager().getPlugin(namespace)
                     : null;
             return PluginMailUser.createPlugin(uuid, name, namespace, plugin, skinId);
@@ -240,9 +248,11 @@ public class UserConverter {
 
         static class PluginUserDeserializer implements JsonDeserializer<PluginUser> {
             @Override
-            public PluginUser deserialize(JsonElement json, Type typeOfT, JsonDeserializationContext context) throws JsonParseException {
+            public PluginUser deserialize(JsonElement json, Type typeOfT, JsonDeserializationContext context)
+                    throws JsonParseException {
                 var jsonObj = json.getAsJsonObject();
-                if (jsonObj == null) throw new JsonParseException("Expected JsonObject");
+                if (jsonObj == null)
+                    throw new JsonParseException("Expected JsonObject");
                 var nsElem = jsonObj.get("namespace");
                 var nameElem = jsonObj.get("name");
                 if (nsElem == null || nsElem.isJsonNull()) {

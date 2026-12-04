@@ -4,7 +4,8 @@ import net.kyori.adventure.text.Component;
 import org.bukkit.inventory.ItemStack;
 
 /**
- * Factory for creating {@link Attachment.Builder} instances for built-in attachment types.
+ * Factory for creating {@link Attachment.Builder} instances for built-in
+ * attachment types.
  */
 public interface AttachmentFactory {
 

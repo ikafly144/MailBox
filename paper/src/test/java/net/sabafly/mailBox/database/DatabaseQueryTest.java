@@ -31,215 +31,228 @@ import static org.mockito.Mockito.when;
 
 class DatabaseQueryTest {
 
-    private H2 database;
-    private ItemStack dummyIcon;
-    private MailUser alice;
-    private MailUser bob;
+        private H2 database;
+        private ItemStack dummyIcon;
+        private MailUser alice;
+        private MailUser bob;
 
-    @BeforeEach
-    void setUp() {
-        dummyIcon = Mockito.mock(ItemStack.class);
-        when(dummyIcon.clone()).thenReturn(dummyIcon);
+        @BeforeEach
+        void setUp() {
+                dummyIcon = Mockito.mock(ItemStack.class);
+                when(dummyIcon.clone()).thenReturn(dummyIcon);
 
-        ItemCodec stubCodec = new ItemCodec() {
-            @Override
-            public byte[] serialize(ItemStack item) {
-                return "ITEM".getBytes(StandardCharsets.UTF_8);
-            }
+                ItemCodec stubCodec = new ItemCodec() {
+                        @Override
+                        public byte[] serialize(ItemStack item) {
+                                return "ITEM".getBytes(StandardCharsets.UTF_8);
+                        }
 
-            @Override
-            public ItemStack deserialize(byte[] bytes) {
-                return dummyIcon;
-            }
+                        @Override
+                        public ItemStack deserialize(byte[] bytes) {
+                                return dummyIcon;
+                        }
 
-            @Override
-            public byte[] fallbackPreviewBytes() {
-                return "FALLBACK".getBytes(StandardCharsets.UTF_8);
-            }
-        };
+                        @Override
+                        public byte[] fallbackPreviewBytes() {
+                                return "FALLBACK".getBytes(StandardCharsets.UTF_8);
+                        }
+                };
 
-        String jdbcUrl = "jdbc:h2:mem:db_query_test_" + UUID.randomUUID() + ";mode=MySQL;DB_CLOSE_DELAY=-1";
-        database = new H2(jdbcUrl, stubCodec);
-        database.setup();
+                String jdbcUrl = "jdbc:h2:mem:db_query_test_" + UUID.randomUUID() + ";mode=MySQL;DB_CLOSE_DELAY=-1";
+                database = new H2(jdbcUrl, stubCodec);
+                database.setup();
 
-        alice = SystemMailUser.createUser(UUID.randomUUID(), "Alice", "alice", null);
-        bob = PluginMailUser.createPlugin(UUID.randomUUID(), "ShopBot", "shop", null, null);
-        database.getOrCreateUser(alice);
-        database.getOrCreateUser(bob);
-    }
+                alice = SystemMailUser.createUser(UUID.randomUUID(), "Alice", "alice", null);
+                bob = PluginMailUser.createPlugin(UUID.randomUUID(), "ShopBot", "shop", null, null);
+                database.getOrCreateUser(alice);
+                database.getOrCreateUser(bob);
+        }
 
-    @AfterEach
-    void tearDown() {
-        database.close();
-    }
+        @AfterEach
+        void tearDown() {
+                database.close();
+        }
 
-    private MailImpl createMail(
-            MailUser sender,
-            MailUser receiver,
-            String subject,
-            String content,
-            boolean read,
-            LocalDateTime sentAt,
-            List<IAttachment<?, ?>> attachments
-    ) {
-        MailImpl mail = new MailImpl(UUID.randomUUID(), sender, receiver, subject, content, attachments, read, sentAt);
-        database.createMail(mail);
-        return mail;
-    }
+        private MailImpl createMail(
+                        MailUser sender,
+                        MailUser receiver,
+                        String subject,
+                        String content,
+                        boolean read,
+                        LocalDateTime sentAt,
+                        List<IAttachment<?, ?>> attachments) {
+                MailImpl mail = new MailImpl(UUID.randomUUID(), sender, receiver, subject, content, attachments, read,
+                                sentAt);
+                database.createMail(mail);
+                return mail;
+        }
 
-    @Test
-    void searchEscapesWildcardsAndMatchesSubjectContentAndSenderAddress() {
-        LocalDateTime now = LocalDateTime.now();
-        createMail(bob, alice, "Weekly Reward", "Claim your gems!", false, now.minusMinutes(3), List.of());
-        createMail(SystemMailUser.SYSTEM_USER, alice, "100%_bonus! notice", "Normal body", false, now.minusMinutes(2), List.of());
-        createMail(SystemMailUser.SYSTEM_USER, alice, "1000X bonus notice", "Other body", false, now.minusMinutes(1), List.of());
+        @Test
+        void searchEscapesWildcardsAndMatchesSubjectContentAndSenderAddress() {
+                LocalDateTime now = LocalDateTime.now();
+                createMail(bob, alice, "Weekly Reward", "Claim your gems!", false, now.minusMinutes(3), List.of());
+                createMail(SystemMailUser.SYSTEM_USER, alice, "100%_bonus! notice", "Normal body", false,
+                                now.minusMinutes(2), List.of());
+                createMail(SystemMailUser.SYSTEM_USER, alice, "1000X bonus notice", "Other body", false,
+                                now.minusMinutes(1), List.of());
 
-        List<MailImpl> byWildcard = database.queryMails(alice, MailQuery.builder().searchText("100%_bonus!").build());
-        assertEquals(1, byWildcard.size());
-        assertEquals("100%_bonus! notice", byWildcard.getFirst().subject());
+                List<MailImpl> byWildcard = database.queryMails(alice,
+                                MailQuery.builder().searchText("100%_bonus!").build());
+                assertEquals(1, byWildcard.size());
+                assertEquals("100%_bonus! notice", byWildcard.getFirst().subject());
 
-        List<MailImpl> byContent = database.queryMails(alice, MailQuery.builder().searchText("GEMS").build());
-        assertEquals(1, byContent.size());
-        assertEquals("Weekly Reward", byContent.getFirst().subject());
+                List<MailImpl> byContent = database.queryMails(alice, MailQuery.builder().searchText("GEMS").build());
+                assertEquals(1, byContent.size());
+                assertEquals("Weekly Reward", byContent.getFirst().subject());
 
-        List<MailImpl> bySender = database.queryMails(alice, MailQuery.builder().searchText("shop:shopbot").build());
-        assertEquals(1, bySender.size());
-        assertEquals("Weekly Reward", bySender.getFirst().subject());
-    }
+                List<MailImpl> bySender = database.queryMails(alice,
+                                MailQuery.builder().searchText("shop:shopbot").build());
+                assertEquals(1, bySender.size());
+                assertEquals("Weekly Reward", bySender.getFirst().subject());
+        }
 
-    @Test
-    void filtersByReadAndUnclaimedAttachmentAndExcludesExpired() {
-        LocalDateTime now = LocalDateTime.now();
+        @Test
+        void filtersByReadAndUnclaimedAttachmentAndExcludesExpired() {
+                LocalDateTime now = LocalDateTime.now();
 
-        IAttachment<?, ?> unclaimedActive = new ItemAttachment(
-                UUID.randomUUID(), "Diamond", false, dummyIcon, now, Duration.ofDays(7), dummyIcon
-        );
-        IAttachment<?, ?> claimedAtt = new CommandAttachment(
-                UUID.randomUUID(), "ClaimedCmd", true, dummyIcon, now, Duration.ofDays(7), "say hi"
-        );
-        IAttachment<?, ?> expiredUnclaimed = new CommandAttachment(
-                UUID.randomUUID(), "ExpiredCmd", false, dummyIcon, now.minusHours(2), Duration.ofHours(1), "say expired"
-        );
+                IAttachment<?, ?> unclaimedActive = new ItemAttachment(
+                                UUID.randomUUID(), "Diamond", false, dummyIcon, now, Duration.ofDays(7), dummyIcon);
+                IAttachment<?, ?> claimedAtt = new CommandAttachment(
+                                UUID.randomUUID(), "ClaimedCmd", true, dummyIcon, now, Duration.ofDays(7), "say hi");
+                IAttachment<?, ?> expiredUnclaimed = new CommandAttachment(
+                                UUID.randomUUID(), "ExpiredCmd", false, dummyIcon, now.minusHours(2),
+                                Duration.ofHours(1), "say expired");
 
-        MailImpl m1 = createMail(bob, alice, "Unclaimed Active", "c1", false, now.minusMinutes(4), List.of(unclaimedActive));
-        MailImpl m2 = createMail(bob, alice, "Claimed Only", "c2", true, now.minusMinutes(3), List.of(claimedAtt));
-        MailImpl m3 = createMail(bob, alice, "Expired Only", "c3", false, now.minusHours(2), List.of(expiredUnclaimed));
-        MailImpl m4 = createMail(bob, alice, "No Attachments", "c4", true, now.minusMinutes(1), List.of());
+                MailImpl m1 = createMail(bob, alice, "Unclaimed Active", "c1", false, now.minusMinutes(4),
+                                List.of(unclaimedActive));
+                MailImpl m2 = createMail(bob, alice, "Claimed Only", "c2", true, now.minusMinutes(3),
+                                List.of(claimedAtt));
+                MailImpl m3 = createMail(bob, alice, "Expired Only", "c3", false, now.minusHours(2),
+                                List.of(expiredUnclaimed));
+                MailImpl m4 = createMail(bob, alice, "No Attachments", "c4", true, now.minusMinutes(1), List.of());
 
-        List<MailImpl> unread = database.queryMails(alice, MailQuery.builder().readFilter(ReadFilter.UNREAD).build());
-        assertEquals(List.of(m1.id(), m3.id()), unread.stream().map(MailImpl::id).toList());
+                List<MailImpl> unread = database.queryMails(alice,
+                                MailQuery.builder().readFilter(ReadFilter.UNREAD).build());
+                assertEquals(List.of(m1.id(), m3.id()), unread.stream().map(MailImpl::id).toList());
 
-        List<MailImpl> read = database.queryMails(alice, MailQuery.builder().readFilter(ReadFilter.READ).build());
-        assertEquals(List.of(m4.id(), m2.id()), read.stream().map(MailImpl::id).toList());
+                List<MailImpl> read = database.queryMails(alice,
+                                MailQuery.builder().readFilter(ReadFilter.READ).build());
+                assertEquals(List.of(m4.id(), m2.id()), read.stream().map(MailImpl::id).toList());
 
-        List<MailImpl> hasUnclaimed = database.queryMails(alice, MailQuery.builder().attachmentFilter(AttachmentFilter.HAS_UNCLAIMED).build());
-        assertEquals(List.of(m1.id()), hasUnclaimed.stream().map(MailImpl::id).toList());
+                List<MailImpl> hasUnclaimed = database.queryMails(alice,
+                                MailQuery.builder().attachmentFilter(AttachmentFilter.HAS_UNCLAIMED).build());
+                assertEquals(List.of(m1.id()), hasUnclaimed.stream().map(MailImpl::id).toList());
 
-        List<MailImpl> none = database.queryMails(alice, MailQuery.builder().attachmentFilter(AttachmentFilter.NONE).build());
-        assertEquals(List.of(m4.id()), none.stream().map(MailImpl::id).toList());
-    }
+                List<MailImpl> none = database.queryMails(alice,
+                                MailQuery.builder().attachmentFilter(AttachmentFilter.NONE).build());
+                assertEquals(List.of(m4.id()), none.stream().map(MailImpl::id).toList());
+        }
 
-    @Test
-    void sortsPaginatesAndExecutesBulkReadAndDelete() {
-        LocalDateTime base = LocalDateTime.now().minusMinutes(10);
-        MailImpl oldestRead = createMail(bob, alice, "M1", "b1", true, base.plusMinutes(1), List.of());
-        MailImpl middleUnread = createMail(bob, alice, "M2", "b2", false, base.plusMinutes(2), List.of());
-        MailImpl newestRead = createMail(bob, alice, "M3", "b3", true, base.plusMinutes(3), List.of());
+        @Test
+        void sortsPaginatesAndExecutesBulkReadAndDelete() {
+                LocalDateTime base = LocalDateTime.now().minusMinutes(10);
+                MailImpl oldestRead = createMail(bob, alice, "M1", "b1", true, base.plusMinutes(1), List.of());
+                MailImpl middleUnread = createMail(bob, alice, "M2", "b2", false, base.plusMinutes(2), List.of());
+                MailImpl newestRead = createMail(bob, alice, "M3", "b3", true, base.plusMinutes(3), List.of());
 
-        List<MailImpl> unreadFirst = database.queryMails(alice, MailQuery.builder().sort(MailSort.UNREAD_FIRST).build());
-        assertEquals(List.of(middleUnread.id(), newestRead.id(), oldestRead.id()),
-                unreadFirst.stream().map(MailImpl::id).toList());
+                List<MailImpl> unreadFirst = database.queryMails(alice,
+                                MailQuery.builder().sort(MailSort.UNREAD_FIRST).build());
+                assertEquals(List.of(middleUnread.id(), newestRead.id(), oldestRead.id()),
+                                unreadFirst.stream().map(MailImpl::id).toList());
 
-        MailQuery page1Query = MailQuery.builder().sort(MailSort.OLDEST_FIRST).page(1).pageSize(2).build();
-        MailQuery page2Query = MailQuery.builder().sort(MailSort.OLDEST_FIRST).page(2).pageSize(2).build();
-        assertEquals(3L, database.countMails(alice, page1Query));
-        assertEquals(List.of(oldestRead.id(), middleUnread.id()),
-                database.queryMails(alice, page1Query).stream().map(MailImpl::id).toList());
-        assertEquals(List.of(newestRead.id()),
-                database.queryMails(alice, page2Query).stream().map(MailImpl::id).toList());
+                MailQuery page1Query = MailQuery.builder().sort(MailSort.OLDEST_FIRST).page(1).pageSize(2).build();
+                MailQuery page2Query = MailQuery.builder().sort(MailSort.OLDEST_FIRST).page(2).pageSize(2).build();
+                assertEquals(3L, database.countMails(alice, page1Query));
+                assertEquals(List.of(oldestRead.id(), middleUnread.id()),
+                                database.queryMails(alice, page1Query).stream().map(MailImpl::id).toList());
+                assertEquals(List.of(newestRead.id()),
+                                database.queryMails(alice, page2Query).stream().map(MailImpl::id).toList());
 
-        int updated = database.markMailsRead(List.of(middleUnread.id()), true);
-        assertEquals(1, updated);
-        assertTrue(database.getMail(middleUnread.id()).orElseThrow().read());
+                int updated = database.markMailsRead(List.of(middleUnread.id()), true);
+                assertEquals(1, updated);
+                assertTrue(database.getMail(middleUnread.id()).orElseThrow().read());
 
-        int deleted = database.deleteMails(List.of(oldestRead.id(), middleUnread.id()));
-        assertEquals(2, deleted);
-        assertEquals(1L, database.countMails(alice, MailQuery.defaultQuery()));
-    }
+                int deleted = database.deleteMails(List.of(oldestRead.id(), middleUnread.id()));
+                assertEquals(2, deleted);
+                assertEquals(1L, database.countMails(alice, MailQuery.defaultQuery()));
+        }
 
-    @Test
-    void codFieldsPersistFilterCasTransitionAndResetReceiveTime() {
-        LocalDateTime now = LocalDateTime.now();
+        @Test
+        void codFieldsPersistFilterCasTransitionAndResetReceiveTime() {
+                LocalDateTime now = LocalDateTime.now();
 
-        IAttachment<?, ?> pendingAtt = new CommandAttachment(
-                UUID.randomUUID(), "PendingCmd", false, dummyIcon, now.minusHours(5), Duration.ofDays(7), "say pending"
-        );
-        IAttachment<?, ?> paidAtt = new CommandAttachment(
-                UUID.randomUUID(), "PaidCmd", false, dummyIcon, now.minusHours(5), Duration.ofDays(7), "say paid"
-        );
-        IAttachment<?, ?> expiredAtt = new CommandAttachment(
-                UUID.randomUUID(), "ExpiredCodCmd", false, dummyIcon, now.minusHours(5), Duration.ofDays(7), "say exp"
-        );
+                IAttachment<?, ?> pendingAtt = new CommandAttachment(
+                                UUID.randomUUID(), "PendingCmd", false, dummyIcon, now.minusHours(5),
+                                Duration.ofDays(7), "say pending");
+                IAttachment<?, ?> paidAtt = new CommandAttachment(
+                                UUID.randomUUID(), "PaidCmd", false, dummyIcon, now.minusHours(5), Duration.ofDays(7),
+                                "say paid");
+                IAttachment<?, ?> expiredAtt = new CommandAttachment(
+                                UUID.randomUUID(), "ExpiredCodCmd", false, dummyIcon, now.minusHours(5),
+                                Duration.ofDays(7), "say exp");
 
-        MailImpl pendingCod = new MailImpl(
-                UUID.randomUUID(), bob, alice, "Pending COD", "body", List.of(pendingAtt),
-                false, now.minusMinutes(10), 150.0, CodStatus.PENDING, now.plusDays(1), null
-        );
-        MailImpl paidCod = new MailImpl(
-                UUID.randomUUID(), bob, alice, "Paid COD", "body", List.of(paidAtt),
-                false, now.minusMinutes(9), 200.0, CodStatus.PAID, now.plusDays(1), now.minusMinutes(1)
-        );
-        MailImpl overdueCod = new MailImpl(
-                UUID.randomUUID(), bob, alice, "Overdue COD", "body", List.of(expiredAtt),
-                false, now.minusHours(5), 300.0, CodStatus.PENDING, now.minusMinutes(5), null
-        );
-        MailImpl regular = createMail(bob, alice, "Normal", "body", false, now, List.of());
+                MailImpl pendingCod = new MailImpl(
+                                UUID.randomUUID(), bob, alice, "Pending COD", "body", List.of(pendingAtt),
+                                false, now.minusMinutes(10), 150.0, CodStatus.PENDING, now.plusDays(1), null);
+                MailImpl paidCod = new MailImpl(
+                                UUID.randomUUID(), bob, alice, "Paid COD", "body", List.of(paidAtt),
+                                false, now.minusMinutes(9), 200.0, CodStatus.PAID, now.plusDays(1),
+                                now.minusMinutes(1));
+                MailImpl overdueCod = new MailImpl(
+                                UUID.randomUUID(), bob, alice, "Overdue COD", "body", List.of(expiredAtt),
+                                false, now.minusHours(5), 300.0, CodStatus.PENDING, now.minusMinutes(5), null);
+                MailImpl regular = createMail(bob, alice, "Normal", "body", false, now, List.of());
 
-        database.createMail(pendingCod);
-        database.createMail(paidCod);
-        database.createMail(overdueCod);
+                database.createMail(pendingCod);
+                database.createMail(paidCod);
+                database.createMail(overdueCod);
 
-        MailImpl loadedPending = database.getMail(pendingCod.id()).orElseThrow();
-        assertEquals(150.0, loadedPending.codPrice());
-        assertEquals(CodStatus.PENDING, loadedPending.codStatus());
-        assertNotNull(loadedPending.codExpiresAt());
-        assertNull(loadedPending.codPaidAt());
+                MailImpl loadedPending = database.getMail(pendingCod.id()).orElseThrow();
+                assertEquals(150.0, loadedPending.codPrice());
+                assertEquals(CodStatus.PENDING, loadedPending.codStatus());
+                assertNotNull(loadedPending.codExpiresAt());
+                assertNull(loadedPending.codPaidAt());
 
-        // CodFilter queries
-        assertEquals(List.of(pendingCod.id(), overdueCod.id()),
-                database.queryMails(alice, MailQuery.builder().codFilter(CodFilter.PENDING).build())
-                        .stream().map(MailImpl::id).toList());
-        assertEquals(List.of(paidCod.id()),
-                database.queryMails(alice, MailQuery.builder().codFilter(CodFilter.PAID).build())
-                        .stream().map(MailImpl::id).toList());
-        assertEquals(List.of(regular.id()),
-                database.queryMails(alice, MailQuery.builder().codFilter(CodFilter.NON_COD).build())
-                        .stream().map(MailImpl::id).toList());
+                // CodFilter queries
+                assertEquals(List.of(pendingCod.id(), overdueCod.id()),
+                                database.queryMails(alice, MailQuery.builder().codFilter(CodFilter.PENDING).build())
+                                                .stream().map(MailImpl::id).toList());
+                assertEquals(List.of(paidCod.id()),
+                                database.queryMails(alice, MailQuery.builder().codFilter(CodFilter.PAID).build())
+                                                .stream().map(MailImpl::id).toList());
+                assertEquals(List.of(regular.id()),
+                                database.queryMails(alice, MailQuery.builder().codFilter(CodFilter.NON_COD).build())
+                                                .stream().map(MailImpl::id).toList());
 
-        // HAS_UNCLAIMED excludes PENDING COD mails
-        assertEquals(List.of(paidCod.id()),
-                database.queryMails(alice, MailQuery.builder().attachmentFilter(AttachmentFilter.HAS_UNCLAIMED).build())
-                        .stream().map(MailImpl::id).toList());
+                // HAS_UNCLAIMED excludes PENDING COD mails
+                assertEquals(List.of(paidCod.id()),
+                                database.queryMails(alice,
+                                                MailQuery.builder().attachmentFilter(AttachmentFilter.HAS_UNCLAIMED)
+                                                                .build())
+                                                .stream().map(MailImpl::id).toList());
 
-        // Expired pending COD query returns only overdue pending mail
-        List<MailImpl> expiredList = database.getExpiredPendingCodMails(now);
-        assertEquals(List.of(overdueCod.id()), expiredList.stream().map(MailImpl::id).toList());
+                // Expired pending COD query returns only overdue pending mail
+                List<MailImpl> expiredList = database.getExpiredPendingCodMails(now);
+                assertEquals(List.of(overdueCod.id()), expiredList.stream().map(MailImpl::id).toList());
 
-        // CAS prevents paying an already overdue COD mail when requireNotExpiredAt is provided
-        assertFalse(database.transitionCodStatus(overdueCod.id(), CodStatus.PENDING, CodStatus.PAID, now, now));
-        assertTrue(database.transitionCodStatus(overdueCod.id(), CodStatus.PENDING, CodStatus.EXPIRED, null, null));
-        assertFalse(database.transitionCodStatus(overdueCod.id(), CodStatus.PENDING, CodStatus.EXPIRED, null, null));
+                // CAS prevents paying an already overdue COD mail when requireNotExpiredAt is
+                // provided
+                assertFalse(database.transitionCodStatus(overdueCod.id(), CodStatus.PENDING, CodStatus.PAID, now, now));
+                assertTrue(database.transitionCodStatus(overdueCod.id(), CodStatus.PENDING, CodStatus.EXPIRED, null,
+                                null));
+                assertFalse(database.transitionCodStatus(overdueCod.id(), CodStatus.PENDING, CodStatus.EXPIRED, null,
+                                null));
 
-        // CAS succeeds once on valid pending mail, fails second time
-        assertTrue(database.transitionCodStatus(pendingCod.id(), CodStatus.PENDING, CodStatus.PAID, now, now));
-        assertFalse(database.transitionCodStatus(pendingCod.id(), CodStatus.PENDING, CodStatus.PAID, now, now));
+                // CAS succeeds once on valid pending mail, fails second time
+                assertTrue(database.transitionCodStatus(pendingCod.id(), CodStatus.PENDING, CodStatus.PAID, now, now));
+                assertFalse(database.transitionCodStatus(pendingCod.id(), CodStatus.PENDING, CodStatus.PAID, now, now));
 
-        LocalDateTime resetTime = now.plusMinutes(1);
-        database.resetMailAttachmentsReceiveTime(pendingCod.id(), resetTime);
-        MailImpl reloaded = database.getMail(pendingCod.id()).orElseThrow();
-        assertEquals(CodStatus.PAID, reloaded.codStatus());
-        assertNotNull(reloaded.codPaidAt());
-        assertEquals(resetTime.withNano(0),
-                reloaded.attachmentsInternal().getFirst().getReceivedTime().withNano(0));
-    }
+                LocalDateTime resetTime = now.plusMinutes(1);
+                database.resetMailAttachmentsReceiveTime(pendingCod.id(), resetTime);
+                MailImpl reloaded = database.getMail(pendingCod.id()).orElseThrow();
+                assertEquals(CodStatus.PAID, reloaded.codStatus());
+                assertNotNull(reloaded.codPaidAt());
+                assertEquals(resetTime.withNano(0),
+                                reloaded.attachmentsInternal().getFirst().getReceivedTime().withNano(0));
+        }
 }

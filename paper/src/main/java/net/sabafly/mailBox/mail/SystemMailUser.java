@@ -21,16 +21,14 @@ public final class SystemMailUser implements SystemUser {
             SYSTEM_UUID,
             "System",
             Key.key("mailbox", "system"),
-            "40b05e699d28b3a278a92d169dca9d57c0791d07994d82de3f9ed4a48afe0e1d"
-    );
+            "40b05e699d28b3a278a92d169dca9d57c0791d07994d82de3f9ed4a48afe0e1d");
 
     @ApiStatus.Internal
     public static SystemMailUser createUser(
             UUID uuid,
             String name,
             @KeyPattern.Value String keyValue,
-            @Nullable String skinId
-    ) {
+            @Nullable String skinId) {
         if (uuid.equals(SYSTEM_UUID)) {
             return SYSTEM_USER;
         }
@@ -41,8 +39,7 @@ public final class SystemMailUser implements SystemUser {
     public static SystemMailUser createUser(
             String name,
             @KeyPattern.Value String keyValue,
-            @Nullable String skinId
-    ) {
+            @Nullable String skinId) {
         return createUser(UUID.randomUUID(), name, keyValue, skinId);
     }
 
@@ -94,8 +91,10 @@ public final class SystemMailUser implements SystemUser {
 
     @Override
     public boolean equals(@Nullable Object o) {
-        if (this == o) return true;
-        if (!(o instanceof MailUser other)) return false;
+        if (this == o)
+            return true;
+        if (!(o instanceof MailUser other))
+            return false;
         return uuid.equals(other.id());
     }
 

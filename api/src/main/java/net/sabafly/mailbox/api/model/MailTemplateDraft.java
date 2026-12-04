@@ -25,8 +25,7 @@ public record MailTemplateDraft(
         @Nullable LocalDateTime endTime,
         @Nullable Duration interval,
         @Nullable String permission,
-        double codPrice
-) {
+        double codPrice) {
 
     public MailTemplateDraft(
             String subject,
@@ -37,8 +36,7 @@ public record MailTemplateDraft(
             @Nullable LocalDateTime startTime,
             @Nullable LocalDateTime endTime,
             @Nullable Duration interval,
-            @Nullable String permission
-    ) {
+            @Nullable String permission) {
         this(subject, content, sender, attachments, autoSend, startTime, endTime, interval, permission, 0.0);
     }
 
@@ -52,8 +50,7 @@ public record MailTemplateDraft(
         if (codPrice > 0.0) {
             Preconditions.checkArgument(
                     attachments.stream().noneMatch(a -> a.type() == AttachmentType.VAULT_VALUE),
-                    "COD mail template cannot contain Vault currency attachments"
-            );
+                    "COD mail template cannot contain Vault currency attachments");
         }
     }
 
@@ -143,8 +140,7 @@ public record MailTemplateDraft(
                     endTime,
                     interval,
                     permission,
-                    codPrice
-            );
+                    codPrice);
         }
     }
 }

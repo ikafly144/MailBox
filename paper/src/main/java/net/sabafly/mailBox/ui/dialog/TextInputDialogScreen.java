@@ -36,8 +36,7 @@ public class TextInputDialogScreen extends DialogScreen {
             @Nullable String defaultText,
             boolean multiline,
             int maxLength,
-            Consumer<String> onSubmit
-    ) {
+            Consumer<String> onSubmit) {
         super(viewer, navigator);
         this.title = Objects.requireNonNull(title, "title");
         this.defaultText = defaultText == null ? "" : defaultText;
@@ -50,8 +49,7 @@ public class TextInputDialogScreen extends DialogScreen {
             Player viewer,
             ScreenNavigator navigator,
             Component title,
-            Consumer<String> onSubmit
-    ) {
+            Consumer<String> onSubmit) {
         this(viewer, navigator, title, "", false, 100, onSubmit);
     }
 
@@ -91,15 +89,12 @@ public class TextInputDialogScreen extends DialogScreen {
                                         }
                                     }
                                     navigator.pop();
-                                }
-                        )),
+                                })),
                         DialogBuilderHelper.button(
                                 miniMessage().deserialize(messages().cancelButton),
                                 DialogBuilderHelper.DEFAULT_TWO_COL_WIDTH,
-                                (_, _) -> navigator.pop()
-                        ),
-                        1
-                )));
+                                (_, _) -> navigator.pop()),
+                        1)));
         return CompletableFuture.completedFuture(dialog);
     }
 }

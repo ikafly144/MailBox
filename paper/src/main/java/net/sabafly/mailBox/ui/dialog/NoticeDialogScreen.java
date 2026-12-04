@@ -38,8 +38,7 @@ public class NoticeDialogScreen extends DialogScreen {
                         .build())
                 .type(DialogType.notice(DialogBuilderHelper.button(
                         miniMessage().deserialize(messages().closeButton),
-                        (_, _) -> navigator.pop()
-                ))));
+                        (_, _) -> navigator.pop()))));
         return CompletableFuture.completedFuture(dialog);
     }
 }

@@ -30,8 +30,7 @@ public class MessageAttachment extends BaseAttachment<MessageAttachment, Message
             ItemStack previewItem,
             @Nullable LocalDateTime receivedTime,
             @Nullable Duration expireDuration,
-            Component message
-    ) {
+            Component message) {
         super(name, AttachmentType.MESSAGE, received, previewItem, receivedTime, expireDuration);
         this.message = new MessageContent(message);
     }
@@ -43,8 +42,7 @@ public class MessageAttachment extends BaseAttachment<MessageAttachment, Message
             ItemStack previewItem,
             @Nullable LocalDateTime receivedTime,
             @Nullable Duration expireDuration,
-            Component message
-    ) {
+            Component message) {
         super(id, name, AttachmentType.MESSAGE, received, previewItem, receivedTime, expireDuration);
         this.message = new MessageContent(message);
     }
@@ -76,8 +74,7 @@ public class MessageAttachment extends BaseAttachment<MessageAttachment, Message
             byte[] data,
             ItemStack previewItem,
             @Nullable LocalDateTime receivedTime,
-            @Nullable Duration expireDuration
-    ) {
+            @Nullable Duration expireDuration) {
         return new MessageAttachment(
                 id,
                 name,
@@ -85,8 +82,7 @@ public class MessageAttachment extends BaseAttachment<MessageAttachment, Message
                 previewItem,
                 receivedTime,
                 expireDuration,
-                miniMessage().deserialize(new String(data, StandardCharsets.UTF_8))
-        );
+                miniMessage().deserialize(new String(data, StandardCharsets.UTF_8)));
     }
 
     @Override
@@ -97,8 +93,7 @@ public class MessageAttachment extends BaseAttachment<MessageAttachment, Message
                 getPreviewItem().clone(),
                 LocalDateTime.now(),
                 defaultExpiration(expireDuration()),
-                content().value()
-        );
+                content().value());
     }
 
     @Override
@@ -109,8 +104,7 @@ public class MessageAttachment extends BaseAttachment<MessageAttachment, Message
                 getPreviewItem().clone(),
                 null,
                 expireDuration(),
-                content().value()
-        );
+                content().value());
     }
 
     @Override

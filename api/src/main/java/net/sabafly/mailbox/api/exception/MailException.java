@@ -7,7 +7,8 @@ import java.util.Objects;
 import java.util.UUID;
 
 /**
- * Unchecked exception thrown (or completed exceptionally in futures) by MailBox API operations.
+ * Unchecked exception thrown (or completed exceptionally in futures) by MailBox
+ * API operations.
  */
 public class MailException extends RuntimeException {
 
@@ -63,7 +64,8 @@ public class MailException extends RuntimeException {
     }
 
     public static MailException mailboxFull(MailUser receiver) {
-        return new MailException(ErrorCode.MAILBOX_FULL, "Receiver's mailbox is full: " + receiver.key().asMinimalString());
+        return new MailException(ErrorCode.MAILBOX_FULL,
+                "Receiver's mailbox is full: " + receiver.key().asMinimalString());
     }
 
     public static MailException attachmentNotFound(UUID attachmentId) {

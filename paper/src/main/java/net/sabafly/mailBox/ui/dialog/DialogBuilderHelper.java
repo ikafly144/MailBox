@@ -22,14 +22,12 @@ public final class DialogBuilderHelper {
             Component label,
             @Nullable Component tooltip,
             int width,
-            DialogActionCallback callback
-    ) {
+            DialogActionCallback callback) {
         ActionButton.Builder builder = ActionButton.builder(label)
                 .width(width)
                 .action(DialogAction.customClick(
                         callback,
-                        ClickCallback.Options.builder().uses(1).build()
-                ));
+                        ClickCallback.Options.builder().uses(1).build()));
         if (tooltip != null) {
             builder.tooltip(tooltip);
         }

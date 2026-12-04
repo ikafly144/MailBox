@@ -6,7 +6,8 @@ import org.jspecify.annotations.Nullable;
 import java.util.Objects;
 
 /**
- * Query specification for searching, filtering, sorting, and paginating inbox mails.
+ * Query specification for searching, filtering, sorting, and paginating inbox
+ * mails.
  */
 public record MailQuery(
         @Nullable String searchText,
@@ -15,8 +16,7 @@ public record MailQuery(
         MailSort sort,
         int page,
         int pageSize,
-        CodFilter codFilter
-) {
+        CodFilter codFilter) {
 
     public static final int DEFAULT_PAGE_SIZE = 10;
 
@@ -26,8 +26,7 @@ public record MailQuery(
             AttachmentFilter attachmentFilter,
             MailSort sort,
             int page,
-            int pageSize
-    ) {
+            int pageSize) {
         this(searchText, readFilter, attachmentFilter, sort, page, pageSize, CodFilter.ALL);
     }
 

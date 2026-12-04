@@ -11,14 +11,16 @@ import java.util.UUID;
 public class OfflinePlayerDeserializer implements JsonDeserializer<OfflinePlayer>, JsonSerializer<OfflinePlayer> {
 
     @Override
-    public OfflinePlayer deserialize(JsonElement json, Type typeOfT, JsonDeserializationContext context) throws JsonParseException {
+    public OfflinePlayer deserialize(JsonElement json, Type typeOfT, JsonDeserializationContext context)
+            throws JsonParseException {
         final UUID uuid;
         try {
             uuid = UUID.fromString(json.getAsString());
         } catch (IllegalArgumentException exception) {
             throw new JsonParseException("Invalid UUID format: " + json.getAsString(), exception);
         }
-        return Optional.of(Bukkit.getOfflinePlayer(uuid)).filter(o -> o.hasPlayedBefore() || o.isOnline()).orElseThrow();
+        return Optional.of(Bukkit.getOfflinePlayer(uuid)).filter(o -> o.hasPlayedBefore() || o.isOnline())
+                .orElseThrow();
     }
 
     @Override

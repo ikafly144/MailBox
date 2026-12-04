@@ -22,8 +22,7 @@ public record MailDraft(
         List<Attachment<?>> attachments,
         boolean parsePlaceholders,
         double codPrice,
-        @Nullable Duration codExpireDuration
-) {
+        @Nullable Duration codExpireDuration) {
 
     public MailDraft(
             MailUser sender,
@@ -31,8 +30,7 @@ public record MailDraft(
             String subject,
             String content,
             List<Attachment<?>> attachments,
-            boolean parsePlaceholders
-    ) {
+            boolean parsePlaceholders) {
         this(sender, receiver, subject, content, attachments, parsePlaceholders, 0.0, null);
     }
 
@@ -49,8 +47,7 @@ public record MailDraft(
             Preconditions.checkArgument(!attachments.isEmpty(), "COD mail must have at least one attachment");
             Preconditions.checkArgument(
                     attachments.stream().noneMatch(a -> a.type() == AttachmentType.VAULT_VALUE),
-                    "COD mail cannot contain Vault currency attachments"
-            );
+                    "COD mail cannot contain Vault currency attachments");
         }
         if (codExpireDuration != null) {
             Preconditions.checkArgument(!codExpireDuration.isZero() && !codExpireDuration.isNegative(),
@@ -130,8 +127,7 @@ public record MailDraft(
                     attachments,
                     parsePlaceholders,
                     codPrice,
-                    codExpireDuration
-            );
+                    codExpireDuration);
         }
     }
 }

@@ -50,457 +50,659 @@ import static net.sabafly.mailBox.MailBox.messages;
 @NullMarked
 public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEvent<Commands>> {
 
-    private static final SimpleCommandExceptionType ERROR_PLAYER_REQUIRED = new SimpleCommandExceptionType(() -> "Player required");
-    private static final SimpleCommandExceptionType ERROR_CANNOT_SEND_YOURSELF = new SimpleCommandExceptionType(() -> "You can't send mail to yourself");
+        private static final SimpleCommandExceptionType ERROR_PLAYER_REQUIRED = new SimpleCommandExceptionType(
+                        () -> "Player required");
+        private static final SimpleCommandExceptionType ERROR_CANNOT_SEND_YOURSELF = new SimpleCommandExceptionType(
+                        () -> "You can't send mail to yourself");
 
-    private final MailBox plugin;
+        private final MailBox plugin;
 
-    public MailCommands(MailBox plugin) {
-        this.plugin = Objects.requireNonNull(plugin, "plugin");
-    }
+        public MailCommands(MailBox plugin) {
+                this.plugin = Objects.requireNonNull(plugin, "plugin");
+        }
 
-    public void registerCommands() {
-        plugin.getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS, this);
-    }
+        public void registerCommands() {
+                plugin.getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS, this);
+        }
 
-    @Override
-    public void run(ReloadableRegistrarEvent<Commands> event) {
-        event.registrar().register(
-                Commands.literal("mail")
-                        .then(Commands.literal("reload")
-                                .requires(context -> context.getSender().hasPermission("mailbox.admin"))
-                                .executes(context -> {
-                                    MailBox.reload();
-                                    context.getSource().getSender().sendMessage(miniMessage().deserialize(messages().reloadSuccess));
-                                    return Command.SINGLE_SUCCESS;
-                                })
-                        )
-                        .then(Commands.literal("template")
-                                .requires(context -> context.getSender().hasPermission("mailbox.template"))
-                                .executes(context -> {
-                                    if (!(context.getSource().getExecutor() instanceof Player player)) {
-                                        throw ERROR_PLAYER_REQUIRED.create();
-                                    }
-                                    MailBox.uiManager().openTemplates(player);
-                                    return Command.SINGLE_SUCCESS;
-                                })
-                                .then(Commands.literal("send")
-                                        .requires(context -> context.getSender().hasPermission("mailbox.template.send"))
-                                        .then(Commands.argument("target", ArgumentTypes.players())
-                                                .then(Commands.argument("template", new MailTemplateArgumentType())
-                                                        .executes(context -> {
-                                                            final var targets = context.getArgument("target", PlayerSelectorArgumentResolver.class).resolve(context.getSource());
-                                                            final var template = context.getArgument("template", MailTemplateImpl.class);
-                                                            final var sendTargets = targets.stream()
-                                                                    .map(Player::getUniqueId)
-                                                                    .map(database()::<PlayerMailUser>getUser)
-                                                                    .filter(Objects::nonNull)
-                                                                    .toList();
-                                                            if (sendTargets.size() < targets.size()) {
-                                                                context.getSource().getSender().sendMessage(miniMessage().deserialize(
-                                                                        messages().sendTemplateSomeTargetsNotFound,
-                                                                        Placeholder.component("template", miniMessage().deserialize(template.subject()))
-                                                                ));
-                                                            }
-                                                            if (sendTargets.isEmpty()) {
-                                                                context.getSource().getSender().sendMessage(miniMessage().deserialize(
-                                                                        messages().sendTemplateNoTargetsFound,
-                                                                        Placeholder.component("template", miniMessage().deserialize(template.subject()))
-                                                                ));
-                                                                return Command.SINGLE_SUCCESS;
-                                                            }
-                                                            sendTargets.forEach(target -> MailBox.api().templates().sendTemplate(template.id(), target));
-                                                            context.getSource().getSender().sendMessage(miniMessage().deserialize(
-                                                                    messages().sendTemplateSuccess,
-                                                                    Placeholder.component("count", Component.text(sendTargets.size())),
-                                                                    Placeholder.component("template", miniMessage().deserialize(template.subject()))
-                                                            ));
-                                                            return sendTargets.size();
-                                                        })
-                                                )
-                                        )
-                                )
-                                .then(Commands.literal("create")
-                                        .requires(context -> context.getSender().hasPermission("mailbox.template.create"))
-                                        .then(Commands.argument("subject", StringArgumentType.string())
-                                                .executes(context -> {
-                                                    String subject = context.getArgument("subject", String.class);
-                                                    if (database().getAllMailTemplates().stream().anyMatch(t -> t.subject().equals(subject))) {
-                                                        context.getSource().getSender().sendMessage(miniMessage().deserialize(
-                                                                messages().templateAlreadyExists,
-                                                                Placeholder.component("subject", miniMessage().deserialize(subject)),
-                                                                Placeholder.component("template", miniMessage().deserialize(subject))
-                                                        ));
-                                                        return Command.SINGLE_SUCCESS;
-                                                    }
-                                                    var template = new MailTemplateImpl(
-                                                            UUID.randomUUID(),
-                                                            subject,
-                                                            "",
-                                                            List.of(),
-                                                            false,
-                                                            SystemMailUser.SYSTEM_USER,
-                                                            null,
-                                                            null,
-                                                            null,
-                                                            null
-                                                    );
-                                                    database().createMailTemplate(template);
-                                                    context.getSource().getSender().sendMessage(miniMessage().deserialize(
-                                                            messages().templateCreateSuccess,
-                                                            Placeholder.component("template", miniMessage().deserialize(template.subject()))
-                                                    ));
-                                                    return Command.SINGLE_SUCCESS;
-                                                })
-                                        )
-                                )
-                                .then(Commands.literal("delete")
-                                        .requires(context -> context.getSender().hasPermission("mailbox.template.delete"))
-                                        .then(Commands.argument("template", new MailTemplateArgumentType())
-                                                .executes(context -> {
-                                                    var template = context.getArgument("template", MailTemplateImpl.class);
-                                                    database().deleteMailTemplate(template);
-                                                    context.getSource().getSender().sendMessage(miniMessage().deserialize(
-                                                            messages().templateDeleteSuccess,
-                                                            Placeholder.component("template", miniMessage().deserialize(template.subject()))
-                                                    ));
-                                                    return Command.SINGLE_SUCCESS;
-                                                })
-                                        )
-                                )
-                                .then(Commands.literal("edit")
-                                        .requires(context -> context.getSender().hasPermission("mailbox.template.edit"))
-                                        .then(Commands.argument("template", new MailTemplateArgumentType())
-                                                .then(Commands.literal("subject")
-                                                        .then(Commands.argument("new_subject", StringArgumentType.string())
+        @Override
+        public void run(ReloadableRegistrarEvent<Commands> event) {
+                event.registrar().register(
+                                Commands.literal("mail")
+                                                .then(Commands.literal("reload")
+                                                                .requires(context -> context.getSender()
+                                                                                .hasPermission("mailbox.admin"))
                                                                 .executes(context -> {
-                                                                    var template = context.getArgument("template", MailTemplateImpl.class);
-                                                                    String oldSubject = template.subject();
-                                                                    String newSubject = context.getArgument("new_subject", String.class);
-                                                                    if (database().getAllMailTemplates().stream().anyMatch(t -> t.subject().equals(newSubject))) {
-                                                                        context.getSource().getSender().sendMessage(miniMessage().deserialize(
-                                                                                messages().templateAlreadyExists,
-                                                                                Placeholder.component("subject", miniMessage().deserialize(newSubject)),
-                                                                                Placeholder.component("template", miniMessage().deserialize(newSubject))
-                                                                        ));
+                                                                        MailBox.reload();
+                                                                        context.getSource().getSender().sendMessage(
+                                                                                        miniMessage().deserialize(
+                                                                                                        messages().reloadSuccess));
                                                                         return Command.SINGLE_SUCCESS;
-                                                                    }
-                                                                    template.setSubject(newSubject);
-                                                                    database().updateMailTemplate(template);
-                                                                    context.getSource().getSender().sendMessage(miniMessage().deserialize(
-                                                                            messages().templateEditSubjectSuccess,
-                                                                            Placeholder.component("template", miniMessage().deserialize(newSubject)),
-                                                                            Placeholder.component("old_subject", miniMessage().deserialize(oldSubject)),
-                                                                            Placeholder.component("new_subject", miniMessage().deserialize(newSubject))
-                                                                    ));
-                                                                    return Command.SINGLE_SUCCESS;
-                                                                })
-                                                        )
-                                                )
-                                                .then(Commands.literal("content")
-                                                        .then(Commands.argument("new_content", ArgumentTypes.component())
+                                                                }))
+                                                .then(Commands.literal("template")
+                                                                .requires(context -> context.getSender()
+                                                                                .hasPermission("mailbox.template"))
                                                                 .executes(context -> {
-                                                                    var template = context.getArgument("template", MailTemplateImpl.class);
-                                                                    Component newContent = context.getArgument("new_content", Component.class);
-                                                                    template.setContent(miniMessage().serialize(newContent));
-                                                                    database().updateMailTemplate(template);
-                                                                    context.getSource().getSender().sendMessage(miniMessage().deserialize(
-                                                                            messages().templateEditContentSuccess,
-                                                                            Placeholder.component("template", miniMessage().deserialize(template.subject()))
-                                                                    ));
-                                                                    return Command.SINGLE_SUCCESS;
-                                                                })
-                                                        )
-                                                )
-                                                .then(Commands.literal("sender")
-                                                        .then(Commands.argument("new_sender", MailUserArgumentType.create())
-                                                                .executes(context -> {
-                                                                    var template = context.getArgument("template", MailTemplateImpl.class);
-                                                                    var newSender = context.getArgument("new_sender", MailUser.class);
-                                                                    template.setSender(newSender);
-                                                                    database().updateMailTemplate(template);
-                                                                    context.getSource().getSender().sendMessage(miniMessage().deserialize(
-                                                                            messages().templateEditSenderSuccess,
-                                                                            Placeholder.component("template", miniMessage().deserialize(template.subject())),
-                                                                            Placeholder.component("sender", miniMessage().deserialize(newSender.name()))
-                                                                    ));
-                                                                    return Command.SINGLE_SUCCESS;
-                                                                })
-                                                        )
-                                                )
-                                                .then(Commands.literal("cod")
-                                                        .then(Commands.argument("price", DoubleArgumentType.doubleArg(0.0))
-                                                                .executes(context -> {
-                                                                    var template = context.getArgument("template", MailTemplateImpl.class);
-                                                                    double price = context.getArgument("price", Double.class);
-                                                                    if (!Double.isFinite(price) || price < 0.0) {
-                                                                        context.getSource().getSender().sendMessage(miniMessage().deserialize(messages().composeInvalidCodPrice));
+                                                                        if (!(context.getSource()
+                                                                                        .getExecutor() instanceof Player player)) {
+                                                                                throw ERROR_PLAYER_REQUIRED.create();
+                                                                        }
+                                                                        MailBox.uiManager().openTemplates(player);
                                                                         return Command.SINGLE_SUCCESS;
-                                                                    }
-                                                                    if (price > 0.0 && database().getTemplateAttachments(template).stream()
-                                                                            .anyMatch(a -> a.getType() == AttachmentType.VAULT_VALUE)) {
-                                                                        context.getSource().getSender().sendMessage(miniMessage().deserialize(messages().templateCodVaultForbidden));
-                                                                        return Command.SINGLE_SUCCESS;
-                                                                    }
-                                                                    template.setCodPrice(price);
-                                                                    database().updateMailTemplate(template);
-                                                                    context.getSource().getSender().sendMessage(miniMessage().deserialize(
-                                                                            messages().templateEditCodSuccess,
-                                                                            Placeholder.component("template", miniMessage().deserialize(template.subject())),
-                                                                            Placeholder.unparsed("price", EconomyUtils.formatSafe(price))
-                                                                    ));
-                                                                    return Command.SINGLE_SUCCESS;
                                                                 })
-                                                        )
-                                                )
-                                                .then(Commands.literal("attachment")
-                                                        .then(Commands.literal("list")
-                                                                .executes(context -> {
-                                                                    var template = context.getArgument("template", MailTemplateImpl.class);
-                                                                    var attachments = database().getTemplateAttachments(template);
-                                                                    if (attachments.isEmpty()) {
-                                                                        context.getSource().getSender().sendMessage(miniMessage().deserialize(
-                                                                                messages().templateNoAttachments,
-                                                                                Placeholder.component("template", miniMessage().deserialize(template.subject()))
-                                                                        ));
-                                                                    } else {
-                                                                        context.getSource().getSender().sendMessage(miniMessage().deserialize(
-                                                                                messages().templateAttachmentList,
-                                                                                Placeholder.component("template", miniMessage().deserialize(template.subject())),
-                                                                                Placeholder.component("attachments", Component.join(
-                                                                                        JoinConfiguration.separator(Component.newline()),
-                                                                                        Streams.mapWithIndex(
-                                                                                                        attachments.stream().map(Attachment::format),
-                                                                                                        (element, idx) -> Component.text((idx + 1) + ": ").append(element)
-                                                                                                )
-                                                                                                .toList()
-                                                                                ))
-                                                                        ));
-                                                                    }
-                                                                    return Command.SINGLE_SUCCESS;
-                                                                })
-                                                        )
-                                                        .then(addAttachmentNode(Commands.literal("add")))
-                                                        .then(Commands.literal("delete")
-                                                                .then(Commands.argument("attachment_index", IntegerArgumentType.integer(1))
-                                                                        .executes(context -> {
-                                                                            var template = context.getArgument("template", MailTemplateImpl.class);
-                                                                            int index = context.getArgument("attachment_index", Integer.class) - 1;
-                                                                            var attachments = database().getTemplateAttachments(template);
-                                                                            if (index < 0 || index >= attachments.size()) {
-                                                                                context.getSource().getSender().sendMessage(miniMessage().deserialize(
-                                                                                        messages().invalidAttachmentIndex,
-                                                                                        Placeholder.component("index", Component.text(index + 1))
-                                                                                ));
-                                                                                return Command.SINGLE_SUCCESS;
-                                                                            }
-                                                                            var attachment = attachments.get(index);
-                                                                            database().deleteTemplateAttachment(template, attachment);
-                                                                            context.getSource().getSender().sendMessage(miniMessage().deserialize(
-                                                                                    messages().templateAttachmentDeleteSuccess,
-                                                                                    Placeholder.component("template", miniMessage().deserialize(template.subject())),
-                                                                                    Placeholder.component("attachment", attachment.format())
-                                                                            ));
-                                                                            return Command.SINGLE_SUCCESS;
-                                                                        })
-                                                                )
-                                                        )
-                                                )
-                                        )
-                                )
-                        )
-                        .then(buildInboxNode())
-                        .build(),
-                List.of("mailbox")
-        );
-        event.registrar().register(buildInboxNode().build());
-        event.registrar().register(buildSendMailNode().build());
-    }
+                                                                .then(Commands.literal("send")
+                                                                                .requires(context -> context.getSender()
+                                                                                                .hasPermission("mailbox.template.send"))
+                                                                                .then(Commands.argument("target",
+                                                                                                ArgumentTypes.players())
+                                                                                                .then(Commands.argument(
+                                                                                                                "template",
+                                                                                                                new MailTemplateArgumentType())
+                                                                                                                .executes(context -> {
+                                                                                                                        final var targets = context
+                                                                                                                                        .getArgument("target",
+                                                                                                                                                        PlayerSelectorArgumentResolver.class)
+                                                                                                                                        .resolve(context.getSource());
+                                                                                                                        final var template = context
+                                                                                                                                        .getArgument("template",
+                                                                                                                                                        MailTemplateImpl.class);
+                                                                                                                        final var sendTargets = targets
+                                                                                                                                        .stream()
+                                                                                                                                        .map(Player::getUniqueId)
+                                                                                                                                        .map(database()::<PlayerMailUser>getUser)
+                                                                                                                                        .filter(Objects::nonNull)
+                                                                                                                                        .toList();
+                                                                                                                        if (sendTargets.size() < targets
+                                                                                                                                        .size()) {
+                                                                                                                                context.getSource()
+                                                                                                                                                .getSender()
+                                                                                                                                                .sendMessage(miniMessage()
+                                                                                                                                                                .deserialize(
+                                                                                                                                                                                messages().sendTemplateSomeTargetsNotFound,
+                                                                                                                                                                                Placeholder.component(
+                                                                                                                                                                                                "template",
+                                                                                                                                                                                                miniMessage().deserialize(
+                                                                                                                                                                                                                template.subject()))));
+                                                                                                                        }
+                                                                                                                        if (sendTargets.isEmpty()) {
+                                                                                                                                context.getSource()
+                                                                                                                                                .getSender()
+                                                                                                                                                .sendMessage(miniMessage()
+                                                                                                                                                                .deserialize(
+                                                                                                                                                                                messages().sendTemplateNoTargetsFound,
+                                                                                                                                                                                Placeholder.component(
+                                                                                                                                                                                                "template",
+                                                                                                                                                                                                miniMessage().deserialize(
+                                                                                                                                                                                                                template.subject()))));
+                                                                                                                                return Command.SINGLE_SUCCESS;
+                                                                                                                        }
+                                                                                                                        sendTargets.forEach(
+                                                                                                                                        target -> MailBox
+                                                                                                                                                        .api()
+                                                                                                                                                        .templates()
+                                                                                                                                                        .sendTemplate(template
+                                                                                                                                                                        .id(),
+                                                                                                                                                                        target));
+                                                                                                                        context.getSource()
+                                                                                                                                        .getSender()
+                                                                                                                                        .sendMessage(miniMessage()
+                                                                                                                                                        .deserialize(
+                                                                                                                                                                        messages().sendTemplateSuccess,
+                                                                                                                                                                        Placeholder.component(
+                                                                                                                                                                                        "count",
+                                                                                                                                                                                        Component.text(sendTargets
+                                                                                                                                                                                                        .size())),
+                                                                                                                                                                        Placeholder.component(
+                                                                                                                                                                                        "template",
+                                                                                                                                                                                        miniMessage().deserialize(
+                                                                                                                                                                                                        template.subject()))));
+                                                                                                                        return sendTargets
+                                                                                                                                        .size();
+                                                                                                                }))))
+                                                                .then(Commands.literal("create")
+                                                                                .requires(context -> context.getSender()
+                                                                                                .hasPermission("mailbox.template.create"))
+                                                                                .then(Commands.argument("subject",
+                                                                                                StringArgumentType
+                                                                                                                .string())
+                                                                                                .executes(context -> {
+                                                                                                        String subject = context
+                                                                                                                        .getArgument("subject",
+                                                                                                                                        String.class);
+                                                                                                        if (database().getAllMailTemplates()
+                                                                                                                        .stream()
+                                                                                                                        .anyMatch(t -> t.subject()
+                                                                                                                                        .equals(subject))) {
+                                                                                                                context.getSource()
+                                                                                                                                .getSender()
+                                                                                                                                .sendMessage(miniMessage()
+                                                                                                                                                .deserialize(
+                                                                                                                                                                messages().templateAlreadyExists,
+                                                                                                                                                                Placeholder.component(
+                                                                                                                                                                                "subject",
+                                                                                                                                                                                miniMessage().deserialize(
+                                                                                                                                                                                                subject)),
+                                                                                                                                                                Placeholder.component(
+                                                                                                                                                                                "template",
+                                                                                                                                                                                miniMessage().deserialize(
+                                                                                                                                                                                                subject))));
+                                                                                                                return Command.SINGLE_SUCCESS;
+                                                                                                        }
+                                                                                                        var template = new MailTemplateImpl(
+                                                                                                                        UUID.randomUUID(),
+                                                                                                                        subject,
+                                                                                                                        "",
+                                                                                                                        List.of(),
+                                                                                                                        false,
+                                                                                                                        SystemMailUser.SYSTEM_USER,
+                                                                                                                        null,
+                                                                                                                        null,
+                                                                                                                        null,
+                                                                                                                        null);
+                                                                                                        database().createMailTemplate(
+                                                                                                                        template);
+                                                                                                        context.getSource()
+                                                                                                                        .getSender()
+                                                                                                                        .sendMessage(miniMessage()
+                                                                                                                                        .deserialize(
+                                                                                                                                                        messages().templateCreateSuccess,
+                                                                                                                                                        Placeholder.component(
+                                                                                                                                                                        "template",
+                                                                                                                                                                        miniMessage().deserialize(
+                                                                                                                                                                                        template.subject()))));
+                                                                                                        return Command.SINGLE_SUCCESS;
+                                                                                                })))
+                                                                .then(Commands.literal("delete")
+                                                                                .requires(context -> context.getSender()
+                                                                                                .hasPermission("mailbox.template.delete"))
+                                                                                .then(Commands.argument("template",
+                                                                                                new MailTemplateArgumentType())
+                                                                                                .executes(context -> {
+                                                                                                        var template = context
+                                                                                                                        .getArgument("template",
+                                                                                                                                        MailTemplateImpl.class);
+                                                                                                        database().deleteMailTemplate(
+                                                                                                                        template);
+                                                                                                        context.getSource()
+                                                                                                                        .getSender()
+                                                                                                                        .sendMessage(miniMessage()
+                                                                                                                                        .deserialize(
+                                                                                                                                                        messages().templateDeleteSuccess,
+                                                                                                                                                        Placeholder.component(
+                                                                                                                                                                        "template",
+                                                                                                                                                                        miniMessage().deserialize(
+                                                                                                                                                                                        template.subject()))));
+                                                                                                        return Command.SINGLE_SUCCESS;
+                                                                                                })))
+                                                                .then(Commands.literal("edit")
+                                                                                .requires(context -> context.getSender()
+                                                                                                .hasPermission("mailbox.template.edit"))
+                                                                                .then(Commands.argument("template",
+                                                                                                new MailTemplateArgumentType())
+                                                                                                .then(Commands.literal(
+                                                                                                                "subject")
+                                                                                                                .then(Commands.argument(
+                                                                                                                                "new_subject",
+                                                                                                                                StringArgumentType
+                                                                                                                                                .string())
+                                                                                                                                .executes(context -> {
+                                                                                                                                        var template = context
+                                                                                                                                                        .getArgument("template",
+                                                                                                                                                                        MailTemplateImpl.class);
+                                                                                                                                        String oldSubject = template
+                                                                                                                                                        .subject();
+                                                                                                                                        String newSubject = context
+                                                                                                                                                        .getArgument("new_subject",
+                                                                                                                                                                        String.class);
+                                                                                                                                        if (database().getAllMailTemplates()
+                                                                                                                                                        .stream()
+                                                                                                                                                        .anyMatch(t -> t.subject()
+                                                                                                                                                                        .equals(newSubject))) {
+                                                                                                                                                context.getSource()
+                                                                                                                                                                .getSender()
+                                                                                                                                                                .sendMessage(miniMessage()
+                                                                                                                                                                                .deserialize(
+                                                                                                                                                                                                messages().templateAlreadyExists,
+                                                                                                                                                                                                Placeholder.component(
+                                                                                                                                                                                                                "subject",
+                                                                                                                                                                                                                miniMessage().deserialize(
+                                                                                                                                                                                                                                newSubject)),
+                                                                                                                                                                                                Placeholder.component(
+                                                                                                                                                                                                                "template",
+                                                                                                                                                                                                                miniMessage().deserialize(
+                                                                                                                                                                                                                                newSubject))));
+                                                                                                                                                return Command.SINGLE_SUCCESS;
+                                                                                                                                        }
+                                                                                                                                        template.setSubject(
+                                                                                                                                                        newSubject);
+                                                                                                                                        database().updateMailTemplate(
+                                                                                                                                                        template);
+                                                                                                                                        context.getSource()
+                                                                                                                                                        .getSender()
+                                                                                                                                                        .sendMessage(miniMessage()
+                                                                                                                                                                        .deserialize(
+                                                                                                                                                                                        messages().templateEditSubjectSuccess,
+                                                                                                                                                                                        Placeholder.component(
+                                                                                                                                                                                                        "template",
+                                                                                                                                                                                                        miniMessage().deserialize(
+                                                                                                                                                                                                                        newSubject)),
+                                                                                                                                                                                        Placeholder.component(
+                                                                                                                                                                                                        "old_subject",
+                                                                                                                                                                                                        miniMessage().deserialize(
+                                                                                                                                                                                                                        oldSubject)),
+                                                                                                                                                                                        Placeholder.component(
+                                                                                                                                                                                                        "new_subject",
+                                                                                                                                                                                                        miniMessage().deserialize(
+                                                                                                                                                                                                                        newSubject))));
+                                                                                                                                        return Command.SINGLE_SUCCESS;
+                                                                                                                                })))
+                                                                                                .then(Commands.literal(
+                                                                                                                "content")
+                                                                                                                .then(Commands.argument(
+                                                                                                                                "new_content",
+                                                                                                                                ArgumentTypes.component())
+                                                                                                                                .executes(context -> {
+                                                                                                                                        var template = context
+                                                                                                                                                        .getArgument("template",
+                                                                                                                                                                        MailTemplateImpl.class);
+                                                                                                                                        Component newContent = context
+                                                                                                                                                        .getArgument("new_content",
+                                                                                                                                                                        Component.class);
+                                                                                                                                        template.setContent(
+                                                                                                                                                        miniMessage().serialize(
+                                                                                                                                                                        newContent));
+                                                                                                                                        database().updateMailTemplate(
+                                                                                                                                                        template);
+                                                                                                                                        context.getSource()
+                                                                                                                                                        .getSender()
+                                                                                                                                                        .sendMessage(miniMessage()
+                                                                                                                                                                        .deserialize(
+                                                                                                                                                                                        messages().templateEditContentSuccess,
+                                                                                                                                                                                        Placeholder.component(
+                                                                                                                                                                                                        "template",
+                                                                                                                                                                                                        miniMessage().deserialize(
+                                                                                                                                                                                                                        template.subject()))));
+                                                                                                                                        return Command.SINGLE_SUCCESS;
+                                                                                                                                })))
+                                                                                                .then(Commands.literal(
+                                                                                                                "sender")
+                                                                                                                .then(Commands.argument(
+                                                                                                                                "new_sender",
+                                                                                                                                MailUserArgumentType
+                                                                                                                                                .create())
+                                                                                                                                .executes(context -> {
+                                                                                                                                        var template = context
+                                                                                                                                                        .getArgument("template",
+                                                                                                                                                                        MailTemplateImpl.class);
+                                                                                                                                        var newSender = context
+                                                                                                                                                        .getArgument("new_sender",
+                                                                                                                                                                        MailUser.class);
+                                                                                                                                        template.setSender(
+                                                                                                                                                        newSender);
+                                                                                                                                        database().updateMailTemplate(
+                                                                                                                                                        template);
+                                                                                                                                        context.getSource()
+                                                                                                                                                        .getSender()
+                                                                                                                                                        .sendMessage(miniMessage()
+                                                                                                                                                                        .deserialize(
+                                                                                                                                                                                        messages().templateEditSenderSuccess,
+                                                                                                                                                                                        Placeholder.component(
+                                                                                                                                                                                                        "template",
+                                                                                                                                                                                                        miniMessage().deserialize(
+                                                                                                                                                                                                                        template.subject())),
+                                                                                                                                                                                        Placeholder.component(
+                                                                                                                                                                                                        "sender",
+                                                                                                                                                                                                        miniMessage().deserialize(
+                                                                                                                                                                                                                        newSender.name()))));
+                                                                                                                                        return Command.SINGLE_SUCCESS;
+                                                                                                                                })))
+                                                                                                .then(Commands.literal(
+                                                                                                                "cod")
+                                                                                                                .then(Commands.argument(
+                                                                                                                                "price",
+                                                                                                                                DoubleArgumentType
+                                                                                                                                                .doubleArg(0.0))
+                                                                                                                                .executes(context -> {
+                                                                                                                                        var template = context
+                                                                                                                                                        .getArgument("template",
+                                                                                                                                                                        MailTemplateImpl.class);
+                                                                                                                                        double price = context
+                                                                                                                                                        .getArgument("price",
+                                                                                                                                                                        Double.class);
+                                                                                                                                        if (!Double.isFinite(
+                                                                                                                                                        price)
+                                                                                                                                                        || price < 0.0) {
+                                                                                                                                                context.getSource()
+                                                                                                                                                                .getSender()
+                                                                                                                                                                .sendMessage(miniMessage()
+                                                                                                                                                                                .deserialize(messages().composeInvalidCodPrice));
+                                                                                                                                                return Command.SINGLE_SUCCESS;
+                                                                                                                                        }
+                                                                                                                                        if (price > 0.0 && database()
+                                                                                                                                                        .getTemplateAttachments(
+                                                                                                                                                                        template)
+                                                                                                                                                        .stream()
+                                                                                                                                                        .anyMatch(a -> a.getType() == AttachmentType.VAULT_VALUE)) {
+                                                                                                                                                context.getSource()
+                                                                                                                                                                .getSender()
+                                                                                                                                                                .sendMessage(miniMessage()
+                                                                                                                                                                                .deserialize(messages().templateCodVaultForbidden));
+                                                                                                                                                return Command.SINGLE_SUCCESS;
+                                                                                                                                        }
+                                                                                                                                        template.setCodPrice(
+                                                                                                                                                        price);
+                                                                                                                                        database().updateMailTemplate(
+                                                                                                                                                        template);
+                                                                                                                                        context.getSource()
+                                                                                                                                                        .getSender()
+                                                                                                                                                        .sendMessage(miniMessage()
+                                                                                                                                                                        .deserialize(
+                                                                                                                                                                                        messages().templateEditCodSuccess,
+                                                                                                                                                                                        Placeholder.component(
+                                                                                                                                                                                                        "template",
+                                                                                                                                                                                                        miniMessage().deserialize(
+                                                                                                                                                                                                                        template.subject())),
+                                                                                                                                                                                        Placeholder.unparsed(
+                                                                                                                                                                                                        "price",
+                                                                                                                                                                                                        EconomyUtils.formatSafe(
+                                                                                                                                                                                                                        price))));
+                                                                                                                                        return Command.SINGLE_SUCCESS;
+                                                                                                                                })))
+                                                                                                .then(Commands.literal(
+                                                                                                                "attachment")
+                                                                                                                .then(Commands.literal(
+                                                                                                                                "list")
+                                                                                                                                .executes(context -> {
+                                                                                                                                        var template = context
+                                                                                                                                                        .getArgument("template",
+                                                                                                                                                                        MailTemplateImpl.class);
+                                                                                                                                        var attachments = database()
+                                                                                                                                                        .getTemplateAttachments(
+                                                                                                                                                                        template);
+                                                                                                                                        if (attachments.isEmpty()) {
+                                                                                                                                                context.getSource()
+                                                                                                                                                                .getSender()
+                                                                                                                                                                .sendMessage(miniMessage()
+                                                                                                                                                                                .deserialize(
+                                                                                                                                                                                                messages().templateNoAttachments,
+                                                                                                                                                                                                Placeholder.component(
+                                                                                                                                                                                                                "template",
+                                                                                                                                                                                                                miniMessage().deserialize(
+                                                                                                                                                                                                                                template.subject()))));
+                                                                                                                                        } else {
+                                                                                                                                                context.getSource()
+                                                                                                                                                                .getSender()
+                                                                                                                                                                .sendMessage(miniMessage()
+                                                                                                                                                                                .deserialize(
+                                                                                                                                                                                                messages().templateAttachmentList,
+                                                                                                                                                                                                Placeholder.component(
+                                                                                                                                                                                                                "template",
+                                                                                                                                                                                                                miniMessage().deserialize(
+                                                                                                                                                                                                                                template.subject())),
+                                                                                                                                                                                                Placeholder.component(
+                                                                                                                                                                                                                "attachments",
+                                                                                                                                                                                                                Component.join(
+                                                                                                                                                                                                                                JoinConfiguration
+                                                                                                                                                                                                                                                .separator(Component
+                                                                                                                                                                                                                                                                .newline()),
+                                                                                                                                                                                                                                Streams.mapWithIndex(
+                                                                                                                                                                                                                                                attachments.stream()
+                                                                                                                                                                                                                                                                .map(Attachment::format),
+                                                                                                                                                                                                                                                (element, idx) -> Component
+                                                                                                                                                                                                                                                                .text((idx + 1) + ": ")
+                                                                                                                                                                                                                                                                .append(element))
+                                                                                                                                                                                                                                                .toList()))));
+                                                                                                                                        }
+                                                                                                                                        return Command.SINGLE_SUCCESS;
+                                                                                                                                }))
+                                                                                                                .then(addAttachmentNode(
+                                                                                                                                Commands.literal(
+                                                                                                                                                "add")))
+                                                                                                                .then(Commands.literal(
+                                                                                                                                "delete")
+                                                                                                                                .then(Commands.argument(
+                                                                                                                                                "attachment_index",
+                                                                                                                                                IntegerArgumentType
+                                                                                                                                                                .integer(1))
+                                                                                                                                                .executes(context -> {
+                                                                                                                                                        var template = context
+                                                                                                                                                                        .getArgument("template",
+                                                                                                                                                                                        MailTemplateImpl.class);
+                                                                                                                                                        int index = context
+                                                                                                                                                                        .getArgument("attachment_index",
+                                                                                                                                                                                        Integer.class)
+                                                                                                                                                                        - 1;
+                                                                                                                                                        var attachments = database()
+                                                                                                                                                                        .getTemplateAttachments(
+                                                                                                                                                                                        template);
+                                                                                                                                                        if (index < 0 || index >= attachments
+                                                                                                                                                                        .size()) {
+                                                                                                                                                                context.getSource()
+                                                                                                                                                                                .getSender()
+                                                                                                                                                                                .sendMessage(miniMessage()
+                                                                                                                                                                                                .deserialize(
+                                                                                                                                                                                                                messages().invalidAttachmentIndex,
+                                                                                                                                                                                                                Placeholder.component(
+                                                                                                                                                                                                                                "index",
+                                                                                                                                                                                                                                Component.text(index
+                                                                                                                                                                                                                                                + 1))));
+                                                                                                                                                                return Command.SINGLE_SUCCESS;
+                                                                                                                                                        }
+                                                                                                                                                        var attachment = attachments
+                                                                                                                                                                        .get(index);
+                                                                                                                                                        database().deleteTemplateAttachment(
+                                                                                                                                                                        template,
+                                                                                                                                                                        attachment);
+                                                                                                                                                        context.getSource()
+                                                                                                                                                                        .getSender()
+                                                                                                                                                                        .sendMessage(miniMessage()
+                                                                                                                                                                                        .deserialize(
+                                                                                                                                                                                                        messages().templateAttachmentDeleteSuccess,
+                                                                                                                                                                                                        Placeholder.component(
+                                                                                                                                                                                                                        "template",
+                                                                                                                                                                                                                        miniMessage().deserialize(
+                                                                                                                                                                                                                                        template.subject())),
+                                                                                                                                                                                                        Placeholder.component(
+                                                                                                                                                                                                                        "attachment",
+                                                                                                                                                                                                                        attachment.format())));
+                                                                                                                                                        return Command.SINGLE_SUCCESS;
+                                                                                                                                                })))))))
+                                                .then(buildInboxNode())
+                                                .build(),
+                                List.of("mailbox"));
+                event.registrar().register(buildInboxNode().build());
+                event.registrar().register(buildSendMailNode().build());
+        }
 
-    private static <A extends ArgumentBuilder<CommandSourceStack, A>> A addAttachmentNode(A node) {
-        var factory = new AttachmentFactoryImpl();
-        return node.then(Commands.literal("type")
-                .then(Commands.literal("item")
-                        .requires(context -> context.getSender().hasPermission("mailbox.attachment.item"))
-                        .then(Commands.argument("add_item", ArgumentTypes.itemStack())
+        private static <A extends ArgumentBuilder<CommandSourceStack, A>> A addAttachmentNode(A node) {
+                var factory = new AttachmentFactoryImpl();
+                return node.then(Commands.literal("type")
+                                .then(Commands.literal("item")
+                                                .requires(context -> context.getSender()
+                                                                .hasPermission("mailbox.attachment.item"))
+                                                .then(Commands.argument("add_item", ArgumentTypes.itemStack())
+                                                                .then(
+                                                                                attachmentIcon(
+                                                                                                Commands.argument(
+                                                                                                                "amount",
+                                                                                                                IntegerArgumentType
+                                                                                                                                .integer(1, 6400)),
+                                                                                                c -> {
+                                                                                                        var item = c.getArgument(
+                                                                                                                        "add_item",
+                                                                                                                        ItemStack.class);
+                                                                                                        var amount = c.getArgument(
+                                                                                                                        "amount",
+                                                                                                                        Integer.class);
+                                                                                                        item.setAmount(amount);
+                                                                                                        return factory.item(
+                                                                                                                        item);
+                                                                                                }))))
+                                .then(Commands.literal("command")
+                                                .requires(context -> context.getSender()
+                                                                .hasPermission("mailbox.attachment.command"))
+                                                .then(
+                                                                attachmentName(
+                                                                                Commands.argument("command",
+                                                                                                StringArgumentType
+                                                                                                                .string()),
+                                                                                c -> {
+                                                                                        var command = c.getArgument(
+                                                                                                        "command",
+                                                                                                        String.class);
+                                                                                        return factory.command(command);
+                                                                                })))
+                                .then(Commands.literal("vault_value")
+                                                .requires(context -> context.getSender()
+                                                                .hasPermission("mailbox.attachment.vault"))
+                                                .requires(_ -> MailBox.isVaultEnabled())
+                                                .then(
+                                                                attachmentIcon(
+                                                                                Commands.argument("amount",
+                                                                                                FloatArgumentType
+                                                                                                                .floatArg(0.001f)),
+                                                                                c -> {
+                                                                                        var amount = c.getArgument(
+                                                                                                        "amount",
+                                                                                                        Float.class);
+                                                                                        return factory.vaultValue(
+                                                                                                        amount);
+                                                                                })))
+                                .then(Commands.literal("message")
+                                                .requires(context -> context.getSender()
+                                                                .hasPermission("mailbox.attachment.message"))
+                                                .then(
+                                                                attachmentName(
+                                                                                Commands.argument("message",
+                                                                                                ArgumentTypes.component()),
+                                                                                c -> {
+                                                                                        var message = c.getArgument(
+                                                                                                        "message",
+                                                                                                        Component.class);
+                                                                                        return factory.message(message);
+                                                                                }))));
+        }
+
+        private static <A extends ArgumentBuilder<CommandSourceStack, A>> A attachmentName(
+                        A node, Function<CommandContext<CommandSourceStack>, Attachment.Builder<?>> attachmentGetter) {
+                return node.then(Commands.literal("name")
                                 .then(
-                                        attachmentIcon(
-                                                Commands.argument("amount", IntegerArgumentType.integer(1, 6400)),
-                                                c -> {
-                                                    var item = c.getArgument("add_item", ItemStack.class);
-                                                    var amount = c.getArgument("amount", Integer.class);
-                                                    item.setAmount(amount);
-                                                    return factory.item(item);
-                                                }
-                                        )
-                                )
-                        )
-                )
-                .then(Commands.literal("command")
-                        .requires(context -> context.getSender().hasPermission("mailbox.attachment.command"))
-                        .then(
-                                attachmentName(
-                                        Commands.argument("command", StringArgumentType.string()),
-                                        c -> {
-                                            var command = c.getArgument("command", String.class);
-                                            return factory.command(command);
-                                        }
-                                )
-                        )
-                )
-                .then(Commands.literal("vault_value")
-                        .requires(context -> context.getSender().hasPermission("mailbox.attachment.vault"))
-                        .requires(_ -> MailBox.isVaultEnabled())
-                        .then(
-                                attachmentIcon(
-                                        Commands.argument("amount", FloatArgumentType.floatArg(0.001f)),
-                                        c -> {
-                                            var amount = c.getArgument("amount", Float.class);
-                                            return factory.vaultValue(amount);
-                                        }
-                                )
-                        )
-                )
-                .then(Commands.literal("message")
-                        .requires(context -> context.getSender().hasPermission("mailbox.attachment.message"))
-                        .then(
-                                attachmentName(
-                                        Commands.argument("message", ArgumentTypes.component()),
-                                        c -> {
-                                            var message = c.getArgument("message", Component.class);
-                                            return factory.message(message);
-                                        }
-                                )
-                        )
-                )
-        );
-    }
+                                                attachmentIcon(
+                                                                Commands.argument("name", ArgumentTypes.component()),
+                                                                context -> {
+                                                                        var name = context.getArgument("name",
+                                                                                        Component.class);
+                                                                        var builder = attachmentGetter.apply(context);
+                                                                        builder.name(miniMessage().serialize(name));
+                                                                        return builder;
+                                                                })));
+        }
 
-    private static <A extends ArgumentBuilder<CommandSourceStack, A>> A attachmentName(
-            A node, Function<CommandContext<CommandSourceStack>, Attachment.Builder<?>> attachmentGetter
-    ) {
-        return node.then(Commands.literal("name")
-                .then(
-                        attachmentIcon(
-                                Commands.argument("name", ArgumentTypes.component()),
-                                context -> {
-                                    var name = context.getArgument("name", Component.class);
-                                    var builder = attachmentGetter.apply(context);
-                                    builder.name(miniMessage().serialize(name));
-                                    return builder;
-                                }
-                        )
-                )
-        );
-    }
+        private static <A extends ArgumentBuilder<CommandSourceStack, A>> A attachmentIcon(
+                        A node, Function<CommandContext<CommandSourceStack>, Attachment.Builder<?>> attachmentGetter) {
+                return node.then(Commands.literal("icon")
+                                .then(
+                                                attachmentExpires(
+                                                                Commands.argument("icon_item",
+                                                                                ArgumentTypes.itemStack()),
+                                                                context -> {
+                                                                        var item = context.getArgument("icon_item",
+                                                                                        ItemStack.class);
+                                                                        var builder = attachmentGetter.apply(context);
+                                                                        builder.icon(item);
+                                                                        return builder;
+                                                                }))
+                                .executes(attachmentExpires(node, attachmentGetter).build().getCommand()));
+        }
 
-    private static <A extends ArgumentBuilder<CommandSourceStack, A>> A attachmentIcon(
-            A node, Function<CommandContext<CommandSourceStack>, Attachment.Builder<?>> attachmentGetter
-    ) {
-        return node.then(Commands.literal("icon")
-                .then(
-                        attachmentExpires(
-                                Commands.argument("icon_item", ArgumentTypes.itemStack()),
-                                context -> {
-                                    var item = context.getArgument("icon_item", ItemStack.class);
-                                    var builder = attachmentGetter.apply(context);
-                                    builder.icon(item);
-                                    return builder;
-                                }
-                        )
-                )
-                .executes(attachmentExpires(node, attachmentGetter).build().getCommand())
-        );
-    }
+        private static <A extends ArgumentBuilder<CommandSourceStack, A>> A attachmentExpires(
+                        A node, Function<CommandContext<CommandSourceStack>, Attachment.Builder<?>> attachmentGetter) {
+                return node.then(Commands.literal("expires")
+                                .then(
+                                                buildAttachment(
+                                                                Commands.argument("duration",
+                                                                                DurationArgumentType.duration()),
+                                                                context -> {
+                                                                        var duration = context.getArgument("duration",
+                                                                                        Duration.class);
+                                                                        var builder = attachmentGetter.apply(context);
+                                                                        builder.expireDuration(duration);
+                                                                        return builder;
+                                                                }))
+                                .executes(buildAttachment(node, attachmentGetter).build().getCommand()));
+        }
 
-    private static <A extends ArgumentBuilder<CommandSourceStack, A>> A attachmentExpires(
-            A node, Function<CommandContext<CommandSourceStack>, Attachment.Builder<?>> attachmentGetter
-    ) {
-        return node.then(Commands.literal("expires")
-                .then(
-                        buildAttachment(
-                                Commands.argument("duration", DurationArgumentType.duration()),
-                                context -> {
-                                    var duration = context.getArgument("duration", Duration.class);
-                                    var builder = attachmentGetter.apply(context);
-                                    builder.expireDuration(duration);
-                                    return builder;
-                                }
-                        )
-                )
-                .executes(buildAttachment(node, attachmentGetter).build().getCommand())
-        );
-    }
+        private static <A extends ArgumentBuilder<CommandSourceStack, A>> A buildAttachment(
+                        A node, Function<CommandContext<CommandSourceStack>, Attachment.Builder<?>> attachmentGetter) {
+                return node.executes(context -> {
+                        var template = context.getArgument("template", MailTemplateImpl.class);
+                        var attachment = attachmentGetter.apply(context).build();
+                        if (template.codPrice() > 0.0 && attachment.type() == AttachmentType.VAULT_VALUE) {
+                                context.getSource().getSender().sendMessage(
+                                                miniMessage().deserialize(messages().templateCodVaultForbidden));
+                                return Command.SINGLE_SUCCESS;
+                        }
+                        IAttachment<?, ?> internal = IAttachment.templateFromApi(attachment);
+                        database().createTemplateAttachment(template, internal);
+                        context.getSource().getSender().sendMessage(miniMessage().deserialize(
+                                        messages().templateAttachmentAddSuccess,
+                                        Placeholder.component("template",
+                                                        miniMessage().deserialize(template.subject())),
+                                        Placeholder.component("attachment", attachment.format())));
+                        return Command.SINGLE_SUCCESS;
+                });
+        }
 
-    private static <A extends ArgumentBuilder<CommandSourceStack, A>> A buildAttachment(
-            A node, Function<CommandContext<CommandSourceStack>, Attachment.Builder<?>> attachmentGetter
-    ) {
-        return node.executes(context -> {
-            var template = context.getArgument("template", MailTemplateImpl.class);
-            var attachment = attachmentGetter.apply(context).build();
-            if (template.codPrice() > 0.0 && attachment.type() == AttachmentType.VAULT_VALUE) {
-                context.getSource().getSender().sendMessage(miniMessage().deserialize(messages().templateCodVaultForbidden));
-                return Command.SINGLE_SUCCESS;
-            }
-            IAttachment<?, ?> internal = IAttachment.templateFromApi(attachment);
-            database().createTemplateAttachment(template, internal);
-            context.getSource().getSender().sendMessage(miniMessage().deserialize(
-                    messages().templateAttachmentAddSuccess,
-                    Placeholder.component("template", miniMessage().deserialize(template.subject())),
-                    Placeholder.component("attachment", attachment.format())
-            ));
-            return Command.SINGLE_SUCCESS;
-        });
-    }
-
-    private static LiteralArgumentBuilder<CommandSourceStack> buildInboxNode() {
-        return Commands.literal("inbox")
-                .requires(source -> source.getExecutor() instanceof Player)
-                .requires(source -> source.getSender().hasPermission("mailbox.inbox"))
-                .executes(context -> {
-                    if (!(context.getSource().getExecutor() instanceof Player player)) {
-                        throw ERROR_PLAYER_REQUIRED.create();
-                    }
-                    MailBox.uiManager().openInbox(player);
-                    return Command.SINGLE_SUCCESS;
-                })
-                .then(Commands.literal("of")
-                        .requires(source -> source.getSender().hasPermission("mailbox.inbox.others"))
-                        .then(Commands.argument("source", MailUserArgumentType.create())
+        private static LiteralArgumentBuilder<CommandSourceStack> buildInboxNode() {
+                return Commands.literal("inbox")
+                                .requires(source -> source.getExecutor() instanceof Player)
+                                .requires(source -> source.getSender().hasPermission("mailbox.inbox"))
                                 .executes(context -> {
-                                    if (!(context.getSource().getExecutor() instanceof Player player)) {
-                                        throw ERROR_PLAYER_REQUIRED.create();
-                                    }
-                                    var user = context.getArgument("source", MailUser.class);
-                                    MailBox.uiManager().openInbox(player, user);
-                                    return Command.SINGLE_SUCCESS;
+                                        if (!(context.getSource().getExecutor() instanceof Player player)) {
+                                                throw ERROR_PLAYER_REQUIRED.create();
+                                        }
+                                        MailBox.uiManager().openInbox(player);
+                                        return Command.SINGLE_SUCCESS;
                                 })
-                        )
-                );
-    }
+                                .then(Commands.literal("of")
+                                                .requires(source -> source.getSender()
+                                                                .hasPermission("mailbox.inbox.others"))
+                                                .then(Commands.argument("source", MailUserArgumentType.create())
+                                                                .executes(context -> {
+                                                                        if (!(context.getSource()
+                                                                                        .getExecutor() instanceof Player player)) {
+                                                                                throw ERROR_PLAYER_REQUIRED.create();
+                                                                        }
+                                                                        var user = context.getArgument("source",
+                                                                                        MailUser.class);
+                                                                        MailBox.uiManager().openInbox(player, user);
+                                                                        return Command.SINGLE_SUCCESS;
+                                                                })));
+        }
 
-    private static LiteralArgumentBuilder<CommandSourceStack> buildSendMailNode() {
-        return Commands.literal("sendmail")
-                .requires(context -> context.getSender().hasPermission("mailbox.send"))
-                .executes(context -> {
-                    if (!(context.getSource().getExecutor() instanceof Player player)) {
-                        throw ERROR_PLAYER_REQUIRED.create();
-                    }
-                    MailBox.uiManager().openCompose(player, null);
-                    return Command.SINGLE_SUCCESS;
-                })
-                .then(Commands.argument("to", MailUserArgumentType.withPermission())
-                        .executes(context -> {
-                            if (!(context.getSource().getExecutor() instanceof Player player)) {
-                                throw ERROR_PLAYER_REQUIRED.create();
-                            }
-                            var user = context.getArgument("to", MailUser.class);
-                            if (player.getUniqueId().equals(user.id()) && !player.hasPermission("mailbox.admin")) {
-                                throw ERROR_CANNOT_SEND_YOURSELF.create();
-                            }
-                            MailBox.uiManager().openCompose(player, user);
-                            return Command.SINGLE_SUCCESS;
-                        })
-                );
-    }
+        private static LiteralArgumentBuilder<CommandSourceStack> buildSendMailNode() {
+                return Commands.literal("sendmail")
+                                .requires(context -> context.getSender().hasPermission("mailbox.send"))
+                                .executes(context -> {
+                                        if (!(context.getSource().getExecutor() instanceof Player player)) {
+                                                throw ERROR_PLAYER_REQUIRED.create();
+                                        }
+                                        MailBox.uiManager().openCompose(player, null);
+                                        return Command.SINGLE_SUCCESS;
+                                })
+                                .then(Commands.argument("to", MailUserArgumentType.withPermission())
+                                                .executes(context -> {
+                                                        if (!(context.getSource()
+                                                                        .getExecutor() instanceof Player player)) {
+                                                                throw ERROR_PLAYER_REQUIRED.create();
+                                                        }
+                                                        var user = context.getArgument("to", MailUser.class);
+                                                        if (player.getUniqueId().equals(user.id())
+                                                                        && !player.hasPermission("mailbox.admin")) {
+                                                                throw ERROR_CANNOT_SEND_YOURSELF.create();
+                                                        }
+                                                        MailBox.uiManager().openCompose(player, user);
+                                                        return Command.SINGLE_SUCCESS;
+                                                }));
+        }
 }

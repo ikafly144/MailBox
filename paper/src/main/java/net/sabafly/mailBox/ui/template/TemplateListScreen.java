@@ -51,8 +51,7 @@ public class TemplateListScreen extends InventoryScreen {
             Player viewer,
             ScreenNavigator navigator,
             TemplateService templateService,
-            UserService userService
-    ) {
+            UserService userService) {
         super(viewer, navigator);
         this.templateService = Objects.requireNonNull(templateService, "templateService");
         this.userService = Objects.requireNonNull(userService, "userService");
@@ -81,7 +80,8 @@ public class TemplateListScreen extends InventoryScreen {
     protected void populate(SlotRegistry slots) {
         var msg = messages();
         if (loadedPage.hasPrevious()) {
-            ItemStack prev = RegistryAccess.registryAccess().getRegistry(RegistryKey.ITEM).getOrThrow(ItemTypeKeys.ARROW).createItemStack();
+            ItemStack prev = RegistryAccess.registryAccess().getRegistry(RegistryKey.ITEM)
+                    .getOrThrow(ItemTypeKeys.ARROW).createItemStack();
             prev.editMeta(meta -> meta.itemName(plainText().deserialize(msg.previousPage)));
             slots.setItem(0, prev, (_, click) -> {
                 if (click.isLeftClick() && page > 1) {
@@ -91,7 +91,8 @@ public class TemplateListScreen extends InventoryScreen {
             });
         }
         if (loadedPage.hasNext()) {
-            ItemStack next = RegistryAccess.registryAccess().getRegistry(RegistryKey.ITEM).getOrThrow(ItemTypeKeys.ARROW).createItemStack();
+            ItemStack next = RegistryAccess.registryAccess().getRegistry(RegistryKey.ITEM)
+                    .getOrThrow(ItemTypeKeys.ARROW).createItemStack();
             next.editMeta(meta -> meta.itemName(plainText().deserialize(msg.nextPage)));
             slots.setItem(8, next, (_, click) -> {
                 if (click.isLeftClick()) {
@@ -101,7 +102,8 @@ public class TemplateListScreen extends InventoryScreen {
             });
         }
 
-        ItemStack create = RegistryAccess.registryAccess().getRegistry(RegistryKey.ITEM).getOrThrow(ItemTypeKeys.PAPER).createItemStack();
+        ItemStack create = RegistryAccess.registryAccess().getRegistry(RegistryKey.ITEM).getOrThrow(ItemTypeKeys.PAPER)
+                .createItemStack();
         create.editMeta(meta -> meta.itemName(plainText().deserialize(msg.createMailTemplate)));
         slots.setItem(4, create, (_, click) -> {
             if (click.isLeftClick()) {
@@ -109,7 +111,8 @@ public class TemplateListScreen extends InventoryScreen {
             }
         });
 
-        ItemStack glass = RegistryAccess.registryAccess().getRegistry(RegistryKey.ITEM).getOrThrow(ItemTypeKeys.BLACK_STAINED_GLASS_PANE).createItemStack();
+        ItemStack glass = RegistryAccess.registryAccess().getRegistry(RegistryKey.ITEM)
+                .getOrThrow(ItemTypeKeys.BLACK_STAINED_GLASS_PANE).createItemStack();
         glass.editMeta(meta -> meta.setHideTooltip(true));
         for (int i = 0; i < 9; i++) {
             slots.setItem(9 + i, glass);
@@ -117,10 +120,12 @@ public class TemplateListScreen extends InventoryScreen {
 
         int slot = 18;
         for (MailTemplate template : loadedPage.items()) {
-            if (slot >= 45) break;
+            if (slot >= 45)
+                break;
             slots.setItem(slot++, createTemplateItem(template), (_, click) -> {
                 if (click.isLeftClick() && template instanceof MailTemplateImpl impl) {
-                    navigator.push(new TemplateEditScreen(viewer, navigator, new MailTemplateImpl(impl), templateService, userService));
+                    navigator.push(new TemplateEditScreen(viewer, navigator, new MailTemplateImpl(impl),
+                            templateService, userService));
                 }
             });
         }
@@ -128,7 +133,8 @@ public class TemplateListScreen extends InventoryScreen {
 
     private ItemStack createTemplateItem(MailTemplate mail) {
         var msg = messages();
-        ItemStack item = RegistryAccess.registryAccess().getRegistry(RegistryKey.ITEM).getOrThrow(ItemTypeKeys.WRITABLE_BOOK).createItemStack();
+        ItemStack item = RegistryAccess.registryAccess().getRegistry(RegistryKey.ITEM)
+                .getOrThrow(ItemTypeKeys.WRITABLE_BOOK).createItemStack();
         item.editMeta(meta -> {
             meta.itemName(plainText().deserialize(mail.subject()));
             if (mail.autoSend()) {
@@ -137,9 +143,16 @@ public class TemplateListScreen extends InventoryScreen {
             }
             List<Component> lore = new ArrayList<>(msg.mailTemplateLore
                     .replaceAll("\\{sender}", Matcher.quoteReplacement(mail.sender().name()))
-                    .replaceAll("\\{start}", Matcher.quoteReplacement(Optional.ofNullable(mail.startTime()).map(DateUtils::format).orElse(msg.noValue)))
-                    .replaceAll("\\{end}", Matcher.quoteReplacement(Optional.ofNullable(mail.endTime()).map(DateUtils::format).orElse(msg.noValue)))
-                    .replaceAll("\\{interval}", Matcher.quoteReplacement(Optional.ofNullable(mail.interval()).map(d -> DurationFormatUtils.formatDuration(d.toMillis(), "HH:mm:ss")).orElse(msg.noValue)))
+                    .replaceAll("\\{start}",
+                            Matcher.quoteReplacement(
+                                    Optional.ofNullable(mail.startTime()).map(DateUtils::format).orElse(msg.noValue)))
+                    .replaceAll("\\{end}",
+                            Matcher.quoteReplacement(
+                                    Optional.ofNullable(mail.endTime()).map(DateUtils::format).orElse(msg.noValue)))
+                    .replaceAll("\\{interval}",
+                            Matcher.quoteReplacement(Optional.ofNullable(mail.interval())
+                                    .map(d -> DurationFormatUtils.formatDuration(d.toMillis(), "HH:mm:ss"))
+                                    .orElse(msg.noValue)))
                     .replaceAll("\\{attachments}", Matcher.quoteReplacement(String.valueOf(mail.attachments().size())))
                     .replaceAll("\\{auto_send}", Matcher.quoteReplacement(mail.autoSend() ? msg.enabled : msg.disabled))
                     .transform(s -> List.of(s.split("\n")))
@@ -147,8 +160,7 @@ public class TemplateListScreen extends InventoryScreen {
             if (mail.codPrice() > 0.0) {
                 lore.add(miniMessage().deserialize(
                         msg.templateCodLoreLine,
-                        Placeholder.unparsed("price", EconomyUtils.formatSafe(mail.codPrice()))
-                ));
+                        Placeholder.unparsed("price", EconomyUtils.formatSafe(mail.codPrice()))));
             }
             meta.lore(lore);
         });

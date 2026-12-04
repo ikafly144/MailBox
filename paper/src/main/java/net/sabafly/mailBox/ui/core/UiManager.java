@@ -42,8 +42,7 @@ public final class UiManager implements Listener, MailBoxUI {
             Plugin plugin,
             UserService userService,
             MailServiceImpl mailService,
-            TemplateService templateService
-    ) {
+            TemplateService templateService) {
         this.plugin = Objects.requireNonNull(plugin, "plugin");
         this.userService = Objects.requireNonNull(userService, "userService");
         this.mailService = Objects.requireNonNull(mailService, "mailService");

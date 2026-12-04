@@ -78,8 +78,7 @@ public class TemplateServiceImpl implements TemplateService {
                                     .permission(template.permission())
                                     .codPrice(template.codPrice())
                                     .build(),
-                            template.sender()
-                    );
+                            template.sender());
             database.updateMailTemplate(impl);
             return impl;
         });
@@ -144,8 +143,7 @@ public class TemplateServiceImpl implements TemplateService {
                     var rendered = template.createMail(receiver);
                     if (template.codPrice() > 0.0 && rendered.attachmentsInternal().isEmpty()) {
                         return CompletableFuture.failedFuture(
-                                MailException.missingRequirements("COD template requires at least one attachment")
-                        );
+                                MailException.missingRequirements("COD template requires at least one attachment"));
                     }
                     MailDraft draft = MailDraft.builder()
                             .sender(rendered.sender())

@@ -101,7 +101,8 @@ class MailServiceCodTest {
         vaultEnabled = new AtomicBoolean(true);
         balances = new ConcurrentHashMap<>();
         firedEvents = new ArrayList<>();
-        customEventHook = _ -> {};
+        customEventHook = _ -> {
+        };
         givenItems = new ArrayList<>();
 
         MailServiceImpl.EconomyOperations economyOps = new MailServiceImpl.EconomyOperations() {
@@ -132,8 +133,8 @@ class MailServiceCodTest {
             }
         };
 
-        MailServiceImpl.PayoutAttachmentFactory payoutFactory = (amount, expireDuration) ->
-                new CommandAttachment("PAYOUT:" + amount, false, dummyIcon, LocalDateTime.now(), expireDuration, "payout " + amount);
+        MailServiceImpl.PayoutAttachmentFactory payoutFactory = (amount, expireDuration) -> new CommandAttachment(
+                "PAYOUT:" + amount, false, dummyIcon, LocalDateTime.now(), expireDuration, "payout " + amount);
 
         mailService = new MailServiceImpl(
                 database,
@@ -147,8 +148,7 @@ class MailServiceCodTest {
                 (_, task) -> task.run(),
                 Messages::new,
                 economyOps,
-                payoutFactory
-        );
+                payoutFactory);
         templateService = new TemplateServiceImpl(database, executor, mailService);
 
         sellerPlayer = createMockPlayer(UUID.randomUUID(), "seller", true, false);
@@ -187,11 +187,13 @@ class MailServiceCodTest {
     }
 
     private CommandAttachment sampleCommandAttachment(String label) {
-        return new CommandAttachment(UUID.randomUUID(), label, false, dummyIcon, null, Duration.ofDays(7), "say " + label);
+        return new CommandAttachment(UUID.randomUUID(), label, false, dummyIcon, null, Duration.ofDays(7),
+                "say " + label);
     }
 
     private ItemAttachment sampleItemAttachment(String name) {
-        return new ItemAttachment(UUID.randomUUID(), name, false, dummyIcon, LocalDateTime.now(), Duration.ofDays(7), dummyIcon);
+        return new ItemAttachment(UUID.randomUUID(), name, false, dummyIcon, LocalDateTime.now(), Duration.ofDays(7),
+                dummyIcon);
     }
 
     private static MailException assertThrowsMailException(MailException.ErrorCode expectedCode, Runnable action) {
@@ -210,36 +212,35 @@ class MailServiceCodTest {
 
         // COD disabled
         config.cod.enabled = false;
-        assertThrowsMailException(MailException.ErrorCode.COD_DISABLED, () ->
-                mailService.sendFromPlayer(sellerPlayer, buyerUser, "Sword", "Buy", List.of(sampleCommandAttachment("S")), 100.0).join()
-        );
+        assertThrowsMailException(MailException.ErrorCode.COD_DISABLED, () -> mailService
+                .sendFromPlayer(sellerPlayer, buyerUser, "Sword", "Buy", List.of(sampleCommandAttachment("S")), 100.0)
+                .join());
         config.cod.enabled = true;
 
         // Missing permission
         when(sellerPlayer.hasPermission("mailbox.cod.send")).thenReturn(false);
-        assertThrowsMailException(MailException.ErrorCode.PERMISSION_DENIED, () ->
-                mailService.sendFromPlayer(sellerPlayer, buyerUser, "Sword", "Buy", List.of(sampleCommandAttachment("S")), 100.0).join()
-        );
+        assertThrowsMailException(MailException.ErrorCode.PERMISSION_DENIED, () -> mailService
+                .sendFromPlayer(sellerPlayer, buyerUser, "Sword", "Buy", List.of(sampleCommandAttachment("S")), 100.0)
+                .join());
         when(sellerPlayer.hasPermission("mailbox.cod.send")).thenReturn(true);
 
         // Out of range
-        assertThrowsMailException(MailException.ErrorCode.COD_INVALID_AMOUNT, () ->
-                mailService.sendFromPlayer(sellerPlayer, buyerUser, "Sword", "Buy", List.of(sampleCommandAttachment("S")), 5.0).join()
-        );
-        assertThrowsMailException(MailException.ErrorCode.COD_INVALID_AMOUNT, () ->
-                mailService.sendFromPlayer(sellerPlayer, buyerUser, "Sword", "Buy", List.of(sampleCommandAttachment("S")), 600.0).join()
-        );
+        assertThrowsMailException(MailException.ErrorCode.COD_INVALID_AMOUNT, () -> mailService
+                .sendFromPlayer(sellerPlayer, buyerUser, "Sword", "Buy", List.of(sampleCommandAttachment("S")), 5.0)
+                .join());
+        assertThrowsMailException(MailException.ErrorCode.COD_INVALID_AMOUNT, () -> mailService
+                .sendFromPlayer(sellerPlayer, buyerUser, "Sword", "Buy", List.of(sampleCommandAttachment("S")), 600.0)
+                .join());
 
         // Empty attachments forbidden
-        assertThrowsMailException(MailException.ErrorCode.MISSING_REQUIREMENTS, () ->
-                mailService.sendFromPlayer(sellerPlayer, buyerUser, "Empty", "Buy", List.of(), 100.0).join()
-        );
+        assertThrowsMailException(MailException.ErrorCode.MISSING_REQUIREMENTS,
+                () -> mailService.sendFromPlayer(sellerPlayer, buyerUser, "Empty", "Buy", List.of(), 100.0).join());
 
         // Vault attachment forbidden
-        VaultValueAttachment vaultAtt = new VaultValueAttachment("50", false, dummyIcon, null, Duration.ofDays(7), 50.0);
-        assertThrowsMailException(MailException.ErrorCode.COD_INVALID_AMOUNT, () ->
-                mailService.sendFromPlayer(sellerPlayer, buyerUser, "Cash", "Buy", List.of(vaultAtt), 100.0).join()
-        );
+        VaultValueAttachment vaultAtt = new VaultValueAttachment("50", false, dummyIcon, null, Duration.ofDays(7),
+                50.0);
+        assertThrowsMailException(MailException.ErrorCode.COD_INVALID_AMOUNT, () -> mailService
+                .sendFromPlayer(sellerPlayer, buyerUser, "Cash", "Buy", List.of(vaultAtt), 100.0).join());
 
         // Cancelled MailSendEvent refunds sendFee
         customEventHook = event -> {
@@ -247,14 +248,16 @@ class MailServiceCodTest {
                 mse.setCancelled(true);
             }
         };
-        assertThrowsMailException(MailException.ErrorCode.CANCELLED, () ->
-                mailService.sendFromPlayer(sellerPlayer, buyerUser, "Cancelled", "Buy", List.of(sampleCommandAttachment("S")), 100.0).join()
-        );
+        assertThrowsMailException(MailException.ErrorCode.CANCELLED, () -> mailService.sendFromPlayer(sellerPlayer,
+                buyerUser, "Cancelled", "Buy", List.of(sampleCommandAttachment("S")), 100.0).join());
         assertEquals(1000.0, balances.get(sellerPlayer.getUniqueId()), 0.001);
-        customEventHook = _ -> {};
+        customEventHook = _ -> {
+        };
 
         // Successful send deducts sendFee
-        Mail sent = mailService.sendFromPlayer(sellerPlayer, buyerUser, "Diamond", "Buy", List.of(sampleCommandAttachment("D")), 100.0).join();
+        Mail sent = mailService
+                .sendFromPlayer(sellerPlayer, buyerUser, "Diamond", "Buy", List.of(sampleCommandAttachment("D")), 100.0)
+                .join();
         assertEquals(CodStatus.PENDING, sent.codStatus());
         assertEquals(100.0, sent.codPrice(), 0.001);
         assertNotNull(sent.codExpiresAt());
@@ -262,7 +265,8 @@ class MailServiceCodTest {
 
         // Bypass fee permission waives sendFee
         when(sellerPlayer.hasPermission("mailbox.cod.fee.bypass")).thenReturn(true);
-        mailService.sendFromPlayer(sellerPlayer, buyerUser, "Diamond2", "Buy", List.of(sampleCommandAttachment("D2")), 100.0).join();
+        mailService.sendFromPlayer(sellerPlayer, buyerUser, "Diamond2", "Buy", List.of(sampleCommandAttachment("D2")),
+                100.0).join();
         assertEquals(975.0, balances.get(sellerPlayer.getUniqueId()), 0.001);
     }
 
@@ -282,14 +286,12 @@ class MailServiceCodTest {
                 200.0,
                 CodStatus.PENDING,
                 LocalDateTime.now().plusDays(1),
-                null
-        );
+                null);
         database.createMail(codMail);
 
         // Before paying, claiming is blocked
-        assertThrowsMailException(MailException.ErrorCode.COD_PAYMENT_REQUIRED, () ->
-                mailService.claimAttachment(buyerPlayer, codMail.id(), codMail.attachments().getFirst().id()).join()
-        );
+        assertThrowsMailException(MailException.ErrorCode.COD_PAYMENT_REQUIRED, () -> mailService
+                .claimAttachment(buyerPlayer, codMail.id(), codMail.attachments().getFirst().id()).join());
 
         Mail paid = mailService.payCod(buyerPlayer, codMail.id()).join();
         assertEquals(CodStatus.PAID, paid.codStatus());
@@ -306,7 +308,8 @@ class MailServiceCodTest {
         assertTrue(firedEvents.stream().anyMatch(MailCodPayEvent.class::isInstance));
 
         // Buyer can now claim the unlocked item attachment
-        Boolean claimed = mailService.claimAttachment(buyerPlayer, codMail.id(), paid.attachments().getFirst().id()).join();
+        Boolean claimed = mailService.claimAttachment(buyerPlayer, codMail.id(), paid.attachments().getFirst().id())
+                .join();
         assertTrue(claimed);
         assertEquals(1, givenItems.size());
     }
@@ -323,15 +326,13 @@ class MailServiceCodTest {
                 .build()).join();
 
         // Wrong player cannot pay
-        assertThrowsMailException(MailException.ErrorCode.PERMISSION_DENIED, () ->
-                mailService.payCod(sellerPlayer, codMail.id()).join()
-        );
+        assertThrowsMailException(MailException.ErrorCode.PERMISSION_DENIED,
+                () -> mailService.payCod(sellerPlayer, codMail.id()).join());
 
         // Insufficient funds
         balances.put(buyerPlayer.getUniqueId(), 50.0);
-        assertThrowsMailException(MailException.ErrorCode.INSUFFICIENT_FUNDS, () ->
-                mailService.payCod(buyerPlayer, codMail.id()).join()
-        );
+        assertThrowsMailException(MailException.ErrorCode.INSUFFICIENT_FUNDS,
+                () -> mailService.payCod(buyerPlayer, codMail.id()).join());
         balances.put(buyerPlayer.getUniqueId(), 1000.0);
 
         // Cancelled MailCodPayEvent leaves balance untouched
@@ -340,20 +341,19 @@ class MailServiceCodTest {
                 payEvent.setCancelled(true);
             }
         };
-        assertThrowsMailException(MailException.ErrorCode.CANCELLED, () ->
-                mailService.payCod(buyerPlayer, codMail.id()).join()
-        );
+        assertThrowsMailException(MailException.ErrorCode.CANCELLED,
+                () -> mailService.payCod(buyerPlayer, codMail.id()).join());
         assertEquals(1000.0, balances.get(buyerPlayer.getUniqueId()), 0.001);
 
-        // Concurrent state transition between withdrawal and CAS triggers automatic refund
+        // Concurrent state transition between withdrawal and CAS triggers automatic
+        // refund
         customEventHook = event -> {
             if (event instanceof MailCodPayEvent) {
                 database.transitionCodStatus(codMail.id(), CodStatus.PENDING, CodStatus.EXPIRED, null, null);
             }
         };
-        assertThrowsMailException(MailException.ErrorCode.COD_STATE_INVALID, () ->
-                mailService.payCod(buyerPlayer, codMail.id()).join()
-        );
+        assertThrowsMailException(MailException.ErrorCode.COD_STATE_INVALID,
+                () -> mailService.payCod(buyerPlayer, codMail.id()).join());
         assertEquals(1000.0, balances.get(buyerPlayer.getUniqueId()), 0.001);
     }
 
@@ -379,9 +379,8 @@ class MailServiceCodTest {
         assertEquals(CodStatus.NONE, sellerInbox.getFirst().codStatus());
 
         // Claiming from rejected mail is forbidden, but deleting it is allowed
-        assertThrowsMailException(MailException.ErrorCode.COD_STATE_INVALID, () ->
-                mailService.claimAttachment(buyerPlayer, codMail.id(), codMail.attachments().getFirst().id()).join()
-        );
+        assertThrowsMailException(MailException.ErrorCode.COD_STATE_INVALID, () -> mailService
+                .claimAttachment(buyerPlayer, codMail.id(), codMail.attachments().getFirst().id()).join());
         assertTrue(mailService.delete(codMail.id(), false).join());
     }
 
@@ -400,8 +399,7 @@ class MailServiceCodTest {
                 90.0,
                 CodStatus.PENDING,
                 now.minusMinutes(1),
-                null
-        );
+                null);
         MailImpl active = new MailImpl(
                 UUID.randomUUID(),
                 sellerUser,
@@ -414,8 +412,7 @@ class MailServiceCodTest {
                 90.0,
                 CodStatus.PENDING,
                 now.plusDays(1),
-                null
-        );
+                null);
         database.createMail(overdue);
         database.createMail(active);
 
@@ -452,19 +449,20 @@ class MailServiceCodTest {
                 .build()).join();
 
         // Single non-forced delete fails on pending COD
-        assertThrowsMailException(MailException.ErrorCode.COD_PAYMENT_REQUIRED, () ->
-                mailService.delete(pendingCod.id(), false).join()
-        );
+        assertThrowsMailException(MailException.ErrorCode.COD_PAYMENT_REQUIRED,
+                () -> mailService.delete(pendingCod.id(), false).join());
 
         // Bulk claim skips pending COD and claims normal mail
-        BulkClaimResult claimResult = mailService.claimAllAttachments(buyerPlayer, List.of(pendingCod.id(), normalWithItem.id())).join();
+        BulkClaimResult claimResult = mailService
+                .claimAllAttachments(buyerPlayer, List.of(pendingCod.id(), normalWithItem.id())).join();
         assertEquals(1, claimResult.mailsAffected());
         assertEquals(1, claimResult.attachmentsClaimed());
         assertEquals(1, claimResult.attachmentsSkipped());
         assertEquals(1, givenItems.size());
 
         // Bulk delete skips pending COD and deletes now-claimed normal mail
-        BulkOperationResult deleteResult = mailService.deleteBulk(List.of(pendingCod.id(), normalWithItem.id()), true).join();
+        BulkOperationResult deleteResult = mailService.deleteBulk(List.of(pendingCod.id(), normalWithItem.id()), true)
+                .join();
         assertEquals(1, deleteResult.succeeded());
         assertEquals(1, deleteResult.skipped());
         assertEquals(List.of(normalWithItem.id()), deleteResult.affectedIds());
@@ -479,8 +477,7 @@ class MailServiceCodTest {
                 .content("Buy item")
                 .sender(SystemMailUser.SYSTEM_USER)
                 .addAttachment(sampleItemAttachment("ShopGem"))
-                .codPrice(75.0)
-        ).join();
+                .codPrice(75.0)).join();
         assertEquals(75.0, template.codPrice());
 
         Mail delivered = templateService.sendTemplate(template.id(), buyerUser).join();

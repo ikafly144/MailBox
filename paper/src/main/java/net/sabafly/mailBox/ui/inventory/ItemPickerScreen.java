@@ -42,8 +42,7 @@ public final class ItemPickerScreen extends InventoryScreen {
             PickMode mode,
             Component title,
             @Nullable ItemStack currentPreview,
-            Consumer<ItemStack> onPick
-    ) {
+            Consumer<ItemStack> onPick) {
         this(viewer, navigator, mode, title, currentPreview, onPick, runnable -> ThreadUtils.runSync(viewer, runnable));
     }
 
@@ -54,8 +53,7 @@ public final class ItemPickerScreen extends InventoryScreen {
             Component title,
             @Nullable ItemStack currentPreview,
             Consumer<ItemStack> onPick,
-            Consumer<Runnable> syncRunner
-    ) {
+            Consumer<Runnable> syncRunner) {
         super(viewer, navigator);
         this.mode = mode;
         this.title = Objects.requireNonNull(title, "title");
@@ -68,8 +66,7 @@ public final class ItemPickerScreen extends InventoryScreen {
             Player viewer,
             ScreenNavigator navigator,
             Component title,
-            Consumer<ItemStack> onPick
-    ) {
+            Consumer<ItemStack> onPick) {
         return new ItemPickerScreen(viewer, navigator, PickMode.SLOT_ITEM_RETURN, title, null, onPick);
     }
 
@@ -78,8 +75,7 @@ public final class ItemPickerScreen extends InventoryScreen {
             ScreenNavigator navigator,
             Component title,
             @Nullable ItemStack currentIcon,
-            Consumer<ItemStack> onPick
-    ) {
+            Consumer<ItemStack> onPick) {
         return new ItemPickerScreen(viewer, navigator, PickMode.INVENTORY_CLICK_COPY, title, currentIcon, onPick);
     }
 
@@ -99,13 +95,15 @@ public final class ItemPickerScreen extends InventoryScreen {
         pane.editMeta(meta -> meta.setHideTooltip(true));
         for (int i = 0; i < 9; i++) {
             if (i != 4) {
-                slots.setItem(i, pane, (_, _) -> {});
+                slots.setItem(i, pane, (_, _) -> {
+                });
             }
         }
         if (mode == PickMode.INVENTORY_CLICK_COPY) {
             ItemStack hint = currentPreview != null ? currentPreview.clone() : ItemStack.of(Material.SPYGLASS);
             hint.editMeta(meta -> meta.lore(List.of(miniMessage().deserialize(messages().composePickIconHint))));
-            slots.setItem(4, hint, (_, _) -> {});
+            slots.setItem(4, hint, (_, _) -> {
+            });
         }
     }
 
@@ -158,7 +156,8 @@ public final class ItemPickerScreen extends InventoryScreen {
             if (!(top.getHolder() instanceof Holder h) || h.screen() != this) {
                 return;
             }
-            @Nullable ItemStack toReturn = null;
+            @Nullable
+            ItemStack toReturn = null;
             if (mode == PickMode.SLOT_ITEM_RETURN && !handled) {
                 ItemStack picked = top.getItem(4);
                 if (picked != null && !picked.getType().isAir()) {

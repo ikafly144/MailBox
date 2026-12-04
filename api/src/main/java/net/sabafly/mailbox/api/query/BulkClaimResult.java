@@ -6,8 +6,7 @@ package net.sabafly.mailbox.api.query;
 public record BulkClaimResult(
         int mailsAffected,
         int attachmentsClaimed,
-        int attachmentsSkipped
-) {
+        int attachmentsSkipped) {
 
     public static BulkClaimResult empty() {
         return new BulkClaimResult(0, 0, 0);

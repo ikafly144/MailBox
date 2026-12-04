@@ -16,7 +16,8 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
 /**
- * Asynchronous service for sending, querying, reading, claiming, and deleting mails.
+ * Asynchronous service for sending, querying, reading, claiming, and deleting
+ * mails.
  */
 public interface MailService {
 

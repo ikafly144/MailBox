@@ -2,7 +2,8 @@ package net.sabafly.mailBox.configuration;
 
 /**
  * Supported locales for MailBox i18n.
- * Each locale corresponds to a bundled resource file under /locales/{fileName}.yml.
+ * Each locale corresponds to a bundled resource file under
+ * /locales/{fileName}.yml.
  */
 public enum Locale {
 
@@ -31,7 +32,8 @@ public enum Locale {
      * @return the matching Locale, or EN if not found
      */
     public static Locale fromString(String locale) {
-        if (locale == null || locale.isBlank()) return EN;
+        if (locale == null || locale.isBlank())
+            return EN;
         for (Locale l : values()) {
             if (l.fileName.equalsIgnoreCase(locale) || l.name().equalsIgnoreCase(locale.replace("-", "_"))) {
                 return l;

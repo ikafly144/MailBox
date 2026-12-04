@@ -37,9 +37,8 @@ public abstract class DialogScreen implements Screen {
         buildDialog().whenComplete((dialog, error) -> {
             if (error != null) {
                 MailBox.logger().error("Failed to build dialog {}", getClass().getSimpleName(), error);
-                ThreadUtils.runSync(viewer, () ->
-                        MailBox.tryMessages().ifPresent(m -> viewer.sendMessage(miniMessage().deserialize(m.uiErrorGeneric)))
-                );
+                ThreadUtils.runSync(viewer, () -> MailBox.tryMessages()
+                        .ifPresent(m -> viewer.sendMessage(miniMessage().deserialize(m.uiErrorGeneric))));
                 return;
             }
             ThreadUtils.runSync(viewer, () -> {
