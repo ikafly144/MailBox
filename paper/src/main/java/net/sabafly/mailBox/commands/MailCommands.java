@@ -24,50 +24,44 @@ import net.sabafly.mailBox.commands.arguments.DurationArgumentType;
 import net.sabafly.mailBox.commands.arguments.MailTemplateArgumentType;
 import net.sabafly.mailBox.commands.arguments.MailUserArgumentType;
 import net.sabafly.mailBox.mail.IAttachment;
-import net.sabafly.mailBox.mail.MailTemplate;
+import net.sabafly.mailBox.mail.MailTemplateImpl;
 import net.sabafly.mailBox.mail.PlayerMailUser;
-import net.sabafly.mailBox.mail.attachments.CommandAttachment;
-import net.sabafly.mailBox.mail.attachments.ItemAttachment;
-import net.sabafly.mailBox.mail.attachments.MessageAttachment;
-import net.sabafly.mailBox.mail.attachments.VaultValueAttachment;
-import net.sabafly.mailBox.menu.CreateMailMenu;
-import net.sabafly.mailBox.menu.InboxMenu;
-import net.sabafly.mailBox.menu.MailTemplateMenu;
-import net.sabafly.mailBox.menu.SendMailMenu;
-import net.sabafly.mailbox.api.mail.User;
-import net.sabafly.mailbox.api.mail.attachments.Attachment;
+import net.sabafly.mailBox.mail.SystemMailUser;
+import net.sabafly.mailBox.mail.attachments.AttachmentFactoryImpl;
+import net.sabafly.mailbox.api.attachment.Attachment;
+import net.sabafly.mailbox.api.model.MailUser;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
-import org.jetbrains.annotations.NotNull;
+import org.jspecify.annotations.NullMarked;
 
 import java.time.Duration;
 import java.util.List;
 import java.util.Objects;
+import java.util.UUID;
 import java.util.function.Function;
 
 import static net.kyori.adventure.text.minimessage.MiniMessage.miniMessage;
 import static net.sabafly.mailBox.MailBox.database;
 import static net.sabafly.mailBox.MailBox.messages;
 
-public class MailCommands implements LifecycleEventHandler<@NotNull ReloadableRegistrarEvent<@NotNull Commands>> {
+@NullMarked
+public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEvent<Commands>> {
 
     private static final SimpleCommandExceptionType ERROR_PLAYER_REQUIRED = new SimpleCommandExceptionType(() -> "Player required");
     private static final SimpleCommandExceptionType ERROR_CANNOT_SEND_YOURSELF = new SimpleCommandExceptionType(() -> "You can't send mail to yourself");
 
-    @NotNull
     private final MailBox plugin;
 
-    public MailCommands(@NotNull MailBox plugin) {
-        this.plugin = plugin;
+    public MailCommands(MailBox plugin) {
+        this.plugin = Objects.requireNonNull(plugin, "plugin");
     }
 
     public void registerCommands() {
-        // Register commands here
         plugin.getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS, this);
     }
 
     @Override
-    public void run(ReloadableRegistrarEvent<@NotNull Commands> event) {
+    public void run(ReloadableRegistrarEvent<Commands> event) {
         event.registrar().register(
                 Commands.literal("mail")
                         .then(Commands.literal("reload")
@@ -81,9 +75,10 @@ public class MailCommands implements LifecycleEventHandler<@NotNull ReloadableRe
                         .then(Commands.literal("template")
                                 .requires(context -> context.getSender().hasPermission("mailbox.template"))
                                 .executes(context -> {
-                                    if (!(context.getSource().getExecutor() instanceof Player player))
+                                    if (!(context.getSource().getExecutor() instanceof Player player)) {
                                         throw ERROR_PLAYER_REQUIRED.create();
-                                    new MailTemplateMenu(player, 1).open();
+                                    }
+                                    MailBox.uiManager().openTemplates(player);
                                     return Command.SINGLE_SUCCESS;
                                 })
                                 .then(Commands.literal("send")
@@ -92,38 +87,32 @@ public class MailCommands implements LifecycleEventHandler<@NotNull ReloadableRe
                                                 .then(Commands.argument("template", new MailTemplateArgumentType())
                                                         .executes(context -> {
                                                             final var targets = context.getArgument("target", PlayerSelectorArgumentResolver.class).resolve(context.getSource());
-                                                            final var template = context.getArgument("template", MailTemplate.class);
+                                                            final var template = context.getArgument("template", MailTemplateImpl.class);
                                                             final var sendTargets = targets.stream()
                                                                     .map(Player::getUniqueId)
                                                                     .map(database()::<PlayerMailUser>getUser)
                                                                     .filter(Objects::nonNull)
                                                                     .toList();
                                                             if (sendTargets.size() < targets.size()) {
-                                                                context.getSource().getSender().sendMessage(miniMessage()
-                                                                        .deserialize(
-                                                                                messages().sendTemplateSomeTargetsNotFound,
-                                                                                Placeholder.component("template", miniMessage().deserialize(template.subject()))
-                                                                        )
-                                                                );
+                                                                context.getSource().getSender().sendMessage(miniMessage().deserialize(
+                                                                        messages().sendTemplateSomeTargetsNotFound,
+                                                                        Placeholder.component("template", miniMessage().deserialize(template.subject()))
+                                                                ));
                                                             }
                                                             if (sendTargets.isEmpty()) {
-                                                                context.getSource().getSender().sendMessage(miniMessage()
-                                                                        .deserialize(
-                                                                                messages().sendTemplateNoTargetsFound,
-                                                                                Placeholder.component("template", miniMessage().deserialize(template.subject()))
-                                                                        )
-                                                                );
+                                                                context.getSource().getSender().sendMessage(miniMessage().deserialize(
+                                                                        messages().sendTemplateNoTargetsFound,
+                                                                        Placeholder.component("template", miniMessage().deserialize(template.subject()))
+                                                                ));
                                                                 return Command.SINGLE_SUCCESS;
                                                             }
-                                                            sendTargets.forEach(template::send);
-                                                            context.getSource().getSender().sendMessage(miniMessage()
-                                                                    .deserialize(
-                                                                            messages().sendTemplateSuccess,
-                                                                            Placeholder.component("count", Component.text(targets.size())),
-                                                                            Placeholder.component("template", miniMessage().deserialize(template.subject()))
-                                                                    )
-                                                            );
-                                                            return targets.size();
+                                                            sendTargets.forEach(target -> MailBox.api().templates().sendTemplate(template.id(), target));
+                                                            context.getSource().getSender().sendMessage(miniMessage().deserialize(
+                                                                    messages().sendTemplateSuccess,
+                                                                    Placeholder.component("count", Component.text(sendTargets.size())),
+                                                                    Placeholder.component("template", miniMessage().deserialize(template.subject()))
+                                                            ));
+                                                            return sendTargets.size();
                                                         })
                                                 )
                                         )
@@ -133,16 +122,26 @@ public class MailCommands implements LifecycleEventHandler<@NotNull ReloadableRe
                                         .then(Commands.argument("subject", StringArgumentType.string())
                                                 .executes(context -> {
                                                     String subject = context.getArgument("subject", String.class);
-                                                    if (database().getAllMailTemplates().stream().anyMatch(template -> template.subject().equals(subject))) {
+                                                    if (database().getAllMailTemplates().stream().anyMatch(t -> t.subject().equals(subject))) {
                                                         context.getSource().getSender().sendMessage(miniMessage().deserialize(
                                                                 messages().templateAlreadyExists,
-                                                                Placeholder.component("subject", miniMessage().deserialize(subject))
+                                                                Placeholder.component("subject", miniMessage().deserialize(subject)),
+                                                                Placeholder.component("template", miniMessage().deserialize(subject))
                                                         ));
                                                         return Command.SINGLE_SUCCESS;
                                                     }
-                                                    var template = MailTemplate.TemplateBuilder.builder()
-                                                            .subject(subject)
-                                                            .build();
+                                                    var template = new MailTemplateImpl(
+                                                            UUID.randomUUID(),
+                                                            subject,
+                                                            "",
+                                                            List.of(),
+                                                            false,
+                                                            SystemMailUser.SYSTEM_USER,
+                                                            null,
+                                                            null,
+                                                            null,
+                                                            null
+                                                    );
                                                     database().createMailTemplate(template);
                                                     context.getSource().getSender().sendMessage(miniMessage().deserialize(
                                                             messages().templateCreateSuccess,
@@ -156,7 +155,7 @@ public class MailCommands implements LifecycleEventHandler<@NotNull ReloadableRe
                                         .requires(context -> context.getSender().hasPermission("mailbox.template.delete"))
                                         .then(Commands.argument("template", new MailTemplateArgumentType())
                                                 .executes(context -> {
-                                                    var template = context.getArgument("template", MailTemplate.class);
+                                                    var template = context.getArgument("template", MailTemplateImpl.class);
                                                     database().deleteMailTemplate(template);
                                                     context.getSource().getSender().sendMessage(miniMessage().deserialize(
                                                             messages().templateDeleteSuccess,
@@ -172,12 +171,14 @@ public class MailCommands implements LifecycleEventHandler<@NotNull ReloadableRe
                                                 .then(Commands.literal("subject")
                                                         .then(Commands.argument("new_subject", StringArgumentType.string())
                                                                 .executes(context -> {
-                                                                    var template = context.getArgument("template", MailTemplate.class);
+                                                                    var template = context.getArgument("template", MailTemplateImpl.class);
+                                                                    String oldSubject = template.subject();
                                                                     String newSubject = context.getArgument("new_subject", String.class);
                                                                     if (database().getAllMailTemplates().stream().anyMatch(t -> t.subject().equals(newSubject))) {
                                                                         context.getSource().getSender().sendMessage(miniMessage().deserialize(
                                                                                 messages().templateAlreadyExists,
-                                                                                Placeholder.component("subject", miniMessage().deserialize(newSubject))
+                                                                                Placeholder.component("subject", miniMessage().deserialize(newSubject)),
+                                                                                Placeholder.component("template", miniMessage().deserialize(newSubject))
                                                                         ));
                                                                         return Command.SINGLE_SUCCESS;
                                                                     }
@@ -186,7 +187,7 @@ public class MailCommands implements LifecycleEventHandler<@NotNull ReloadableRe
                                                                     context.getSource().getSender().sendMessage(miniMessage().deserialize(
                                                                             messages().templateEditSubjectSuccess,
                                                                             Placeholder.component("template", miniMessage().deserialize(newSubject)),
-                                                                            Placeholder.component("old_subject", miniMessage().deserialize(template.subject())),
+                                                                            Placeholder.component("old_subject", miniMessage().deserialize(oldSubject)),
                                                                             Placeholder.component("new_subject", miniMessage().deserialize(newSubject))
                                                                     ));
                                                                     return Command.SINGLE_SUCCESS;
@@ -196,7 +197,7 @@ public class MailCommands implements LifecycleEventHandler<@NotNull ReloadableRe
                                                 .then(Commands.literal("content")
                                                         .then(Commands.argument("new_content", ArgumentTypes.component())
                                                                 .executes(context -> {
-                                                                    var template = context.getArgument("template", MailTemplate.class);
+                                                                    var template = context.getArgument("template", MailTemplateImpl.class);
                                                                     Component newContent = context.getArgument("new_content", Component.class);
                                                                     template.setContent(miniMessage().serialize(newContent));
                                                                     database().updateMailTemplate(template);
@@ -209,10 +210,10 @@ public class MailCommands implements LifecycleEventHandler<@NotNull ReloadableRe
                                                         )
                                                 )
                                                 .then(Commands.literal("sender")
-                                                        .then(Commands.argument("new_sender", new MailTemplateArgumentType())
+                                                        .then(Commands.argument("new_sender", MailUserArgumentType.create())
                                                                 .executes(context -> {
-                                                                    var template = context.getArgument("template", MailTemplate.class);
-                                                                    var newSender = context.getArgument("new_sender", User.class);
+                                                                    var template = context.getArgument("template", MailTemplateImpl.class);
+                                                                    var newSender = context.getArgument("new_sender", MailUser.class);
                                                                     template.setSender(newSender);
                                                                     database().updateMailTemplate(template);
                                                                     context.getSource().getSender().sendMessage(miniMessage().deserialize(
@@ -227,7 +228,7 @@ public class MailCommands implements LifecycleEventHandler<@NotNull ReloadableRe
                                                 .then(Commands.literal("attachment")
                                                         .then(Commands.literal("list")
                                                                 .executes(context -> {
-                                                                    var template = context.getArgument("template", MailTemplate.class);
+                                                                    var template = context.getArgument("template", MailTemplateImpl.class);
                                                                     var attachments = database().getTemplateAttachments(template);
                                                                     if (attachments.isEmpty()) {
                                                                         context.getSource().getSender().sendMessage(miniMessage().deserialize(
@@ -241,10 +242,8 @@ public class MailCommands implements LifecycleEventHandler<@NotNull ReloadableRe
                                                                                 Placeholder.component("attachments", Component.join(
                                                                                         JoinConfiguration.separator(Component.newline()),
                                                                                         Streams.mapWithIndex(
-                                                                                                        attachments.stream()
-                                                                                                                .map(Attachment::format),
-                                                                                                        (element, idx) ->
-                                                                                                                Component.text((idx + 1) + ": ").append(element)
+                                                                                                        attachments.stream().map(Attachment::format),
+                                                                                                        (element, idx) -> Component.text((idx + 1) + ": ").append(element)
                                                                                                 )
                                                                                                 .toList()
                                                                                 ))
@@ -253,13 +252,11 @@ public class MailCommands implements LifecycleEventHandler<@NotNull ReloadableRe
                                                                     return Command.SINGLE_SUCCESS;
                                                                 })
                                                         )
-                                                        .then(
-                                                                addAttachmentNode(Commands.literal("add"))
-                                                        )
+                                                        .then(addAttachmentNode(Commands.literal("add")))
                                                         .then(Commands.literal("delete")
                                                                 .then(Commands.argument("attachment_index", IntegerArgumentType.integer(1))
                                                                         .executes(context -> {
-                                                                            var template = context.getArgument("template", MailTemplate.class);
+                                                                            var template = context.getArgument("template", MailTemplateImpl.class);
                                                                             int index = context.getArgument("attachment_index", Integer.class) - 1;
                                                                             var attachments = database().getTemplateAttachments(template);
                                                                             if (index < 0 || index >= attachments.size()) {
@@ -285,13 +282,15 @@ public class MailCommands implements LifecycleEventHandler<@NotNull ReloadableRe
                                 )
                         )
                         .then(buildInboxNode())
-                        .build(), List.of("mailbox")
+                        .build(),
+                List.of("mailbox")
         );
         event.registrar().register(buildInboxNode().build());
         event.registrar().register(buildSendMailNode().build());
     }
 
     private static <A extends ArgumentBuilder<CommandSourceStack, A>> A addAttachmentNode(A node) {
+        var factory = new AttachmentFactoryImpl();
         return node.then(Commands.literal("type")
                 .then(Commands.literal("item")
                         .requires(context -> context.getSender().hasPermission("mailbox.attachment.item"))
@@ -303,7 +302,7 @@ public class MailCommands implements LifecycleEventHandler<@NotNull ReloadableRe
                                                     var item = c.getArgument("item", ItemStack.class);
                                                     var amount = c.getArgument("amount", Integer.class);
                                                     item.setAmount(amount);
-                                                    return ItemAttachment.ItemAttachmentBuilder.builder(item);
+                                                    return factory.item(item);
                                                 }
                                         )
                                 )
@@ -316,7 +315,7 @@ public class MailCommands implements LifecycleEventHandler<@NotNull ReloadableRe
                                         Commands.argument("command", StringArgumentType.string()),
                                         c -> {
                                             var command = c.getArgument("command", String.class);
-                                            return CommandAttachment.CommandAttachmentBuilder.builder(command);
+                                            return factory.command(command);
                                         }
                                 )
                         )
@@ -329,8 +328,9 @@ public class MailCommands implements LifecycleEventHandler<@NotNull ReloadableRe
                                         Commands.argument("amount", FloatArgumentType.floatArg(0.001f)),
                                         c -> {
                                             var amount = c.getArgument("amount", Float.class);
-                                            return VaultValueAttachment.VaultValueAttachmentBuilder.builder(amount);
-                                        })
+                                            return factory.vaultValue(amount);
+                                        }
+                                )
                         )
                 )
                 .then(Commands.literal("message")
@@ -340,7 +340,7 @@ public class MailCommands implements LifecycleEventHandler<@NotNull ReloadableRe
                                         Commands.argument("message", ArgumentTypes.component()),
                                         c -> {
                                             var message = c.getArgument("message", Component.class);
-                                            return MessageAttachment.MessageAttachmentBuilder.builder(message);
+                                            return factory.message(message);
                                         }
                                 )
                         )
@@ -349,7 +349,7 @@ public class MailCommands implements LifecycleEventHandler<@NotNull ReloadableRe
     }
 
     private static <A extends ArgumentBuilder<CommandSourceStack, A>> A attachmentName(
-            A node, Function<CommandContext<CommandSourceStack>, Attachment.Builder<?, ?>> attachmentGetter
+            A node, Function<CommandContext<CommandSourceStack>, Attachment.Builder<?>> attachmentGetter
     ) {
         return node.then(Commands.literal("name")
                 .then(
@@ -367,7 +367,7 @@ public class MailCommands implements LifecycleEventHandler<@NotNull ReloadableRe
     }
 
     private static <A extends ArgumentBuilder<CommandSourceStack, A>> A attachmentIcon(
-            A node, Function<CommandContext<CommandSourceStack>, Attachment.Builder<?, ?>> attachmentGetter
+            A node, Function<CommandContext<CommandSourceStack>, Attachment.Builder<?>> attachmentGetter
     ) {
         return node.then(Commands.literal("icon")
                 .then(
@@ -386,7 +386,7 @@ public class MailCommands implements LifecycleEventHandler<@NotNull ReloadableRe
     }
 
     private static <A extends ArgumentBuilder<CommandSourceStack, A>> A attachmentExpires(
-            A node, Function<CommandContext<CommandSourceStack>, Attachment.Builder<?, ?>> attachmentGetter
+            A node, Function<CommandContext<CommandSourceStack>, Attachment.Builder<?>> attachmentGetter
     ) {
         return node.then(Commands.literal("expires")
                 .then(
@@ -405,16 +405,13 @@ public class MailCommands implements LifecycleEventHandler<@NotNull ReloadableRe
     }
 
     private static <A extends ArgumentBuilder<CommandSourceStack, A>> A buildAttachment(
-            A node, Function<CommandContext<CommandSourceStack>, Attachment.Builder<?, ?>> attachmentGetter
+            A node, Function<CommandContext<CommandSourceStack>, Attachment.Builder<?>> attachmentGetter
     ) {
         return node.executes(context -> {
-            var template = context.getArgument("template", MailTemplate.class);
-            if (template == null)
-                throw new IllegalStateException("Template argument not found");
+            var template = context.getArgument("template", MailTemplateImpl.class);
             var attachment = attachmentGetter.apply(context).build();
-            if (!(attachment instanceof IAttachment<?, ?> iAttachment))
-                throw new IllegalStateException("Built attachment is not an instance of IAttachment");
-            database().createTemplateAttachment(template, iAttachment);
+            IAttachment<?, ?> internal = IAttachment.templateFromApi(attachment);
+            database().createTemplateAttachment(template, internal);
             context.getSource().getSender().sendMessage(miniMessage().deserialize(
                     messages().templateAttachmentAddSuccess,
                     Placeholder.component("template", miniMessage().deserialize(template.subject())),
@@ -429,22 +426,21 @@ public class MailCommands implements LifecycleEventHandler<@NotNull ReloadableRe
                 .requires(source -> source.getExecutor() instanceof Player)
                 .requires(source -> source.getSender().hasPermission("mailbox.inbox"))
                 .executes(context -> {
-                    if (!(context.getSource().getExecutor() instanceof Player player))
+                    if (!(context.getSource().getExecutor() instanceof Player player)) {
                         throw ERROR_PLAYER_REQUIRED.create();
-                    var user = database().getUser(player.getUniqueId());
-                    if (user == null)
-                        throw new IllegalStateException("User not found");
-                    new InboxMenu(player, user).open();
+                    }
+                    MailBox.uiManager().openInbox(player);
                     return Command.SINGLE_SUCCESS;
                 })
                 .then(Commands.literal("of")
                         .requires(source -> source.getSender().hasPermission("mailbox.inbox.others"))
                         .then(Commands.argument("source", MailUserArgumentType.create())
                                 .executes(context -> {
-                                    if (!(context.getSource().getExecutor() instanceof Player player))
+                                    if (!(context.getSource().getExecutor() instanceof Player player)) {
                                         throw ERROR_PLAYER_REQUIRED.create();
-                                    var user = context.getArgument("source", User.class);
-                                    new InboxMenu(player, user).open();
+                                    }
+                                    var user = context.getArgument("source", MailUser.class);
+                                    MailBox.uiManager().openInbox(player, user);
                                     return Command.SINGLE_SUCCESS;
                                 })
                         )
@@ -455,22 +451,24 @@ public class MailCommands implements LifecycleEventHandler<@NotNull ReloadableRe
         return Commands.literal("sendmail")
                 .requires(context -> context.getSender().hasPermission("mailbox.send"))
                 .executes(context -> {
-                    if (!(context.getSource().getExecutor() instanceof Player player))
+                    if (!(context.getSource().getExecutor() instanceof Player player)) {
                         throw ERROR_PLAYER_REQUIRED.create();
-                    new SendMailMenu(player).open();
+                    }
+                    MailBox.uiManager().openCompose(player, null);
                     return Command.SINGLE_SUCCESS;
                 })
                 .then(Commands.argument("to", MailUserArgumentType.withPermission())
                         .executes(context -> {
-                            if (!(context.getSource().getExecutor() instanceof Player player))
+                            if (!(context.getSource().getExecutor() instanceof Player player)) {
                                 throw ERROR_PLAYER_REQUIRED.create();
-                            var user = context.getArgument("to", User.class);
-                            if (player.getUniqueId().equals(user.id()) && !player.hasPermission("mailbox.admin"))
+                            }
+                            var user = context.getArgument("to", MailUser.class);
+                            if (player.getUniqueId().equals(user.id()) && !player.hasPermission("mailbox.admin")) {
                                 throw ERROR_CANNOT_SEND_YOURSELF.create();
-                            new CreateMailMenu(player, user).open();
+                            }
+                            MailBox.uiManager().openCompose(player, user);
                             return Command.SINGLE_SUCCESS;
                         })
                 );
     }
-
 }

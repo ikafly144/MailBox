@@ -1,48 +1,81 @@
 package net.sabafly.mailBox.mail.attachments;
 
 import net.kyori.adventure.text.Component;
-import net.sabafly.mailbox.api.mail.attachments.Attachment;
-import net.sabafly.mailbox.api.mail.attachments.ItemContent;
+import net.sabafly.mailBox.database.ItemCodec;
+import net.sabafly.mailbox.api.attachment.Attachment;
+import net.sabafly.mailbox.api.attachment.AttachmentType;
+import net.sabafly.mailbox.api.attachment.ItemContent;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
-import org.jetbrains.annotations.NotNull;
-import org.jetbrains.annotations.Nullable;
-import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
-import java.util.Optional;
 import java.util.UUID;
 
 import static net.kyori.adventure.text.minimessage.MiniMessage.miniMessage;
-import static net.sabafly.mailBox.MailBox.config;
 
+@NullMarked
 public class ItemAttachment extends BaseAttachment<ItemAttachment, ItemContent> {
 
-    @NotNull
-    private final ItemContent itemStack;
+    private final ItemContent itemContent;
 
-    public ItemAttachment(@NotNull ItemStack item, boolean received, @Nullable LocalDateTime receivedTime, @Nullable Duration expireDuration) {
-        super(miniMessage().serialize(getEffectiveName(item)), Type.ITEM, received, item.clone(), receivedTime, expireDuration);
-        this.itemStack = ItemContent.of(item);
+    public ItemAttachment(
+            ItemStack item,
+            boolean received,
+            @Nullable LocalDateTime receivedTime,
+            @Nullable Duration expireDuration
+    ) {
+        this(
+                UUID.randomUUID(),
+                miniMessage().serialize(getEffectiveName(item)),
+                received,
+                item.clone(),
+                receivedTime,
+                expireDuration,
+                item
+        );
     }
 
-    public ItemAttachment(@NotNull UUID id, @NotNull ItemStack item, boolean received, @Nullable LocalDateTime receivedTime, @Nullable Duration expireDuration) {
-        super(id, miniMessage().serialize(getEffectiveName(item)), Type.ITEM, received, item.clone(), receivedTime, expireDuration);
-        this.itemStack = ItemContent.of(item);
+    public ItemAttachment(
+            UUID id,
+            ItemStack item,
+            boolean received,
+            @Nullable LocalDateTime receivedTime,
+            @Nullable Duration expireDuration
+    ) {
+        this(
+                id,
+                miniMessage().serialize(getEffectiveName(item)),
+                received,
+                item.clone(),
+                receivedTime,
+                expireDuration,
+                item
+        );
     }
 
-    private ItemAttachment(BaseAttachment<ItemAttachment, ItemContent> base) {
-        super(base);
-        this.itemStack = base.content();
+    public ItemAttachment(
+            UUID id,
+            String name,
+            boolean received,
+            ItemStack previewItem,
+            @Nullable LocalDateTime receivedTime,
+            @Nullable Duration expireDuration,
+            ItemStack item
+    ) {
+        super(id, name, AttachmentType.ITEM, received, previewItem, receivedTime, expireDuration);
+        this.itemContent = new ItemContent(item);
     }
 
-    private static Component getEffectiveName(@NotNull ItemStack itemStack) {
-        return itemStack.effectiveName().append(itemStack.getAmount() > 1 ? Component.text(" ×" + itemStack.getAmount()) : Component.empty());
+    private static Component getEffectiveName(ItemStack itemStack) {
+        return itemStack.effectiveName()
+                .append(itemStack.getAmount() > 1 ? Component.text(" ×" + itemStack.getAmount()) : Component.empty());
     }
 
     @Override
-    public @NotNull Component format() {
+    public Component format() {
         return format(content())
                 .append(Component.text(": "))
                 .append(getName());
@@ -54,75 +87,113 @@ public class ItemAttachment extends BaseAttachment<ItemAttachment, ItemContent> 
                 .append(Component.text("]"));
     }
 
-    public @NotNull ItemContent content() {
-        return itemStack;
+    @Override
+    public ItemContent content() {
+        return itemContent;
     }
 
     @Override
-    public String toString() {
-        return "ItemAttachment{" +
-                "name='" + getName() + '\'' +
-                '}';
-    }
-
-    @Override
-    public void apply(@NotNull Player player) {
+    public void apply(Player player) {
         player.give(content().value());
     }
 
     @Override
-    public boolean checkRequirement(@NotNull Player player) {
+    public boolean checkRequirement(Player player) {
+        ItemStack required = content().value();
         return player.getInventory()
-                       .all(content().value().getType())
-                       .values()
-                       .stream()
-                       .filter(content().value()::isSimilar)
-                       .mapToInt(ItemStack::getAmount)
-                       .sum() >= content().value().getAmount();
+                .all(required.getType())
+                .values()
+                .stream()
+                .filter(required::isSimilar)
+                .mapToInt(ItemStack::getAmount)
+                .sum() >= required.getAmount();
     }
 
     @Override
-    public boolean consumeRequirement(@NotNull Player player) {
-        if (!checkRequirement(player)) return false;
+    public boolean consumeRequirement(Player player) {
+        if (!checkRequirement(player)) {
+            return false;
+        }
         player.getInventory().removeItem(content().value());
         return true;
     }
 
     @Override
-    public byte @NotNull [] serialize() {
-        return content().value().serializeAsBytes();
-    }
-
-    public static @NotNull ItemAttachment deserialize(@NotNull UUID id, @NotNull String ignoredName, boolean received, byte @NotNull [] data, @Nullable ItemStack ignoredPreviewItem, @Nullable LocalDateTime receivedTime, @Nullable Duration expireDuration) {
-        return new ItemAttachment(id, ItemStack.deserializeBytes(data), received, receivedTime, expireDuration);
+    public byte[] serialize() {
+        return serialize(ItemCodec.BUKKIT);
     }
 
     @Override
-    public @NotNull ItemAttachment create(boolean opened) {
-        return new ItemAttachment(content().value(), false, LocalDateTime.now(), Optional.ofNullable(expireDuration()).orElse(config().mail.getExpirationDuration()));
+    public byte[] serialize(ItemCodec codec) {
+        return codec.serialize(content().value());
     }
 
-    public static final class ItemAttachmentBuilder extends BaseBuilder<ItemAttachment, ItemAttachmentBuilder, ItemContent> implements Attachment.Builder<ItemAttachmentBuilder, ItemContent> {
+    public static ItemAttachment deserialize(
+            UUID id,
+            String name,
+            boolean received,
+            byte[] data,
+            ItemStack previewItem,
+            @Nullable LocalDateTime receivedTime,
+            @Nullable Duration expireDuration,
+            ItemCodec codec
+    ) {
+        ItemStack item = codec.deserialize(data);
+        return new ItemAttachment(id, name, received, previewItem, receivedTime, expireDuration, item);
+    }
 
-        public static @NotNull ItemAttachmentBuilder builder(@NotNull ItemStack item) {
-            return new ItemAttachmentBuilder(UUID.randomUUID(), miniMessage().serialize(getEffectiveName(item)), false, item.clone(), null, null, ItemContent.of(item));
+    @Override
+    public ItemAttachment create(boolean opened) {
+        return new ItemAttachment(
+                UUID.randomUUID(),
+                getPlainName(),
+                opened,
+                getPreviewItem().clone(),
+                LocalDateTime.now(),
+                defaultExpiration(expireDuration()),
+                content().value()
+        );
+    }
+
+    @Override
+    public ItemAttachment createTemplateCopy() {
+        return new ItemAttachment(
+                UUID.randomUUID(),
+                getPlainName(),
+                false,
+                getPreviewItem().clone(),
+                null,
+                expireDuration(),
+                content().value()
+        );
+    }
+
+    public static final class Builder extends BaseBuilder<ItemContent> {
+
+        public static Builder of(ItemStack item) {
+            return new Builder(
+                    miniMessage().serialize(getEffectiveName(item)),
+                    item.clone(),
+                    null,
+                    new ItemContent(item)
+            );
         }
 
-        ItemAttachmentBuilder(@NotNull UUID id, @NotNull String name, boolean opened, @NotNull ItemStack previewItem, @Nullable LocalDateTime receivedTime, @Nullable Duration expireDuration, ItemContent content) {
-            super(id, name, Type.ITEM, opened, previewItem, receivedTime, expireDuration, content);
+        private Builder(String name, ItemStack icon, @Nullable Duration expireDuration, ItemContent content) {
+            super(name, icon, expireDuration, content);
         }
 
         @Override
-        public @NonNull ItemAttachment create(boolean opened) {
-            return new ItemAttachment(this);
-        }
-
-        @Override
-        public @NotNull Component format() {
-            return ItemAttachment.format(content())
-                    .append(Component.text(": "))
-                    .append(getName());
+        public Attachment<ItemContent> build() {
+            return new ItemAttachment(
+                    UUID.randomUUID(),
+                    name,
+                    false,
+                    icon.clone(),
+                    null,
+                    expireDuration,
+                    content.value()
+            );
         }
     }
-
 }

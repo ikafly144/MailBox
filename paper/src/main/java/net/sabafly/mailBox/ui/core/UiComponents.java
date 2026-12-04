@@ -1,0 +1,147 @@
+package net.sabafly.mailBox.ui.core;
+
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
+import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
+import net.sabafly.mailBox.configuration.Config;
+import net.sabafly.mailBox.configuration.Messages;
+import net.sabafly.mailBox.mail.IAttachment;
+import net.sabafly.mailBox.utils.DateUtils;
+import net.sabafly.mailbox.api.attachment.MailAttachment;
+import net.sabafly.mailbox.api.model.Mail;
+import net.sabafly.mailbox.api.model.MailUser;
+import org.apache.commons.lang3.time.DurationFormatUtils;
+import org.bukkit.Bukkit;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.ItemType;
+import org.bukkit.inventory.meta.SkullMeta;
+import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
+
+import java.net.MalformedURLException;
+import java.net.URI;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.stream.Stream;
+
+import static net.kyori.adventure.text.minimessage.MiniMessage.miniMessage;
+import static net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText;
+
+@SuppressWarnings("UnstableApiUsage")
+@NullMarked
+public final class UiComponents {
+
+    private UiComponents() {
+    }
+
+    public static ItemStack senderHead(MailUser sender) {
+        ItemStack head = ItemType.PLAYER_HEAD.createItemStack();
+        head.editMeta(SkullMeta.class, meta -> {
+            try {
+                var profile = Bukkit.createProfile(sender.id(), sender.name());
+                var texture = profile.getTextures();
+                URI skinUri = sender.skinUrl();
+                if (skinUri != null) {
+                    texture.setSkin(skinUri.toURL());
+                    profile.setTextures(texture);
+                }
+                meta.setPlayerProfile(profile);
+            } catch (IllegalArgumentException | MalformedURLException ignored) {
+            }
+        });
+        head.editMeta(meta -> meta.itemName(Component.text(sender.name())));
+        return head;
+    }
+
+    public static String truncate(String text, int maxChars) {
+        if (text.length() <= maxChars) {
+            return text;
+        }
+        return text.substring(0, Math.max(1, maxChars - 3)) + "...";
+    }
+
+    public static Component mailButtonLabel(Mail mail, int maxSubjectChars) {
+        Component prefix = mail.read()
+                ? Component.text("○ ", NamedTextColor.GRAY)
+                : Component.text("● ", NamedTextColor.GREEN);
+        Component subject = Component.text(
+                truncate(mail.subject(), maxSubjectChars),
+                mail.read() ? NamedTextColor.WHITE : NamedTextColor.YELLOW
+        );
+        long unclaimed = mail.unclaimedAttachmentCount();
+        if (unclaimed > 0) {
+            return prefix.append(subject)
+                    .append(Component.text(" [" + unclaimed + "]", NamedTextColor.AQUA));
+        }
+        return prefix.append(subject);
+    }
+
+    public static Component mailTooltip(Mail mail, Messages messages) {
+        LocalDateTime sent = LocalDateTime.ofInstant(mail.sentAt(), ZoneId.systemDefault());
+        String formattedTime = DateUtils.format(sent);
+        String bodyPlain = plainText().serialize(miniMessage().deserialize(mail.content())).replace('\n', ' ').trim();
+        String bodyPreview = truncate(bodyPlain, 80);
+
+        List<Component> lines = new ArrayList<>();
+        lines.add(Component.text(mail.subject(), NamedTextColor.GOLD));
+        lines.add(miniMessage().deserialize(
+                messages.mailMenuMailLore
+                        .replace("{sender}", mail.sender().name())
+                        .replace("{time}", formattedTime)
+                        .replace("{attachments}", mail.attachments().size() + " (" + messages.unreceived + " " + mail.unclaimedAttachmentCount() + ")")
+                        .replace("{read}", mail.read() ? messages.read : messages.unread)
+        ));
+        if (!bodyPreview.isEmpty()) {
+            lines.add(Component.text(bodyPreview, NamedTextColor.GRAY));
+        }
+        return Component.join(net.kyori.adventure.text.JoinConfiguration.separator(Component.newline()), lines);
+    }
+
+    public static Component attachmentDescription(MailAttachment<?> attachment, Config config, Messages messages) {
+        String status = attachment.claimed()
+                ? messages.received
+                : attachment.expired() ? messages.expired : messages.notReceived;
+        Instant expiresAt = attachment.expiresAt();
+        String expiresStr = expiresAt != null
+                ? LocalDateTime.ofInstant(expiresAt, ZoneId.systemDefault())
+                        .format(DateTimeFormatter.ofPattern(config.mail.dateFormat))
+                : messages.expiresNever;
+
+        Component details = miniMessage().deserialize(
+                messages.attachmentLore
+                        .replace("{received}", status)
+                        .replace("{expires}", expiresStr)
+        );
+        return attachment.displayName().append(Component.newline()).append(details);
+    }
+
+    public static List<Component> draftAttachmentLore(IAttachment<?, ?> attachment, boolean isTemplate, Messages messages) {
+        String expirationStr = Optional.ofNullable(attachment.expireDuration())
+                .map(Duration::toMillis)
+                .map(ms -> DurationFormatUtils.formatDuration(ms, "HH:mm:ss"))
+                .orElse(messages.expiresNever);
+        List<Component> lore = new ArrayList<>();
+        lore.add(miniMessage().deserialize(
+                messages.expirationValue,
+                Placeholder.parsed("expiration", expirationStr)
+        ));
+        if (isTemplate) {
+            lore.add(miniMessage().deserialize(messages.leftClickTo.replace("{action}", messages.clickActionSetExpiration)));
+        }
+        lore.add(miniMessage().deserialize(messages.rightClickTo.replace("{action}", messages.clickActionDelete)));
+        return lore;
+    }
+
+    public static List<Component> splitMultilineMiniMessage(String raw) {
+        return Stream.of(raw.split("\n"))
+                .filter(line -> !line.isBlank())
+                .map(miniMessage()::deserialize)
+                .toList();
+    }
+}

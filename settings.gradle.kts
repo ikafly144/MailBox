@@ -1,3 +1,25 @@
+pluginManagement {
+    includeBuild("build-logic")
+    repositories {
+        gradlePluginPortal()
+        mavenCentral()
+    }
+}
+
+enableFeaturePreview("TYPESAFE_PROJECT_ACCESSORS")
+
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.PREFER_SETTINGS)
+    repositories {
+        mavenCentral()
+        maven("https://repo.papermc.io/repository/maven-public/")
+        maven("https://repo.codemc.io/repository/maven-snapshots/")
+        maven("https://jitpack.io")
+        maven("https://repo.extendedclip.com/releases/")
+        maven("https://repo.lunarclient.dev")
+    }
+}
+
 rootProject.name = "MailBox"
 
 include("mailbox-api")

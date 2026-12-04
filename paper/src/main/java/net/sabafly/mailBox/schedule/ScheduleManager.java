@@ -7,14 +7,15 @@ import net.kyori.adventure.text.minimessage.tag.Tag;
 import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;
 import net.kyori.adventure.util.TriState;
 import net.sabafly.mailBox.MailBox;
-import net.sabafly.mailBox.mail.Mail;
-import net.sabafly.mailBox.mail.MailTemplate;
+import net.sabafly.mailBox.mail.MailImpl;
+import net.sabafly.mailBox.mail.MailTemplateImpl;
 import net.sabafly.mailBox.mail.PlayerMailUser;
 import net.sabafly.mailBox.utils.PlaceholderUtils;
 import net.sabafly.mailBox.utils.ThreadUtils;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
-import org.jetbrains.annotations.Nullable;
+import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -23,14 +24,14 @@ import java.util.Optional;
 import java.util.SortedSet;
 import java.util.concurrent.TimeUnit;
 
-import static net.sabafly.mailBox.MailBox.messages;
 import static net.sabafly.mailBox.MailBox.database;
+import static net.sabafly.mailBox.MailBox.messages;
 
+@NullMarked
 public class ScheduleManager {
 
     private final MailBox plugin;
-    @Nullable
-    private ScheduledTask task;
+    private @Nullable ScheduledTask task;
 
     public ScheduleManager(MailBox plugin) {
         this.plugin = plugin;
@@ -38,8 +39,8 @@ public class ScheduleManager {
 
     public void start() {
         task = Bukkit.getAsyncScheduler().runAtFixedRate(plugin, _ -> {
-            List<MailTemplate> templates = database().getAllMailTemplates().stream()
-                    .filter(MailTemplate::autoSend)
+            List<MailTemplateImpl> templates = database().getAllMailTemplates().stream()
+                    .filter(MailTemplateImpl::autoSend)
                     .filter(mailTemplate -> mailTemplate.startTime() != null && mailTemplate.startTime().isBefore(LocalDateTime.now()))
                     .filter(mailTemplate -> mailTemplate.endTime() == null || mailTemplate.endTime().isAfter(LocalDateTime.now()))
                     .toList();
@@ -48,7 +49,7 @@ public class ScheduleManager {
                     return;
                 }
                 ThreadUtils.runSync(player, () -> {
-                    for (MailTemplate template : templates) {
+                    for (MailTemplateImpl template : templates) {
                         if (!Optional.ofNullable(template.permission()).map(permission -> player.permissionValue(permission) == TriState.TRUE).orElse(true)) {
                             continue;
                         }
@@ -56,12 +57,12 @@ public class ScheduleManager {
                         Bukkit.getAsyncScheduler().runNow(plugin, _ -> {
                             if (database().hasUserTemplate(playerMailUser, template, (int) intervalCount)) {
                                 Optional<LocalDateTime> time = database().getUserTemplateTime(playerMailUser, template, (int) intervalCount);
-                                if (template.interval() == null || time.map(t -> Optional.ofNullable(template.interval()).map(Duration.between(t, LocalDateTime.now())::compareTo).map(i -> i<0).orElse(false)).orElse(false)) {
+                                if (template.interval() == null || time.map(t -> Optional.ofNullable(template.interval()).map(Duration.between(t, LocalDateTime.now())::compareTo).map(i -> i < 0).orElse(false)).orElse(false)) {
                                     return;
                                 }
                                 database().deleteUserTemplate(playerMailUser, template, (int) intervalCount);
                             }
-                            Mail mail = template.createMail(playerMailUser);
+                            MailImpl mail = template.createMail(playerMailUser);
                             database().createMail(mail);
                             database().createUserTemplate(playerMailUser, template, (int) intervalCount);
                         });
@@ -76,9 +77,13 @@ public class ScheduleManager {
         boolean notified = false;
         try {
             if (login) {
-                SortedSet<Mail> mails = database().getAllMails(user, TriState.FALSE);
+                SortedSet<MailImpl> mails = database().getAllMails(user, TriState.FALSE);
                 long unreceivedAttachments = database().getAllMails(user, TriState.NOT_SET)
-                        .stream().mapToLong(mail -> mail.getAttachmentsInternal().stream().filter(attachment -> !(attachment.isExpired() || attachment.opened())).count()).sum();
+                        .stream()
+                        .mapToLong(mail -> mail.attachmentsInternal().stream()
+                                .filter(attachment -> !(attachment.isExpired() || attachment.opened()))
+                                .count())
+                        .sum();
                 if (!mails.isEmpty()) {
                     ThreadUtils.runSync(player, () -> {
                         player.sendMessage(PlaceholderUtils.deserialize(player, messages().unreadMail, TagResolver.builder().tag("count", Tag.inserting(Component.text(mails.size()))).build()));
@@ -94,14 +99,14 @@ public class ScheduleManager {
                     notified = true;
                 }
             }
-            List<Mail> notifications = database().getAllUserNotification(user);
+            List<MailImpl> notifications = database().getAllUserNotification(user);
             database().deleteAllUserNotification(user);
             if (notifications.isEmpty()) return;
             int size = notifications.size();
-            size -= (int) database().getAllMails(user, TriState.FALSE).stream()
-                    .filter(Mail::isRead)
+            size -= (int) notifications.stream()
+                    .filter(MailImpl::read)
                     .count();
-            if (size != 0) {
+            if (size > 0) {
                 final int finalSize = size;
                 ThreadUtils.runSync(player, () -> {
                     player.sendMessage(PlaceholderUtils.deserialize(player, messages().newMail, TagResolver.builder().tag("count", Tag.inserting(Component.text(finalSize))).build()));
@@ -122,5 +127,4 @@ public class ScheduleManager {
             task = null;
         }
     }
-
 }

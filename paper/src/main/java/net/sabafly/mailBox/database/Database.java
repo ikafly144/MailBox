@@ -3,19 +3,23 @@ package net.sabafly.mailBox.database;
 import net.kyori.adventure.key.Key;
 import net.kyori.adventure.util.TriState;
 import net.sabafly.mailBox.mail.IAttachment;
-import net.sabafly.mailBox.mail.Mail;
-import net.sabafly.mailBox.mail.MailTemplate;
-import net.sabafly.mailbox.api.mail.User;
+import net.sabafly.mailBox.mail.MailImpl;
+import net.sabafly.mailBox.mail.MailTemplateImpl;
+import net.sabafly.mailbox.api.model.MailUser;
+import net.sabafly.mailbox.api.query.MailQuery;
 import org.apache.commons.lang3.tuple.Pair;
-import org.jetbrains.annotations.NotNull;
-import org.jetbrains.annotations.Nullable;
+import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
 
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.SortedSet;
 import java.util.UUID;
 
+@NullMarked
 public interface Database {
 
     int PAGE_SIZE = 27;
@@ -26,92 +30,113 @@ public interface Database {
 
     void close();
 
-    boolean createUser(@NotNull User user);
+    boolean createUser(MailUser user);
 
-    @NotNull <U extends User> U getOrCreateUser(@NotNull U user);
+    <U extends MailUser> U getOrCreateUser(U user);
 
-    @Nullable <U extends User> U getUser(@Nullable UUID uuid);
+    @Nullable <U extends MailUser> U getUser(@Nullable UUID uuid);
 
-    @Nullable <U extends User> U getUserByAddress(@NotNull Key address);
+    @Nullable <U extends MailUser> U getUserByAddress(Key address);
 
-    @SuppressWarnings("BooleanMethodIsAlwaysInverted")
-    boolean isUserExists(@NotNull UUID uuid);
+    boolean isUserExists(UUID uuid);
 
-    @NotNull List<@NotNull User> getAllUsers();
+    List<MailUser> getAllUsers();
 
-    default @NotNull SortedSet<@NotNull Mail> getMails(@NotNull User user, @NotNull TriState read, int page) {
+    default SortedSet<MailImpl> getMails(MailUser user, TriState read, int page) {
         return getMails(user, read, PAGE_SIZE, (page - 1) * PAGE_SIZE);
     }
 
-    // 全てのメールを取得
-    default @NotNull SortedSet<@NotNull Mail> getAllMails(@NotNull User user, @NotNull TriState read) {
+    default SortedSet<MailImpl> getAllMails(MailUser user, TriState read) {
         return getMails(user, read, Integer.MAX_VALUE, 0);
     }
 
-    @NotNull SortedSet<@NotNull Mail> getMails(@NotNull User user, @NotNull TriState read, int limit, int offset);
+    SortedSet<MailImpl> getMails(MailUser user, TriState read, int limit, int offset);
 
-    int countMails(@NotNull User user, @NotNull TriState read);
+    List<MailImpl> queryMails(MailUser owner, MailQuery query);
 
-    @NotNull Optional<@NotNull Mail> getMail(@NotNull UUID id);
+    long countMails(MailUser owner, MailQuery query);
 
-    void createMail(@NotNull Mail mail);
+    int countMails(MailUser user, TriState read);
 
-    void updateMail(@NotNull Mail mail);
+    Optional<MailImpl> getMail(UUID id);
 
-    void deleteMail(@NotNull Mail mail);
+    List<MailImpl> getMailsByIds(Collection<UUID> ids);
 
-    void createMailTemplate(@NotNull MailTemplate template);
+    void createMail(MailImpl mail);
 
-    void updateMailTemplate(@NotNull MailTemplate template);
+    void updateMail(MailImpl mail);
 
-    Optional<@NotNull MailTemplate> getMailTemplate(@NotNull UUID id);
+    int markMailsRead(Collection<UUID> ids, boolean read);
 
-    @NotNull List<@NotNull MailTemplate> getMailTemplates(int page);
+    void deleteMail(MailImpl mail);
 
-    @NotNull List<@NotNull MailTemplate> getMailTemplatesBySender(@NotNull User sender, int page);
+    int deleteMails(Collection<UUID> ids);
 
-    @NotNull List<@NotNull MailTemplate> getAllMailTemplates();
+    void createMailTemplate(MailTemplateImpl template);
 
-    void deleteMailTemplate(@NotNull MailTemplate template);
+    void updateMailTemplate(MailTemplateImpl template);
 
-    void createMailAttachment(@NotNull Mail mail, @NotNull IAttachment<?, ?> attachment);
+    Optional<MailTemplateImpl> getMailTemplate(UUID id);
 
-    void deleteMailAttachment(@NotNull Mail mail, @NotNull IAttachment<?, ?> attachment);
+    List<MailTemplateImpl> getMailTemplates(int page, int pageSize);
 
-    void deleteAllMailAttachments(@NotNull Mail mail);
+    default List<MailTemplateImpl> getMailTemplates(int page) {
+        return getMailTemplates(page, PAGE_SIZE);
+    }
 
-    void updateMailAttachment(@NotNull Mail mail, @NotNull IAttachment<?, ?> attachment);
+    int countMailTemplates();
 
-    @NotNull List<@NotNull IAttachment<?, ?>> getMailAttachments(@NotNull Mail mail);
+    List<MailTemplateImpl> getMailTemplatesBySender(MailUser sender, int page, int pageSize);
 
-    @NotNull Optional<@NotNull IAttachment<?, ?>> getMailAttachment(@NotNull UUID id);
+    default List<MailTemplateImpl> getMailTemplatesBySender(MailUser sender, int page) {
+        return getMailTemplatesBySender(sender, page, PAGE_SIZE);
+    }
 
-    void createTemplateAttachment(@NotNull MailTemplate template, @NotNull IAttachment<?, ?> attachment);
+    int countMailTemplatesBySender(MailUser sender);
 
-    void deleteTemplateAttachment(@NotNull MailTemplate template, @NotNull IAttachment<?, ?> attachment);
+    List<MailTemplateImpl> getAllMailTemplates();
 
-    void deleteAllTemplateAttachments(@NotNull MailTemplate template);
+    void deleteMailTemplate(MailTemplateImpl template);
 
-    void updateTemplateAttachment(@NotNull MailTemplate template, @NotNull IAttachment<?, ?> attachment);
+    void createMailAttachment(MailImpl mail, IAttachment<?, ?> attachment);
 
-    @NotNull List<@NotNull IAttachment<?, ?>> getTemplateAttachments(@NotNull MailTemplate template);
+    void deleteMailAttachment(MailImpl mail, IAttachment<?, ?> attachment);
 
-    @NotNull Optional<@NotNull IAttachment<?, ?>> getTemplateAttachment(@NotNull UUID id);
+    void deleteAllMailAttachments(MailImpl mail);
 
-    void createUserTemplate(@NotNull User user, @NotNull MailTemplate template, int interval);
+    void updateMailAttachment(MailImpl mail, IAttachment<?, ?> attachment);
 
-    void deleteUserTemplate(@NotNull User user, @NotNull MailTemplate template, int interval);
+    List<IAttachment<?, ?>> getMailAttachments(MailImpl mail);
 
-    boolean hasUserTemplate(@NotNull User user, @NotNull MailTemplate template, int interval);
+    Map<UUID, List<IAttachment<?, ?>>> getMailAttachmentsBatch(Collection<UUID> mailIds);
 
-    @NotNull Optional<@NotNull LocalDateTime> getUserTemplateTime(@NotNull User user, @NotNull MailTemplate template, int interval);
+    Optional<IAttachment<?, ?>> getMailAttachment(UUID id);
 
-    @NotNull List<@NotNull Pair<MailTemplate, Integer>> getUserTemplates(@NotNull User user, int page);
+    void createTemplateAttachment(MailTemplateImpl template, IAttachment<?, ?> attachment);
 
-    @NotNull List<@NotNull User> getUserTemplatesByTemplate(@NotNull MailTemplate template, int interval, int page);
+    void deleteTemplateAttachment(MailTemplateImpl template, IAttachment<?, ?> attachment);
 
-    void deleteAllUserNotification(@NotNull User user);
+    void deleteAllTemplateAttachments(MailTemplateImpl template);
 
-    @NotNull List<@NotNull Mail> getAllUserNotification(@NotNull User user);
+    void updateTemplateAttachment(MailTemplateImpl template, IAttachment<?, ?> attachment);
 
+    List<IAttachment<?, ?>> getTemplateAttachments(MailTemplateImpl template);
+
+    Optional<IAttachment<?, ?>> getTemplateAttachment(UUID id);
+
+    void createUserTemplate(MailUser user, MailTemplateImpl template, int interval);
+
+    void deleteUserTemplate(MailUser user, MailTemplateImpl template, int interval);
+
+    boolean hasUserTemplate(MailUser user, MailTemplateImpl template, int interval);
+
+    Optional<LocalDateTime> getUserTemplateTime(MailUser user, MailTemplateImpl template, int interval);
+
+    List<Pair<MailTemplateImpl, Integer>> getUserTemplates(MailUser user, int page);
+
+    List<MailUser> getUserTemplatesByTemplate(MailTemplateImpl template, int interval, int page);
+
+    void deleteAllUserNotification(MailUser user);
+
+    List<MailImpl> getAllUserNotification(MailUser user);
 }

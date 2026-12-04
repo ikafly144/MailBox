@@ -1,74 +1,120 @@
 package net.sabafly.mailBox.mail.attachments;
 
 import net.kyori.adventure.text.Component;
-import net.sabafly.mailBox.menu.ContentMenu;
+import net.sabafly.mailBox.MailBox;
 import net.sabafly.mailBox.utils.ThreadUtils;
-import net.sabafly.mailbox.api.mail.attachments.MessageContent;
+import net.sabafly.mailbox.api.attachment.Attachment;
+import net.sabafly.mailbox.api.attachment.AttachmentType;
+import net.sabafly.mailbox.api.attachment.MessageContent;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.ItemType;
-import org.jetbrains.annotations.NotNull;
-import org.jetbrains.annotations.Nullable;
-import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.LocalDateTime;
-import java.util.Optional;
 import java.util.UUID;
 
 import static net.kyori.adventure.text.minimessage.MiniMessage.miniMessage;
-import static net.sabafly.mailBox.MailBox.config;
 
+@NullMarked
 public class MessageAttachment extends BaseAttachment<MessageAttachment, MessageContent> {
 
     private final MessageContent message;
 
-    public MessageAttachment(@NotNull String name, boolean received, @NotNull ItemStack previewItem, @Nullable LocalDateTime receivedTime, @Nullable Duration expireDuration, Component message) {
-        super(name, Type.MESSAGE, received, previewItem, receivedTime, expireDuration);
-        this.message = MessageContent.of(message);
+    public MessageAttachment(
+            String name,
+            boolean received,
+            ItemStack previewItem,
+            @Nullable LocalDateTime receivedTime,
+            @Nullable Duration expireDuration,
+            Component message
+    ) {
+        super(name, AttachmentType.MESSAGE, received, previewItem, receivedTime, expireDuration);
+        this.message = new MessageContent(message);
     }
 
-    public MessageAttachment(@NotNull UUID id, @NotNull String name, boolean received, @NotNull ItemStack previewItem, @Nullable LocalDateTime receivedTime, @Nullable Duration expireDuration, Component message) {
-        super(id, name, Type.MESSAGE, received, previewItem, receivedTime, expireDuration);
-        this.message = MessageContent.of(message);
-    }
-
-    public MessageAttachment(@NotNull BaseAttachment<?, MessageContent> base) {
-        super(base);
-        this.message = base.content();
+    public MessageAttachment(
+            UUID id,
+            String name,
+            boolean received,
+            ItemStack previewItem,
+            @Nullable LocalDateTime receivedTime,
+            @Nullable Duration expireDuration,
+            Component message
+    ) {
+        super(id, name, AttachmentType.MESSAGE, received, previewItem, receivedTime, expireDuration);
+        this.message = new MessageContent(message);
     }
 
     @Override
-    public void apply(@NotNull Player player) {
-        ThreadUtils.runSync(() -> ContentMenu.contentMenu(player, getName(), message.value(), null).open());
+    public void apply(Player player) {
+        ThreadUtils.runSync(player, () -> MailBox.uiManager().openNotice(player, getName(), message.value()));
     }
 
     @Override
-    public boolean checkRequirement(@NotNull Player player) {
+    public boolean checkRequirement(Player player) {
         return true;
     }
 
     @Override
-    public boolean consumeRequirement(@NotNull Player player) {
+    public boolean consumeRequirement(Player player) {
         return true;
     }
 
     @Override
-    public byte @NotNull [] serialize() {
-        return miniMessage().serialize(content().value()).getBytes();
+    public byte[] serialize() {
+        return miniMessage().serialize(content().value()).getBytes(StandardCharsets.UTF_8);
     }
 
-    public static @NotNull MessageAttachment deserialize(@NotNull UUID id, @NotNull String name, boolean received, byte @NotNull [] data, @NotNull ItemStack previewItem, @Nullable LocalDateTime receivedTime, @Nullable Duration expireDuration) {
-        return new MessageAttachment(id, name, received, previewItem, receivedTime, expireDuration, miniMessage().deserialize(new String(data)));
+    public static MessageAttachment deserialize(
+            UUID id,
+            String name,
+            boolean received,
+            byte[] data,
+            ItemStack previewItem,
+            @Nullable LocalDateTime receivedTime,
+            @Nullable Duration expireDuration
+    ) {
+        return new MessageAttachment(
+                id,
+                name,
+                received,
+                previewItem,
+                receivedTime,
+                expireDuration,
+                miniMessage().deserialize(new String(data, StandardCharsets.UTF_8))
+        );
     }
 
     @Override
-    public @NotNull MessageAttachment create(boolean opened) {
-        return new MessageAttachment(miniMessage().serialize(getName()), opened, getPreviewItem(), LocalDateTime.now(), Optional.ofNullable(expireDuration()).orElse(config().mail.getExpirationDuration()), content().value());
+    public MessageAttachment create(boolean opened) {
+        return new MessageAttachment(
+                getPlainName(),
+                opened,
+                getPreviewItem().clone(),
+                LocalDateTime.now(),
+                defaultExpiration(expireDuration()),
+                content().value()
+        );
     }
 
     @Override
-    public @NotNull Component format() {
+    public MessageAttachment createTemplateCopy() {
+        return new MessageAttachment(
+                getPlainName(),
+                false,
+                getPreviewItem().clone(),
+                null,
+                expireDuration(),
+                content().value()
+        );
+    }
+
+    @Override
+    public Component format() {
         return format(content())
                 .append(Component.text(": "))
                 .append(getName());
@@ -81,7 +127,7 @@ public class MessageAttachment extends BaseAttachment<MessageAttachment, Message
     }
 
     @Override
-    public @NonNull MessageContent content() {
+    public MessageContent content() {
         return message;
     }
 
@@ -91,27 +137,19 @@ public class MessageAttachment extends BaseAttachment<MessageAttachment, Message
     }
 
     @SuppressWarnings("UnstableApiUsage")
-    public static final class MessageAttachmentBuilder extends BaseBuilder<MessageAttachment, MessageAttachmentBuilder, MessageContent> {
+    public static final class Builder extends BaseBuilder<MessageContent> {
 
-        public static MessageAttachmentBuilder builder(@NotNull Component message) {
-            return new MessageAttachmentBuilder(UUID.randomUUID(), "MESSAGE", false, ItemType.BOOK.createItemStack(), null, null, MessageContent.of(message));
+        public static Builder of(Component message) {
+            return new Builder("MESSAGE", ItemType.BOOK.createItemStack(), null, new MessageContent(message));
         }
 
-        private MessageAttachmentBuilder(@NotNull UUID id, @NotNull String name, boolean opened, @NotNull ItemStack previewItem, @Nullable LocalDateTime receivedTime, @Nullable Duration expireDuration, MessageContent content) {
-            super(id, name, Type.MESSAGE, opened, previewItem, receivedTime, expireDuration, content);
-        }
-
-        @Override
-        public @NonNull MessageAttachment create(boolean opened) {
-            return new MessageAttachment(this);
+        private Builder(String name, ItemStack icon, @Nullable Duration expireDuration, MessageContent content) {
+            super(name, icon, expireDuration, content);
         }
 
         @Override
-        public @NotNull Component format() {
-            return MessageAttachment.format(content())
-                    .append(Component.text(": "))
-                    .append(getName());
+        public Attachment<MessageContent> build() {
+            return new MessageAttachment(name, false, icon.clone(), null, expireDuration, content.value());
         }
     }
-
 }

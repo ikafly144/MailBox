@@ -1,0 +1,60 @@
+package net.sabafly.mailBox.service;
+
+import net.sabafly.mailBox.mail.attachments.AttachmentFactoryImpl;
+import net.sabafly.mailbox.api.MailBoxAPI;
+import net.sabafly.mailbox.api.attachment.AttachmentFactory;
+import net.sabafly.mailbox.api.service.MailBoxUI;
+import net.sabafly.mailbox.api.service.MailService;
+import net.sabafly.mailbox.api.service.TemplateService;
+import net.sabafly.mailbox.api.service.UserService;
+import org.jspecify.annotations.NullMarked;
+
+import java.util.Objects;
+
+@NullMarked
+public final class MailBoxApiImpl implements MailBoxAPI {
+
+    private final UserService users;
+    private final MailService mails;
+    private final TemplateService templates;
+    private final AttachmentFactory attachments;
+    private final MailBoxUI ui;
+
+    public MailBoxApiImpl(
+            UserService users,
+            MailService mails,
+            TemplateService templates,
+            MailBoxUI ui
+    ) {
+        this.users = Objects.requireNonNull(users, "users");
+        this.mails = Objects.requireNonNull(mails, "mails");
+        this.templates = Objects.requireNonNull(templates, "templates");
+        this.attachments = new AttachmentFactoryImpl();
+        this.ui = Objects.requireNonNull(ui, "ui");
+    }
+
+    @Override
+    public UserService users() {
+        return users;
+    }
+
+    @Override
+    public MailService mails() {
+        return mails;
+    }
+
+    @Override
+    public TemplateService templates() {
+        return templates;
+    }
+
+    @Override
+    public AttachmentFactory attachments() {
+        return attachments;
+    }
+
+    @Override
+    public MailBoxUI ui() {
+        return ui;
+    }
+}

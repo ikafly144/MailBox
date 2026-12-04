@@ -1,0 +1,48 @@
+[versions]
+java = "25"
+paper-api = "26.3.build.+"
+h2 = "2.5.252"
+mysql = "26.10.0"
+configurate = "4.2.0+lunar.5"
+hikaricp = "7.1.0"
+commons-dbutils = "1.8.1"
+commons-lang3 = "3.22.0"
+vault-api = "1.7.1"
+placeholderapi = "2.12.3"
+lombok = "1.18.48"
+semver4j = "3.1.0"
+jspecify = "1.0.0"
+junit = "5.12.2"
+mockito = "5.17.0"
+
+plugin-yml = "0.9.0"
+run-paper = "3.1.0"
+shadow = "9.6.1"
+minotaur = "2.+"
+hangar = "0.+"
+
+[libraries]
+paper-api = { module = "io.papermc.paper:paper-api", version.ref = "paper-api" }
+jspecify = { module = "org.jspecify:jspecify", version.ref = "jspecify" }
+h2 = { module = "com.h2database:h2", version.ref = "h2" }
+mysql = { module = "com.mysql:mysql-connector-j", version.ref = "mysql" }
+configurate-yaml = { module = "org.spongepowered:configurate-yaml", version.ref = "configurate" }
+hikaricp = { module = "com.zaxxer:HikariCP", version.ref = "hikaricp" }
+commons-dbutils = { module = "commons-dbutils:commons-dbutils", version.ref = "commons-dbutils" }
+commons-lang3 = { module = "org.apache.commons:commons-lang3", version.ref = "commons-lang3" }
+vault-api = { module = "com.github.MilkBowl:VaultAPI", version.ref = "vault-api" }
+placeholderapi = { module = "me.clip:placeholderapi", version.ref = "placeholderapi" }
+lombok = { module = "org.projectlombok:lombok", version.ref = "lombok" }
+semver4j = { module = "com.vdurmont:semver4j", version.ref = "semver4j" }
+
+junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }
+junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }
+junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }
+mockito-core = { module = "org.mockito:mockito-core", version.ref = "mockito" }
+
+[plugins]
+plugin-yml-paper = { id = "de.eldoria.plugin-yml.paper", version.ref = "plugin-yml" }
+run-paper = { id = "xyz.jpenilla.run-paper", version.ref = "run-paper" }
+shadow = { id = "com.gradleup.shadow", version.ref = "shadow" }
+modrinth = { id = "com.modrinth.minotaur", version.ref = "minotaur" }
+hangar = { id = "io.papermc.hangar-publish-plugin", version.ref = "hangar" }

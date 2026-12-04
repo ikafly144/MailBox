@@ -1,0 +1,59 @@
+package net.sabafly.mailBox.ui.inbox;
+
+import net.sabafly.mailBox.mail.SystemMailUser;
+import net.sabafly.mailbox.api.query.AttachmentFilter;
+import net.sabafly.mailbox.api.query.MailQuery;
+import net.sabafly.mailbox.api.query.ReadFilter;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class InboxStateTest {
+
+    @Test
+    void searchAndFilterResetPageToOne() {
+        InboxState state = InboxState.initial(SystemMailUser.SYSTEM_USER, 8)
+                .withPage(3)
+                .withSearch("diamond", InboxFilter.UNCLAIMED_ATTACHMENTS);
+
+        assertEquals(1, state.page());
+        assertEquals("diamond", state.searchText());
+        assertEquals(InboxFilter.UNCLAIMED_ATTACHMENTS, state.filter());
+
+        MailQuery query = state.toQuery();
+        assertEquals("diamond", query.searchText());
+        assertEquals(ReadFilter.ALL, query.readFilter());
+        assertEquals(AttachmentFilter.HAS_UNCLAIMED, query.attachmentFilter());
+    }
+
+    @Test
+    void mergePageSelectionPreservesSelectionsOnOtherPages() {
+        UUID page1A = UUID.randomUUID();
+        UUID page1B = UUID.randomUUID();
+        UUID page2A = UUID.randomUUID();
+        UUID page2B = UUID.randomUUID();
+
+        InboxState state = InboxState.initial(SystemMailUser.SYSTEM_USER, 8)
+                .enterSelectionMode()
+                .mergePageSelection(List.of(page1A, page1B), Set.of(page1A));
+
+        assertEquals(Set.of(page1A), state.selectedIds());
+
+        // Move to page 2 and check page2B while keeping page1A selected
+        InboxState page2State = state.withPage(2)
+                .mergePageSelection(List.of(page2A, page2B), Set.of(page2B));
+        assertEquals(Set.of(page1A, page2B), page2State.selectedIds());
+
+        // Uncheck page1A back on page 1
+        InboxState backToPage1 = page2State.withPage(1)
+                .mergePageSelection(List.of(page1A, page1B), Set.of(page1B));
+        assertEquals(Set.of(page1B, page2B), backToPage1.selectedIds());
+
+        assertTrue(backToPage1.clearSelection().selectedIds().isEmpty());
+        assertEquals(Set.of(page1A, page1B), backToPage1.clearSelection().selectAllOnPage(List.of(page1A, page1B)).selectedIds());
+    }
+}

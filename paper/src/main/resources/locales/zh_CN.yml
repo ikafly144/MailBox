@@ -136,3 +136,49 @@ delete-mail-confirm-content: <gray>你确定要删除邮件 <mail_title> 吗？<
 attachment-cannot-open: '<red>你无法打开附件 <attachment>，原因: <reason></red>'
 attachment-expired: <red>已过期</red>
 attachment-already-received: <red>已领取</red>
+attachment-append-message: <gray>添加消息</gray>
+inbox-summary: '<gray>总计: <white><total></white> | 未读: <yellow><unread></yellow> | 页码: <white><page>/<total_pages></white></gray>'
+inbox-empty: <gray>未找到邮件。</gray>
+inbox-search-label: 搜索 (主题、内容、发件人)
+inbox-filter-label: 筛选
+inbox-filter-all: 全部
+inbox-filter-unread: 仅未读
+inbox-filter-read: 仅已读
+inbox-filter-unclaimed: 含未领取附件
+inbox-apply-search-button: 搜索 / 应用
+inbox-compose-button: 撰写邮件
+inbox-bulk-select-button: 批量选择
+inbox-back-to-browse-button: 返回普通视图
+inbox-select-mode-title: <red>批量</red><white>选择</white> (已选 <count> 封) 第 {page}/{total_pages} 页
+inbox-selection-summary: '<gray>跨页已选总数: <yellow><count></yellow></gray>'
+inbox-select-all-page-button: 全选本页
+inbox-clear-selection-button: 清除选择
+inbox-bulk-mark-read-button: 标记已读
+inbox-bulk-claim-button: 一键领取附件
+inbox-bulk-delete-button: 删除所选
+inbox-bulk-none-selected: <red>请先选择至少一封邮件。</red>
+inbox-bulk-mark-read-result: <green>已将 <count> 封邮件标记为已读。</green>
+inbox-bulk-claim-result: <green>已从 <mails> 封邮件领取 <claimed> 个附件 (跳过 <skipped> 个)。</green>
+inbox-bulk-delete-confirm-title: <red>确认批量删除</red>
+inbox-bulk-delete-confirm-content: <gray>确定要删除已选的 <yellow><count></yellow> 封邮件吗？<br>包含未领取且未过期附件的邮件将自动跳过。</gray>
+inbox-bulk-delete-result: <green>已删除 <deleted> 封邮件 (跳过 <skipped> 封含未领取附件的邮件)。</green>
+back-button: 返回
+back-to-inbox-button: 返回收件箱
+claim-all-button: 领取全部附件
+claim-attachment-button: '领取: <attachment>'
+reply-button: 回复
+mark-unread-button: 标记未读
+delete-has-unclaimed-warning: <red>请先领取所有未过期的附件后再删除此邮件。</red>
+compose-manage-attachments-button: 管理附件 (<count>)
+compose-subject-label: 主题
+compose-content-label: 内容
+compose-send-self-error: <red>不能给自己发送邮件。</red>
+compose-invalid-vault-amount: <red>请输入正数。</red>
+compose-attachment-limit-error: <red>已达到附件数量上限。</red>
+compose-message-label: 消息
+compose-set-icon-button: 选择图标 (点击背包物品)
+compose-add-attachment-button: 添加附件
+compose-remove-attachment-button: '移除: <name>'
+compose-set-expiration-button: '设置过期时间: <name>'
+compose-pick-icon-hint: <gray>点击背包中的物品将其设为图标。</gray>
+ui-error-generic: <red>加载界面时出错，请检查控制台日志。</red>

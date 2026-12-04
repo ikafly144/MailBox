@@ -12,7 +12,7 @@ import io.papermc.paper.command.brigadier.argument.ArgumentTypes;
 import io.papermc.paper.command.brigadier.argument.CustomArgumentType;
 import net.kyori.adventure.key.Key;
 import net.kyori.adventure.util.TriState;
-import net.sabafly.mailbox.api.mail.User;
+import net.sabafly.mailbox.api.model.MailUser;
 import org.bukkit.permissions.Permissible;
 import org.jspecify.annotations.NonNull;
 
@@ -20,7 +20,7 @@ import java.util.concurrent.CompletableFuture;
 
 import static net.sabafly.mailBox.MailBox.database;
 
-public class MailUserArgumentType implements CustomArgumentType<User, Key> {
+public class MailUserArgumentType implements CustomArgumentType<MailUser, Key> {
 
     private static final DynamicCommandExceptionType NO_SUCH_USER_EXCEPTION = new DynamicCommandExceptionType(
             input -> () -> "No such user: " + input
@@ -41,7 +41,7 @@ public class MailUserArgumentType implements CustomArgumentType<User, Key> {
     }
 
     @Override
-    public @NonNull User parse(@NonNull StringReader reader) throws CommandSyntaxException {
+    public @NonNull MailUser parse(@NonNull StringReader reader) throws CommandSyntaxException {
         @SuppressWarnings("PatternValidation") var key = Key.key(reader.readUnquotedString().toLowerCase());
         var user = database().getUserByAddress(key);
         if (user == null) {
@@ -51,7 +51,7 @@ public class MailUserArgumentType implements CustomArgumentType<User, Key> {
     }
 
     @Override
-    public <S> @NonNull User parse(@NonNull StringReader reader, @NonNull S source) throws CommandSyntaxException {
+    public <S> @NonNull MailUser parse(@NonNull StringReader reader, @NonNull S source) throws CommandSyntaxException {
         var c = reader.getCursor();
         @SuppressWarnings("PatternValidation") var key = Key.key(reader.readUnquotedString().toLowerCase());
         reader.setCursor(c);
@@ -67,8 +67,8 @@ public class MailUserArgumentType implements CustomArgumentType<User, Key> {
     @Override
     public <S> @NonNull CompletableFuture<Suggestions> listSuggestions(@NonNull CommandContext<S> context, SuggestionsBuilder builder) {
         database().getAllUsers().stream()
-                .map(User::key)
-                .filter(key -> perm || context.getSource() instanceof CommandSourceStack source && checkPermission(source.getSender(), key))
+                .map(MailUser::key)
+                .filter(key -> !perm || (context.getSource() instanceof CommandSourceStack source && checkPermission(source.getSender(), key)))
                 .map(Key::asMinimalString)
                 .forEach(builder::suggest);
         return builder.buildFuture();
@@ -77,7 +77,7 @@ public class MailUserArgumentType implements CustomArgumentType<User, Key> {
     public static boolean checkPermission(@NonNull Permissible subject, @NonNull Key key) {
         final var userPerm = subject.permissionValue("mailbox.mailto.user." + key.asMinimalString());
         final var namespacePerm = subject.permissionValue("mailbox.mailto.namespace." + key.namespace());
-        return userPerm == TriState.TRUE || namespacePerm == TriState.TRUE && userPerm != TriState.FALSE;
+        return userPerm == TriState.TRUE || (namespacePerm == TriState.TRUE && userPerm != TriState.FALSE);
     }
 
     @Override

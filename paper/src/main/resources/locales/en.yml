@@ -135,3 +135,49 @@ delete-mail-confirm-content: <gray>Are you sure you want to delete mail <mail_ti
 attachment-cannot-open: '<red>You cannot open attachment <attachment>, reason: <reason></red>'
 attachment-expired: <red>Expired</red>
 attachment-already-received: <red>Already received</red>
+attachment-append-message: <gray>Append Message</gray>
+inbox-summary: '<gray>Total: <white><total></white> | Unread: <yellow><unread></yellow> | Page: <white><page>/<total_pages></white></gray>'
+inbox-empty: <gray>No mails found.</gray>
+inbox-search-label: Search (subject, content, sender)
+inbox-filter-label: Filter
+inbox-filter-all: All
+inbox-filter-unread: Unread only
+inbox-filter-read: Read only
+inbox-filter-unclaimed: Unclaimed attachments
+inbox-apply-search-button: Search / Apply
+inbox-compose-button: Compose Mail
+inbox-bulk-select-button: Bulk Select
+inbox-back-to-browse-button: Back to Browse
+inbox-select-mode-title: <red>Bulk</red> <white>Select</white> (<count> selected) page {page}/{total_pages}
+inbox-selection-summary: '<gray>Selected across pages: <yellow><count></yellow></gray>'
+inbox-select-all-page-button: Select Page
+inbox-clear-selection-button: Clear Selection
+inbox-bulk-mark-read-button: Mark Read
+inbox-bulk-claim-button: Claim Attachments
+inbox-bulk-delete-button: Delete Selected
+inbox-bulk-none-selected: <red>Please select at least one mail first.</red>
+inbox-bulk-mark-read-result: <green>Marked <count> mail(s) as read.</green>
+inbox-bulk-claim-result: '<green>Claimed <claimed> attachment(s) across <mails> mail(s) (skipped: <skipped>).</green>'
+inbox-bulk-delete-confirm-title: <red>Confirm Bulk Deletion</red>
+inbox-bulk-delete-confirm-content: <gray>Delete <yellow><count></yellow> selected mail(s)?<br>Mails with unclaimed, unexpired attachments will be skipped automatically.</gray>
+inbox-bulk-delete-result: <green>Deleted <deleted> mail(s) (skipped <skipped> with unclaimed attachments).</green>
+back-button: Back
+back-to-inbox-button: Back to Inbox
+claim-all-button: Claim All Attachments
+claim-attachment-button: 'Claim: <attachment>'
+reply-button: Reply
+mark-unread-button: Mark Unread
+delete-has-unclaimed-warning: <red>Claim or expire all attachments before deleting this mail.</red>
+compose-manage-attachments-button: Manage Attachments (<count>)
+compose-subject-label: Subject
+compose-content-label: Content
+compose-send-self-error: <red>You cannot send mail to yourself.</red>
+compose-invalid-vault-amount: <red>Please enter a positive number.</red>
+compose-attachment-limit-error: <red>Attachment limit reached.</red>
+compose-message-label: Message
+compose-set-icon-button: Pick Icon (Click Item)
+compose-add-attachment-button: Add Attachment
+compose-remove-attachment-button: 'Remove: <name>'
+compose-set-expiration-button: 'Expiration: <name>'
+compose-pick-icon-hint: <gray>Click an item in your inventory to use it as the icon.</gray>
+ui-error-generic: <red>An error occurred while loading the menu. Check console for details.</red>

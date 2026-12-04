@@ -9,7 +9,7 @@ import com.mojang.brigadier.exceptions.DynamicCommandExceptionType;
 import com.mojang.brigadier.suggestion.Suggestions;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
 import io.papermc.paper.command.brigadier.argument.CustomArgumentType;
-import net.sabafly.mailBox.mail.MailTemplate;
+import net.sabafly.mailBox.mail.MailTemplateImpl;
 import org.jspecify.annotations.NonNull;
 
 import java.util.UUID;
@@ -17,14 +17,14 @@ import java.util.concurrent.CompletableFuture;
 
 import static net.sabafly.mailBox.MailBox.database;
 
-public class MailTemplateArgumentType implements CustomArgumentType<MailTemplate, String> {
+public class MailTemplateArgumentType implements CustomArgumentType<MailTemplateImpl, String> {
 
     private static final DynamicCommandExceptionType NO_SUCH_TEMPLATE_EXCEPTION = new DynamicCommandExceptionType(
             input -> () -> "No mail template found with id or subject: " + input
     );
 
     @Override
-    public @NonNull MailTemplate parse(@NonNull StringReader reader) throws CommandSyntaxException {
+    public @NonNull MailTemplateImpl parse(@NonNull StringReader reader) throws CommandSyntaxException {
         var input = getNativeType().parse(reader);
         try {
             var id = UUID.fromString(input);
@@ -46,7 +46,7 @@ public class MailTemplateArgumentType implements CustomArgumentType<MailTemplate
     public <S> @NonNull CompletableFuture<Suggestions> listSuggestions(@NonNull CommandContext<S> context, SuggestionsBuilder builder) {
         var input = builder.getRemainingLowerCase();
         database().getAllMailTemplates().stream()
-                .map(MailTemplate::subject)
+                .map(MailTemplateImpl::subject)
                 .filter(title -> title.toLowerCase().startsWith(input))
                 .map(StringArgumentType::escapeIfRequired)
                 .forEach(builder::suggest);

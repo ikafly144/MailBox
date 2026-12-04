@@ -1,16 +1,100 @@
 package net.sabafly.mailbox.api.exception;
 
-public class MailException extends Exception {
+import net.sabafly.mailbox.api.model.MailUser;
+import org.jspecify.annotations.Nullable;
 
-    public static final MailException USER_NOT_FOUND = new MailException("User not found.");
-    public static final MailException NOT_FOUND = new MailException("Mail not found.");
-    public static final MailException ALREADY_READ = new MailException("Mail has already been read.");
-    public static final MailException ATTACHMENT_NOT_FOUND = new MailException("Attachment not found.");
-    public static final MailException ATTACHMENT_ALREADY_OPENED = new MailException("Attachment has already been opened.");
-    public static final MailException ALREADY_EXIST_USER = new MailException("User already exists.");
-    public static final MailException TEMPLATE_NOT_FOUND = new MailException("Template not found.");
+import java.util.Objects;
+import java.util.UUID;
 
-    public MailException(String message) {
-        super(message);
+/**
+ * Unchecked exception thrown (or completed exceptionally in futures) by MailBox API operations.
+ */
+public class MailException extends RuntimeException {
+
+    /**
+     * Structured error categories for MailBox API failures.
+     */
+    public enum ErrorCode {
+        USER_NOT_FOUND,
+        USER_ALREADY_EXISTS,
+        MAIL_NOT_FOUND,
+        MAILBOX_FULL,
+        ATTACHMENT_NOT_FOUND,
+        ATTACHMENT_UNCLAIMABLE,
+        TEMPLATE_NOT_FOUND,
+        TEMPLATE_ALREADY_EXISTS,
+        INSUFFICIENT_FUNDS,
+        MISSING_REQUIREMENTS,
+        PERMISSION_DENIED,
+        CANCELLED,
+        DATABASE_ERROR
+    }
+
+    private final ErrorCode errorCode;
+
+    public MailException(ErrorCode errorCode, String message) {
+        super(Objects.requireNonNull(message, "message"));
+        this.errorCode = Objects.requireNonNull(errorCode, "errorCode");
+    }
+
+    public MailException(ErrorCode errorCode, String message, @Nullable Throwable cause) {
+        super(Objects.requireNonNull(message, "message"), cause);
+        this.errorCode = Objects.requireNonNull(errorCode, "errorCode");
+    }
+
+    public ErrorCode errorCode() {
+        return errorCode;
+    }
+
+    public static MailException userNotFound(String detail) {
+        return new MailException(ErrorCode.USER_NOT_FOUND, "User not found: " + detail);
+    }
+
+    public static MailException userAlreadyExists(String detail) {
+        return new MailException(ErrorCode.USER_ALREADY_EXISTS, "User already exists: " + detail);
+    }
+
+    public static MailException mailNotFound(UUID mailId) {
+        return new MailException(ErrorCode.MAIL_NOT_FOUND, "Mail not found: " + mailId);
+    }
+
+    public static MailException mailboxFull(MailUser receiver) {
+        return new MailException(ErrorCode.MAILBOX_FULL, "Receiver's mailbox is full: " + receiver.key().asMinimalString());
+    }
+
+    public static MailException attachmentNotFound(UUID attachmentId) {
+        return new MailException(ErrorCode.ATTACHMENT_NOT_FOUND, "Attachment not found: " + attachmentId);
+    }
+
+    public static MailException attachmentUnclaimable(String reason) {
+        return new MailException(ErrorCode.ATTACHMENT_UNCLAIMABLE, "Attachment cannot be claimed: " + reason);
+    }
+
+    public static MailException templateNotFound(String detail) {
+        return new MailException(ErrorCode.TEMPLATE_NOT_FOUND, "Template not found: " + detail);
+    }
+
+    public static MailException templateAlreadyExists(String subject) {
+        return new MailException(ErrorCode.TEMPLATE_ALREADY_EXISTS, "Template already exists: " + subject);
+    }
+
+    public static MailException insufficientFunds(String detail) {
+        return new MailException(ErrorCode.INSUFFICIENT_FUNDS, "Insufficient funds: " + detail);
+    }
+
+    public static MailException missingRequirements(String detail) {
+        return new MailException(ErrorCode.MISSING_REQUIREMENTS, "Missing attachment requirements: " + detail);
+    }
+
+    public static MailException permissionDenied(String detail) {
+        return new MailException(ErrorCode.PERMISSION_DENIED, "Permission denied: " + detail);
+    }
+
+    public static MailException cancelled(String detail) {
+        return new MailException(ErrorCode.CANCELLED, "Operation cancelled: " + detail);
+    }
+
+    public static MailException databaseError(String detail, @Nullable Throwable cause) {
+        return new MailException(ErrorCode.DATABASE_ERROR, detail, cause);
     }
 }

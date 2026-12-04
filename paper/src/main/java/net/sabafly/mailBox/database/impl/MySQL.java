@@ -4,22 +4,29 @@ import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import net.sabafly.mailBox.MailBox;
 import net.sabafly.mailBox.database.Database;
+import net.sabafly.mailbox.api.exception.MailException;
+import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
 
 import java.sql.Connection;
 import java.sql.SQLException;
 
+@NullMarked
 public class MySQL extends Base implements Database {
 
     private final HikariConfig config = new HikariConfig();
-    private HikariDataSource dataSource;
+    private @Nullable HikariDataSource dataSource;
 
     @Override
     public Connection getConnection() {
+        HikariDataSource ds = this.dataSource;
+        if (ds == null) {
+            throw new IllegalStateException("MySQL datasource is not initialized");
+        }
         try {
-            return dataSource.getConnection();
+            return ds.getConnection();
         } catch (SQLException e) {
-            e.printStackTrace();
-            return null;
+            throw MailException.databaseError("Failed to obtain MySQL connection", e);
         }
     }
 
@@ -45,11 +52,10 @@ public class MySQL extends Base implements Database {
 
     @Override
     public void close() {
-        try {
-            dataSource.close();
-        } catch (Exception e) {
-            e.printStackTrace();
+        HikariDataSource ds = this.dataSource;
+        if (ds != null) {
+            ds.close();
+            this.dataSource = null;
         }
     }
-
 }

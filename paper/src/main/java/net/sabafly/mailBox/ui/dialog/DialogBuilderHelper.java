@@ -1,0 +1,46 @@
+package net.sabafly.mailBox.ui.dialog;
+
+import io.papermc.paper.registry.data.dialog.ActionButton;
+import io.papermc.paper.registry.data.dialog.action.DialogAction;
+import io.papermc.paper.registry.data.dialog.action.DialogActionCallback;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.event.ClickCallback;
+import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
+
+@SuppressWarnings("UnstableApiUsage")
+@NullMarked
+public final class DialogBuilderHelper {
+
+    public static final int DEFAULT_SINGLE_BUTTON_WIDTH = 150;
+    public static final int DEFAULT_TWO_COL_WIDTH = 170;
+
+    private DialogBuilderHelper() {
+    }
+
+    public static ActionButton button(
+            Component label,
+            @Nullable Component tooltip,
+            int width,
+            DialogActionCallback callback
+    ) {
+        ActionButton.Builder builder = ActionButton.builder(label)
+                .width(width)
+                .action(DialogAction.customClick(
+                        callback,
+                        ClickCallback.Options.builder().uses(1).build()
+                ));
+        if (tooltip != null) {
+            builder.tooltip(tooltip);
+        }
+        return builder.build();
+    }
+
+    public static ActionButton button(Component label, int width, DialogActionCallback callback) {
+        return button(label, null, width, callback);
+    }
+
+    public static ActionButton button(Component label, DialogActionCallback callback) {
+        return button(label, null, DEFAULT_SINGLE_BUTTON_WIDTH, callback);
+    }
+}

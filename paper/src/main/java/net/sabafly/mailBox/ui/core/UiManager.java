@@ -1,0 +1,165 @@
+package net.sabafly.mailBox.ui.core;
+
+import net.kyori.adventure.text.Component;
+import net.sabafly.mailBox.MailBox;
+import net.sabafly.mailBox.service.MailServiceImpl;
+import net.sabafly.mailBox.ui.compose.ComposeDialogScreen;
+import net.sabafly.mailBox.ui.dialog.NoticeDialogScreen;
+import net.sabafly.mailBox.ui.inbox.InboxDialogScreen;
+import net.sabafly.mailBox.ui.inventory.InventoryScreen;
+import net.sabafly.mailBox.ui.template.TemplateListScreen;
+import net.sabafly.mailbox.api.exception.MailException;
+import net.sabafly.mailbox.api.model.MailUser;
+import net.sabafly.mailbox.api.service.MailBoxUI;
+import net.sabafly.mailbox.api.service.TemplateService;
+import net.sabafly.mailbox.api.service.UserService;
+import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.Listener;
+import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryCloseEvent;
+import org.bukkit.event.inventory.InventoryDragEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.plugin.Plugin;
+import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
+
+import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+
+@NullMarked
+public final class UiManager implements Listener, MailBoxUI {
+
+    private final Plugin plugin;
+    private final UserService userService;
+    private final MailServiceImpl mailService;
+    private final TemplateService templateService;
+    private final Map<UUID, ScreenNavigator> navigators = new ConcurrentHashMap<>();
+
+    public UiManager(
+            Plugin plugin,
+            UserService userService,
+            MailServiceImpl mailService,
+            TemplateService templateService
+    ) {
+        this.plugin = Objects.requireNonNull(plugin, "plugin");
+        this.userService = Objects.requireNonNull(userService, "userService");
+        this.mailService = Objects.requireNonNull(mailService, "mailService");
+        this.templateService = Objects.requireNonNull(templateService, "templateService");
+    }
+
+    public void register() {
+        plugin.getServer().getPluginManager().registerEvents(this, plugin);
+    }
+
+    public ScreenNavigator navigator(Player player) {
+        return navigators.computeIfAbsent(player.getUniqueId(), _ -> new ScreenNavigator(player));
+    }
+
+    @Override
+    public void openInbox(Player viewer) {
+        userService.getOrCreatePlayer(viewer)
+                .thenAccept(owner -> openInbox(viewer, owner))
+                .exceptionally(throwable -> {
+                    MailBox.logger().error("Failed to open inbox for {}", viewer.getName(), throwable);
+                    return null;
+                });
+    }
+
+    @Override
+    public void openInbox(Player viewer, MailUser owner) {
+        ScreenNavigator nav = navigator(viewer);
+        nav.openRoot(new InboxDialogScreen(viewer, nav, owner, mailService));
+    }
+
+    @Override
+    public void openCompose(Player viewer, @Nullable MailUser recipient) {
+        ScreenNavigator nav = navigator(viewer);
+        String recipientAddress = recipient != null ? recipient.key().asMinimalString() : "";
+        nav.openRoot(ComposeDialogScreen.forMail(viewer, nav, mailService, userService, recipientAddress));
+    }
+
+    public void openTemplates(Player viewer) {
+        ScreenNavigator nav = navigator(viewer);
+        nav.openRoot(new TemplateListScreen(viewer, nav, templateService, userService));
+    }
+
+    public void openNotice(Player viewer, Component title, Component content) {
+        ScreenNavigator nav = navigator(viewer);
+        nav.push(new NoticeDialogScreen(viewer, nav, title, content));
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onInventoryClick(InventoryClickEvent event) {
+        if (!(event.getWhoClicked() instanceof Player player)) {
+            return;
+        }
+        if (!(event.getInventory().getHolder() instanceof InventoryScreen.Holder holder)) {
+            return;
+        }
+        InventoryScreen screen = holder.screen();
+        if (event.getClickedInventory() == null) {
+            return;
+        }
+        if (event.getClickedInventory().getHolder() == holder) {
+            screen.handleTopClick(event);
+        } else if (event.getView().getBottomInventory() == event.getClickedInventory()) {
+            screen.handleBottomClick(event);
+        }
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onInventoryDrag(InventoryDragEvent event) {
+        if (event.getInventory().getHolder() instanceof InventoryScreen.Holder holder) {
+            holder.screen().handleDrag(event);
+        }
+    }
+
+    @EventHandler
+    public void onInventoryClose(InventoryCloseEvent event) {
+        if (!(event.getPlayer() instanceof Player player)) {
+            return;
+        }
+        if (!(event.getInventory().getHolder() instanceof InventoryScreen.Holder holder)) {
+            return;
+        }
+        InventoryScreen screen = holder.screen();
+        ScreenNavigator nav = navigators.get(player.getUniqueId());
+        if (event.getReason() == InventoryCloseEvent.Reason.DISCONNECT) {
+            screen.onClosedByPlayer(event.getView());
+            if (nav != null) {
+                nav.clearWithoutClosing();
+            }
+            return;
+        }
+        if (screen.consumeNavigating()) {
+            return;
+        }
+        if (nav != null) {
+            nav.onInventoryClosedByPlayer(screen, event.getView());
+        } else {
+            screen.onClosedByPlayer(event.getView());
+        }
+    }
+
+    @EventHandler
+    public void onPlayerQuit(PlayerQuitEvent event) {
+        ScreenNavigator removed = navigators.remove(event.getPlayer().getUniqueId());
+        if (removed != null) {
+            removed.clearWithoutClosing();
+        }
+    }
+
+    public static String describeError(Throwable throwable) {
+        Throwable root = throwable;
+        while (root.getCause() != null && root.getCause() != root) {
+            root = root.getCause();
+        }
+        if (root instanceof MailException mailException) {
+            return mailException.getMessage();
+        }
+        return root.getMessage() != null ? root.getMessage() : root.getClass().getSimpleName();
+    }
+}

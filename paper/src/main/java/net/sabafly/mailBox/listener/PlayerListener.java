@@ -7,18 +7,16 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.plugin.Plugin;
-import org.jetbrains.annotations.NotNull;
+import org.jspecify.annotations.NullMarked;
 
 import static net.sabafly.mailBox.MailBox.database;
 
+@NullMarked
 public class PlayerListener implements Listener {
 
     private Plugin plugin;
 
-    public PlayerListener() {
-    }
-
-    public void register(@NotNull Plugin plugin) {
+    public void register(Plugin plugin) {
         this.plugin = plugin;
         plugin.getServer().getPluginManager().registerEvents(this, plugin);
     }
@@ -32,5 +30,4 @@ public class PlayerListener implements Listener {
             ScheduleManager.checkNotify(player, user, true);
         });
     }
-
 }

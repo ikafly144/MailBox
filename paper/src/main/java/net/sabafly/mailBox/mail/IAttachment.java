@@ -1,61 +1,66 @@
 package net.sabafly.mailBox.mail;
 
 import net.kyori.adventure.text.Component;
+import net.sabafly.mailBox.database.ItemCodec;
 import net.sabafly.mailBox.mail.attachments.CommandAttachment;
 import net.sabafly.mailBox.mail.attachments.ItemAttachment;
 import net.sabafly.mailBox.mail.attachments.MessageAttachment;
 import net.sabafly.mailBox.mail.attachments.VaultValueAttachment;
-import net.sabafly.mailbox.api.mail.attachments.AttachmentContent;
-import net.sabafly.mailbox.api.mail.attachments.MailAttachment;
+import net.sabafly.mailbox.api.attachment.Attachment;
+import net.sabafly.mailbox.api.attachment.AttachmentContent;
+import net.sabafly.mailbox.api.attachment.AttachmentType;
+import net.sabafly.mailbox.api.attachment.CommandContent;
+import net.sabafly.mailbox.api.attachment.ItemContent;
+import net.sabafly.mailbox.api.attachment.MailAttachment;
+import net.sabafly.mailbox.api.attachment.MessageContent;
+import net.sabafly.mailbox.api.attachment.VaultValueContent;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.BundleMeta;
-import org.jetbrains.annotations.NotNull;
-import org.jetbrains.annotations.Nullable;
-import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Function;
 
-public interface IAttachment<T extends IAttachment<T, C>, C extends AttachmentContent<?>> extends Cloneable, MailAttachment<C> {
+@NullMarked
+public interface IAttachment<T extends IAttachment<T, C>, C extends AttachmentContent<?>> extends MailAttachment<C> {
 
-    @NotNull
     UUID getId();
 
-    @NotNull
-    Type getType();
+    AttachmentType getType();
 
-    @NotNull
     Component getName();
 
-    @NotNull
     String getPlainName();
 
-    @NotNull
-    default ItemStack createPreview(@Nullable Function<@NotNull IAttachment<T, C>, @NotNull List<@NotNull Component>> loreSupplier) {
-        ItemStack item = getPreviewItem();
+    default ItemStack createPreview(@Nullable Function<IAttachment<T, C>, List<Component>> loreSupplier) {
+        ItemStack item = getPreviewItem().clone();
         item.editMeta(meta -> {
             meta.itemName(getName());
             if (loreSupplier != null) {
                 meta.lore(loreSupplier.apply(this));
             }
-            if (meta instanceof BundleMeta bundleMeta) bundleMeta.setItems(null);
+            if (meta instanceof BundleMeta bundleMeta) {
+                bundleMeta.setItems(null);
+            }
         });
         return item;
     }
 
-    @NotNull
     ItemStack getPreviewItem();
 
-    void apply(@NotNull Player player);
+    void apply(Player player);
 
-    boolean checkRequirement(@NotNull Player player);
+    boolean checkRequirement(Player player);
 
-    boolean consumeRequirement(@NotNull Player player);
+    boolean consumeRequirement(Player player);
 
     boolean opened();
 
@@ -65,47 +70,155 @@ public interface IAttachment<T extends IAttachment<T, C>, C extends AttachmentCo
 
     void setOpened(boolean opened);
 
-    @Nullable
-    LocalDateTime getReceivedTime();
+    @Nullable LocalDateTime getReceivedTime();
 
-    void setReceivedTime(@NotNull LocalDateTime receivedTime);
+    void setReceivedTime(LocalDateTime receivedTime);
 
     boolean isTemplate();
 
     boolean isExpired();
 
-    @Nullable
     @Override
-    Duration expireDuration();
+    @Nullable Duration expireDuration();
 
     void setExpireDuration(@Nullable Duration expireDuration);
 
     default Optional<LocalDateTime> expireTime() {
-        if (getReceivedTime() == null || expireDuration() == null || isTemplate()) {
+        LocalDateTime receivedTime = getReceivedTime();
+        Duration expireDuration = expireDuration();
+        if (receivedTime == null || expireDuration == null || isTemplate()) {
             return Optional.empty();
         }
-        return Optional.ofNullable(expireDuration()).map(duration -> getReceivedTime().plus(duration));
+        return Optional.of(receivedTime.plus(expireDuration));
     }
 
+    byte[] serialize();
 
-    byte @NotNull [] serialize();
+    default byte[] serialize(ItemCodec codec) {
+        return serialize();
+    }
 
-    static IAttachment<?, ?> deserialize(@NotNull Type type, @NotNull UUID uuid, @NotNull String name, boolean received, byte @NotNull [] data, @NotNull ItemStack previewItem, @Nullable LocalDateTime receivedTime, @Nullable Duration expireTime) {
+    static IAttachment<?, ?> deserialize(
+            AttachmentType type,
+            UUID uuid,
+            String name,
+            boolean received,
+            byte[] data,
+            ItemStack previewItem,
+            @Nullable LocalDateTime receivedTime,
+            @Nullable Duration expireTime
+    ) {
+        return deserialize(type, uuid, name, received, data, previewItem, receivedTime, expireTime, ItemCodec.BUKKIT);
+    }
+
+    static IAttachment<?, ?> deserialize(
+            AttachmentType type,
+            UUID uuid,
+            String name,
+            boolean received,
+            byte[] data,
+            ItemStack previewItem,
+            @Nullable LocalDateTime receivedTime,
+            @Nullable Duration expireTime,
+            ItemCodec codec
+    ) {
         return switch (type) {
-            case ITEM -> ItemAttachment.deserialize(uuid, name, received, data, previewItem, receivedTime, expireTime);
+            case ITEM -> ItemAttachment.deserialize(uuid, name, received, data, previewItem, receivedTime, expireTime, codec);
             case VAULT_VALUE -> VaultValueAttachment.deserialize(uuid, name, received, data, previewItem, receivedTime, expireTime);
             case COMMAND -> CommandAttachment.deserialize(uuid, name, received, data, previewItem, receivedTime, expireTime);
             case MESSAGE -> MessageAttachment.deserialize(uuid, name, received, data, previewItem, receivedTime, expireTime);
         };
     }
 
-    @NotNull
+    static IAttachment<?, ?> fromApi(Attachment<?> attachment) {
+        if (attachment instanceof IAttachment<?, ?> internal) {
+            return internal.create();
+        }
+        return switch (attachment.content()) {
+            case ItemContent itemContent -> new ItemAttachment(
+                    UUID.randomUUID(),
+                    attachment.name(),
+                    false,
+                    attachment.icon(),
+                    LocalDateTime.now(),
+                    attachment.expireDuration(),
+                    itemContent.value()
+            );
+            case CommandContent commandContent -> new CommandAttachment(
+                    attachment.name(),
+                    false,
+                    attachment.icon(),
+                    LocalDateTime.now(),
+                    attachment.expireDuration(),
+                    commandContent.value()
+            );
+            case MessageContent messageContent -> new MessageAttachment(
+                    attachment.name(),
+                    false,
+                    attachment.icon(),
+                    LocalDateTime.now(),
+                    attachment.expireDuration(),
+                    messageContent.value()
+            );
+            case VaultValueContent vaultContent -> new VaultValueAttachment(
+                    attachment.name(),
+                    false,
+                    attachment.icon(),
+                    LocalDateTime.now(),
+                    attachment.expireDuration(),
+                    vaultContent.amount()
+            );
+        };
+    }
+
+    static IAttachment<?, ?> templateFromApi(Attachment<?> attachment) {
+        if (attachment instanceof IAttachment<?, ?> internal) {
+            return internal.createTemplateCopy();
+        }
+        return switch (attachment.content()) {
+            case ItemContent itemContent -> new ItemAttachment(
+                    UUID.randomUUID(),
+                    attachment.name(),
+                    false,
+                    attachment.icon(),
+                    null,
+                    attachment.expireDuration(),
+                    itemContent.value()
+            );
+            case CommandContent commandContent -> new CommandAttachment(
+                    attachment.name(),
+                    false,
+                    attachment.icon(),
+                    null,
+                    attachment.expireDuration(),
+                    commandContent.value()
+            );
+            case MessageContent messageContent -> new MessageAttachment(
+                    attachment.name(),
+                    false,
+                    attachment.icon(),
+                    null,
+                    attachment.expireDuration(),
+                    messageContent.value()
+            );
+            case VaultValueContent vaultContent -> new VaultValueAttachment(
+                    attachment.name(),
+                    false,
+                    attachment.icon(),
+                    null,
+                    attachment.expireDuration(),
+                    vaultContent.amount()
+            );
+        };
+    }
+
     T create(boolean opened);
 
-    @NotNull
     default T create() {
         return create(false);
     }
+
+    T createTemplateCopy();
 
     @Override
     default UUID id() {
@@ -113,31 +226,48 @@ public interface IAttachment<T extends IAttachment<T, C>, C extends AttachmentCo
     }
 
     @Override
-    default boolean isRead() {
-        return opened();
+    default AttachmentType type() {
+        return getType();
     }
 
     @Override
-    default void open(@NonNull Player player) {
-        if (canOpen()) apply(player);
-        setOpened(true);
-    }
-
-    @Override
-    default @NotNull String name() {
+    default String name() {
         return getPlainName();
     }
 
     @Override
-    default @NotNull ItemStack icon() {
-        return getPreviewItem();
+    default Component displayName() {
+        return getName();
     }
 
-    enum Type {
-        ITEM,
-        VAULT_VALUE,
-        COMMAND,
-        MESSAGE
+    @Override
+    default ItemStack icon() {
+        return getPreviewItem().clone();
     }
 
+    @Override
+    default boolean claimed() {
+        return opened();
+    }
+
+    @Override
+    default boolean expired() {
+        return isExpired();
+    }
+
+    @Override
+    default boolean canClaim() {
+        return canOpen();
+    }
+
+    @Override
+    default @Nullable Instant receivedAt() {
+        LocalDateTime time = getReceivedTime();
+        return time == null ? null : time.atZone(ZoneId.systemDefault()).toInstant();
+    }
+
+    @Override
+    default @Nullable Instant expiresAt() {
+        return expireTime().map(t -> t.atZone(ZoneId.systemDefault()).toInstant()).orElse(null);
+    }
 }

@@ -135,3 +135,49 @@ delete-mail-confirm-content: <gray>メール <mail_title> を削除しますか�
 attachment-cannot-open: '<red>添付 <attachment> を開けません。理由: <reason></red>'
 attachment-expired: <red>期限切れ</red>
 attachment-already-received: <red>受取済</red>
+attachment-append-message: <gray>メッセージを追加</gray>
+inbox-summary: '<gray>合計: <white><total></white> | 未読: <yellow><unread></yellow> | ページ: <white><page>/<total_pages></white></gray>'
+inbox-empty: <gray>メールが見つかりませんでした。</gray>
+inbox-search-label: 検索 (件名・本文・差出人)
+inbox-filter-label: 絞り込み
+inbox-filter-all: すべて
+inbox-filter-unread: 未読のみ
+inbox-filter-read: 既読のみ
+inbox-filter-unclaimed: 未受取の添付あり
+inbox-apply-search-button: 検索 / 適用
+inbox-compose-button: メール作成
+inbox-bulk-select-button: 一括選択
+inbox-back-to-browse-button: 通常表示に戻る
+inbox-select-mode-title: <red>一括</red><white>選択</white> (<count> 件選択中) {page}/{total_pages} ページ
+inbox-selection-summary: '<gray>全ページ合計選択数: <yellow><count></yellow> 件</gray>'
+inbox-select-all-page-button: このページを全選択
+inbox-clear-selection-button: 選択をすべて解除
+inbox-bulk-mark-read-button: 選択を既読にする
+inbox-bulk-claim-button: 選択の添付を一括受取
+inbox-bulk-delete-button: 選択を削除
+inbox-bulk-none-selected: <red>1件以上のメールを選択してください。</red>
+inbox-bulk-mark-read-result: <green><count> 件のメールを既読にしました。</green>
+inbox-bulk-claim-result: <green><mails> 件のメールから <claimed> 個の添付を受取りました (スキップ <skipped> 個)。</green>
+inbox-bulk-delete-confirm-title: <red>一括削除の確認</red>
+inbox-bulk-delete-confirm-content: <gray>選択中の <yellow><count></yellow> 件を削除しますか？<br>未受取の添付が残っているメールは保護のため自動的にスキップされます。</gray>
+inbox-bulk-delete-result: <green><deleted> 件を削除しました (未受取添付あり <skipped> 件をスキップ)。</green>
+back-button: 戻る
+back-to-inbox-button: 受信箱に戻る
+claim-all-button: 添付をすべて受取
+claim-attachment-button: '受取: <attachment>'
+reply-button: 返信する
+mark-unread-button: 未読にする
+delete-has-unclaimed-warning: <red>未受取の添付が残っているため削除できません。</red>
+compose-manage-attachments-button: 添付を管理 (<count>件)
+compose-subject-label: 件名
+compose-content-label: 本文
+compose-send-self-error: <red>自分自身にメールを送信することはできません。</red>
+compose-invalid-vault-amount: <red>正の数値を入力してください。</red>
+compose-attachment-limit-error: <red>添付数の上限に達しています。</red>
+compose-message-label: メッセージ
+compose-set-icon-button: アイコン選択 (手持ちからクリック)
+compose-add-attachment-button: 添付を追加
+compose-remove-attachment-button: '削除: <name>'
+compose-set-expiration-button: '期限設定: <name>'
+compose-pick-icon-hint: <gray>自分のインベントリ内のアイテムをクリックしてアイコンに設定してください。</gray>
+ui-error-generic: <red>画面の読み込み中にエラーが発生しました。コンソールを確認してください。</red>

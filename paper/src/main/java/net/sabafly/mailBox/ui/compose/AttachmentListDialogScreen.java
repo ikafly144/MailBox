@@ -1,0 +1,257 @@
+package net.sabafly.mailBox.ui.compose;
+
+import io.papermc.paper.dialog.Dialog;
+import io.papermc.paper.registry.data.dialog.ActionButton;
+import io.papermc.paper.registry.data.dialog.DialogBase;
+import io.papermc.paper.registry.data.dialog.body.DialogBody;
+import io.papermc.paper.registry.data.dialog.type.DialogType;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
+import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
+import net.sabafly.mailBox.MailBox;
+import net.sabafly.mailBox.configuration.Config;
+import net.sabafly.mailBox.configuration.Messages;
+import net.sabafly.mailBox.configuration.type.Duration;
+import net.sabafly.mailBox.mail.IAttachment;
+import net.sabafly.mailBox.mail.attachments.ItemAttachment;
+import net.sabafly.mailBox.mail.attachments.VaultValueAttachment;
+import net.sabafly.mailBox.ui.core.ScreenNavigator;
+import net.sabafly.mailBox.ui.core.UiComponents;
+import net.sabafly.mailBox.ui.dialog.DialogBuilderHelper;
+import net.sabafly.mailBox.ui.dialog.DialogScreen;
+import net.sabafly.mailBox.ui.dialog.TextInputDialogScreen;
+import net.sabafly.mailBox.ui.inventory.ItemPickerScreen;
+import net.sabafly.mailBox.utils.EconomyUtils;
+import org.bukkit.entity.Player;
+import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
+import java.util.regex.Matcher;
+
+import static net.kyori.adventure.text.minimessage.MiniMessage.miniMessage;
+import static net.sabafly.mailBox.MailBox.config;
+import static net.sabafly.mailBox.MailBox.messages;
+
+@SuppressWarnings("UnstableApiUsage")
+@NullMarked
+public class AttachmentListDialogScreen extends DialogScreen {
+
+    private static final int BUTTON_WIDTH = DialogBuilderHelper.DEFAULT_TWO_COL_WIDTH;
+
+    private final List<IAttachment<?, ?>> attachments;
+    private final boolean templateMode;
+    private final Consumer<List<IAttachment<?, ?>>> onSave;
+    private @Nullable Component errorBanner;
+
+    public AttachmentListDialogScreen(
+            Player viewer,
+            ScreenNavigator navigator,
+            List<IAttachment<?, ?>> initialAttachments,
+            boolean templateMode,
+            Consumer<List<IAttachment<?, ?>>> onSave
+    ) {
+        super(viewer, navigator);
+        this.attachments = new ArrayList<>(Objects.requireNonNull(initialAttachments, "initialAttachments"));
+        this.templateMode = templateMode;
+        this.onSave = Objects.requireNonNull(onSave, "onSave");
+    }
+
+    private boolean canAddMore(Config cfg) {
+        return viewer.hasPermission("mailbox.attachment.admin") || attachments.size() < cfg.mail.maxAttachmentCount;
+    }
+
+    private void addAttachment(IAttachment<?, ?> attachment, Config cfg) {
+        if (!templateMode) {
+            attachment.setExpireDuration(cfg.mail.getExpirationDuration());
+        }
+        attachments.add(attachment);
+        errorBanner = null;
+    }
+
+    @Override
+    protected CompletableFuture<Dialog> buildDialog() {
+        Messages msg = messages();
+        Config cfg = config();
+
+        List<DialogBody> body = new ArrayList<>();
+        if (errorBanner != null) {
+            body.add(DialogBody.plainMessage(errorBanner, 320));
+        }
+
+        for (IAttachment<?, ?> attachment : attachments) {
+            List<Component> lore = UiComponents.draftAttachmentLore(attachment, templateMode, msg);
+            Component desc = attachment.getName()
+                    .append(Component.newline())
+                    .append(lore.getFirst());
+            body.add(DialogBody.item(attachment.getPreviewItem())
+                    .description(DialogBody.plainMessage(desc, 260))
+                    .showDecorations(true)
+                    .showTooltip(true)
+                    .build());
+        }
+
+        List<ActionButton> actions = new ArrayList<>();
+
+        if (viewer.hasPermission("mailbox.attachment.item")) {
+            actions.add(DialogBuilderHelper.button(
+                    miniMessage().deserialize(msg.attachmentAppendItem),
+                    BUTTON_WIDTH,
+                    (_, _) -> {
+                        if (!canAddMore(cfg)) {
+                            errorBanner = miniMessage().deserialize(msg.composeAttachmentLimitError);
+                            refresh();
+                            return;
+                        }
+                        navigator.push(ItemPickerScreen.forAttachmentItem(
+                                viewer,
+                                navigator,
+                                miniMessage().deserialize(msg.attachmentAppendItem),
+                                picked -> addAttachment(new ItemAttachment(picked, false, null, java.time.Duration.ZERO), cfg)
+                        ));
+                    }
+            ));
+        }
+
+        if (viewer.hasPermission("mailbox.attachment.vault") && MailBox.isVaultEnabled()) {
+            String currency = EconomyUtils.getEconomy().currencyNamePlural();
+            Component title = miniMessage().deserialize(
+                    msg.attachmentAppendVault.replaceAll("\\{currency}", Matcher.quoteReplacement(currency))
+            );
+            actions.add(DialogBuilderHelper.button(
+                    title,
+                    BUTTON_WIDTH,
+                    (_, _) -> {
+                        if (!canAddMore(cfg)) {
+                            errorBanner = miniMessage().deserialize(msg.composeAttachmentLimitError);
+                            refresh();
+                            return;
+                        }
+                        navigator.push(new TextInputDialogScreen(
+                                viewer,
+                                navigator,
+                                title,
+                                raw -> {
+                                    try {
+                                        double amount = Double.parseDouble(raw);
+                                        if (!Double.isFinite(amount) || amount <= 0) {
+                                            errorBanner = miniMessage().deserialize(msg.composeInvalidVaultAmount);
+                                            return;
+                                        }
+                                        addAttachment(VaultValueAttachment.createNew(amount), cfg);
+                                    } catch (NumberFormatException e) {
+                                        errorBanner = miniMessage().deserialize(msg.composeInvalidVaultAmount);
+                                    }
+                                }
+                        ));
+                    }
+            ));
+        }
+
+        if (viewer.hasPermission("mailbox.attachment.command")) {
+            actions.add(DialogBuilderHelper.button(
+                    miniMessage().deserialize(msg.attachmentAppendCommand),
+                    BUTTON_WIDTH,
+                    (_, _) -> {
+                        if (!canAddMore(cfg)) {
+                            errorBanner = miniMessage().deserialize(msg.composeAttachmentLimitError);
+                            refresh();
+                            return;
+                        }
+                        navigator.push(new CommandAttachmentDialogScreen(
+                                viewer,
+                                navigator,
+                                attachment -> addAttachment(attachment, cfg)
+                        ));
+                    }
+            ));
+        }
+
+        if (viewer.hasPermission("mailbox.attachment.message")) {
+            actions.add(DialogBuilderHelper.button(
+                    miniMessage().deserialize(msg.attachmentAppendMessage),
+                    BUTTON_WIDTH,
+                    (_, _) -> {
+                        if (!canAddMore(cfg)) {
+                            errorBanner = miniMessage().deserialize(msg.composeAttachmentLimitError);
+                            refresh();
+                            return;
+                        }
+                        navigator.push(new MessageAttachmentDialogScreen(
+                                viewer,
+                                navigator,
+                                attachment -> addAttachment(attachment, cfg)
+                        ));
+                    }
+            ));
+        }
+
+        for (int i = 0; i < attachments.size(); i++) {
+            int idx = i;
+            IAttachment<?, ?> att = attachments.get(i);
+            actions.add(DialogBuilderHelper.button(
+                    miniMessage().deserialize(
+                            msg.composeRemoveAttachmentButton,
+                            Placeholder.component("name", att.getName())
+                    ),
+                    BUTTON_WIDTH,
+                    (_, _) -> {
+                        attachments.remove(idx);
+                        refresh();
+                    }
+            ));
+            if (templateMode) {
+                actions.add(DialogBuilderHelper.button(
+                        miniMessage().deserialize(
+                                msg.composeSetExpirationButton,
+                                Placeholder.component("name", att.getName())
+                        ),
+                        BUTTON_WIDTH,
+                        (_, _) -> navigator.push(new TextInputDialogScreen(
+                                viewer,
+                                navigator,
+                                miniMessage().deserialize(msg.setExpiration),
+                                Optional.ofNullable(att.expireDuration())
+                                        .map(d -> Duration.of("%d%s".formatted(
+                                                d.toMinutes() == 0 ? d.toSeconds() : d.toHours() == 0 ? d.toMinutes() : d.toHours(),
+                                                d.toMinutes() == 0 ? "s" : d.toHours() == 0 ? "m" : "h"
+                                        )).value())
+                                        .orElse(null),
+                                false,
+                                30,
+                                raw -> {
+                                    try {
+                                        long sec = Duration.of(raw).seconds();
+                                        att.setExpireDuration(sec <= 0 ? null : java.time.Duration.ofSeconds(sec));
+                                    } catch (Exception e) {
+                                        errorBanner = Component.text(e.getMessage(), NamedTextColor.RED);
+                                    }
+                                }
+                        ))
+                ));
+            }
+        }
+
+        Dialog dialog = Dialog.create(factory -> factory.empty()
+                .base(DialogBase.builder(miniMessage().deserialize(msg.attachmentMenuTitle))
+                        .canCloseWithEscape(false)
+                        .body(body)
+                        .build())
+                .type(DialogType.multiAction(actions)
+                        .columns(2)
+                        .exitAction(DialogBuilderHelper.button(
+                                miniMessage().deserialize(msg.backButton),
+                                (_, _) -> {
+                                    onSave.accept(List.copyOf(attachments));
+                                    navigator.pop();
+                                }
+                        ))
+                        .build()));
+        return CompletableFuture.completedFuture(dialog);
+    }
+}

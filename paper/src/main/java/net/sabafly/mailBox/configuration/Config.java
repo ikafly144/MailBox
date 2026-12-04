@@ -40,7 +40,6 @@ public class Config extends BaseConfig {
                 case H2 -> new H2();
             };
         }
-
     }
 
     public boolean enableGameMenuShortcut = true;
@@ -52,18 +51,21 @@ public class Config extends BaseConfig {
 
     @ConfigSerializable
     public static class MailConfig extends BaseConfig {
+        public static final String DEFAULT_DATE_FORMAT = "yyyy-MM-dd HH:mm:ss";
+
         public int zoneOffset = 0;
-        public String dateFormat = "yyyy-MM-dd HH:mm:ss";
+        public String dateFormat = DEFAULT_DATE_FORMAT;
         public int maxMailCount = 100;
         public int mailPrice = 0;
         public int attachmentPrice = 0;
         @Range(from = 1, to = 27)
         public int maxAttachmentCount = 27;
+        @Range(from = 1, to = 20)
+        public int inboxPageSize = 8;
         public DurationOrDisabled expirationTime = new DurationOrDisabled(Optional.of(Duration.of("7d")));
 
         public @Nullable java.time.Duration getExpirationDuration() {
             return expirationTime.value().map(Duration::seconds).map(java.time.Duration::ofSeconds).orElse(null);
         }
     }
-
 }

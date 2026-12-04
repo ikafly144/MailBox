@@ -1,0 +1,324 @@
+package net.sabafly.mailBox.ui.compose;
+
+import io.papermc.paper.dialog.Dialog;
+import io.papermc.paper.dialog.DialogResponseView;
+import io.papermc.paper.registry.data.dialog.ActionButton;
+import io.papermc.paper.registry.data.dialog.DialogBase;
+import io.papermc.paper.registry.data.dialog.body.DialogBody;
+import io.papermc.paper.registry.data.dialog.input.DialogInput;
+import io.papermc.paper.registry.data.dialog.input.TextDialogInput;
+import io.papermc.paper.registry.data.dialog.type.DialogType;
+import net.kyori.adventure.key.Key;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
+import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
+import net.sabafly.mailBox.MailBox;
+import net.sabafly.mailBox.commands.arguments.MailUserArgumentType;
+import net.sabafly.mailBox.configuration.Config;
+import net.sabafly.mailBox.configuration.Messages;
+import net.sabafly.mailBox.mail.IAttachment;
+import net.sabafly.mailBox.service.MailServiceImpl;
+import net.sabafly.mailBox.ui.core.ScreenNavigator;
+import net.sabafly.mailBox.ui.core.UiComponents;
+import net.sabafly.mailBox.ui.core.UiManager;
+import net.sabafly.mailBox.ui.dialog.DialogBuilderHelper;
+import net.sabafly.mailBox.ui.dialog.DialogScreen;
+import net.sabafly.mailBox.utils.EconomyUtils;
+import net.sabafly.mailBox.utils.ThreadUtils;
+import net.sabafly.mailbox.api.service.TemplateService;
+import net.sabafly.mailbox.api.service.UserService;
+import org.bukkit.entity.Player;
+import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
+
+import static net.kyori.adventure.text.minimessage.MiniMessage.miniMessage;
+import static net.sabafly.mailBox.MailBox.config;
+import static net.sabafly.mailBox.MailBox.messages;
+
+@SuppressWarnings("UnstableApiUsage")
+@NullMarked
+public class ComposeDialogScreen extends DialogScreen {
+
+    private static final int BUTTON_WIDTH = DialogBuilderHelper.DEFAULT_TWO_COL_WIDTH;
+
+    private final @Nullable MailServiceImpl mailService;
+    private final @Nullable UserService userService;
+    private final @Nullable TemplateService templateService;
+    private final ComposeState state;
+
+    private ComposeDialogScreen(
+            Player viewer,
+            ScreenNavigator navigator,
+            @Nullable MailServiceImpl mailService,
+            @Nullable UserService userService,
+            @Nullable TemplateService templateService,
+            ComposeState state
+    ) {
+        super(viewer, navigator);
+        this.mailService = mailService;
+        this.userService = userService;
+        this.templateService = templateService;
+        this.state = Objects.requireNonNull(state, "state");
+    }
+
+    public static ComposeDialogScreen forMail(
+            Player viewer,
+            ScreenNavigator navigator,
+            MailServiceImpl mailService,
+            UserService userService,
+            String recipientAddress
+    ) {
+        return new ComposeDialogScreen(
+                viewer,
+                navigator,
+                Objects.requireNonNull(mailService, "mailService"),
+                Objects.requireNonNull(userService, "userService"),
+                null,
+                new ComposeState(recipientAddress, "", "", List.of(), false)
+        );
+    }
+
+    public static ComposeDialogScreen forReply(
+            Player viewer,
+            ScreenNavigator navigator,
+            MailServiceImpl mailService,
+            UserService userService,
+            String recipientAddress,
+            String subject
+    ) {
+        return new ComposeDialogScreen(
+                viewer,
+                navigator,
+                Objects.requireNonNull(mailService, "mailService"),
+                Objects.requireNonNull(userService, "userService"),
+                null,
+                new ComposeState(recipientAddress, subject, "", List.of(), false)
+        );
+    }
+
+    public static ComposeDialogScreen forTemplate(
+            Player viewer,
+            ScreenNavigator navigator,
+            TemplateService templateService
+    ) {
+        return new ComposeDialogScreen(
+                viewer,
+                navigator,
+                null,
+                null,
+                Objects.requireNonNull(templateService, "templateService"),
+                new ComposeState("", "", "", List.of(), true)
+        );
+    }
+
+    @Override
+    protected CompletableFuture<Dialog> buildDialog() {
+        Messages msg = messages();
+        Config cfg = config();
+
+        Component title = miniMessage().deserialize(state.templateMode() ? msg.createMailTemplate : msg.createMailMenuTitle);
+
+        List<DialogBody> body = new ArrayList<>();
+        if (state.errorMessage() != null) {
+            body.add(DialogBody.plainMessage(state.errorMessage(), 320));
+        }
+
+        if (!state.templateMode() && MailBox.isVaultEnabled() && (cfg.mail.mailPrice > 0 || cfg.mail.attachmentPrice > 0)) {
+            int totalPrice = cfg.mail.mailPrice + state.attachments().size() * cfg.mail.attachmentPrice;
+            String currency = EconomyUtils.getEconomy().currencyNamePlural();
+            body.add(DialogBody.plainMessage(
+                    miniMessage().deserialize(
+                            msg.totalPriceInfo,
+                            Placeholder.parsed("price", String.valueOf(totalPrice)),
+                            Placeholder.parsed("currency", currency)
+                    ),
+                    320
+            ));
+        }
+
+        for (IAttachment<?, ?> attachment : state.attachments()) {
+            List<Component> lore = UiComponents.draftAttachmentLore(attachment, state.templateMode(), msg);
+            Component desc = attachment.getName();
+            if (!lore.isEmpty()) {
+                desc = desc.append(Component.newline()).append(lore.getFirst());
+            }
+            body.add(DialogBody.item(attachment.getPreviewItem())
+                    .description(DialogBody.plainMessage(desc, 260))
+                    .showDecorations(true)
+                    .showTooltip(true)
+                    .build());
+        }
+
+        List<DialogInput> inputs = new ArrayList<>();
+        if (!state.templateMode()) {
+            inputs.add(DialogInput.text("recipient", miniMessage().deserialize(msg.sendMailRecipientInput))
+                    .initial(state.recipientInput())
+                    .maxLength(64)
+                    .width(260)
+                    .build());
+        }
+        inputs.add(DialogInput.text("subject", miniMessage().deserialize(msg.composeSubjectLabel))
+                .initial(state.subject())
+                .maxLength(80)
+                .width(260)
+                .build());
+        inputs.add(DialogInput.text("content", miniMessage().deserialize(msg.composeContentLabel))
+                .initial(state.content())
+                .multiline(TextDialogInput.MultilineOptions.create(null, 80))
+                .maxLength(2000)
+                .width(260)
+                .build());
+
+        List<ActionButton> actions = new ArrayList<>();
+        actions.add(DialogBuilderHelper.button(
+                miniMessage().deserialize(
+                        msg.composeManageAttachmentsButton,
+                        Placeholder.parsed("count", String.valueOf(state.attachments().size()))
+                ),
+                BUTTON_WIDTH,
+                (response, _) -> {
+                    captureInputs(response);
+                    state.setErrorMessage(null);
+                    navigator.push(new AttachmentListDialogScreen(
+                            viewer,
+                            navigator,
+                            state.attachments(),
+                            state.templateMode(),
+                            updated -> {
+                                state.attachments().clear();
+                                state.attachments().addAll(updated);
+                            }
+                    ));
+                }
+        ));
+
+        actions.add(DialogBuilderHelper.button(
+                miniMessage().deserialize(state.templateMode() ? msg.createMailTemplate : msg.send),
+                BUTTON_WIDTH,
+                (response, _) -> {
+                    captureInputs(response);
+                    if (state.templateMode()) {
+                        submitTemplate(msg);
+                    } else {
+                        submitMail(msg);
+                    }
+                }
+        ));
+
+        Dialog dialog = Dialog.create(factory -> factory.empty()
+                .base(DialogBase.builder(title)
+                        .canCloseWithEscape(true)
+                        .body(body)
+                        .inputs(inputs)
+                        .build())
+                .type(DialogType.multiAction(actions)
+                        .columns(2)
+                        .exitAction(DialogBuilderHelper.button(
+                                miniMessage().deserialize(navigator.depth() > 1 ? msg.backButton : msg.cancelButton),
+                                (_, _) -> closeOrPop()
+                        ))
+                        .build()));
+        return CompletableFuture.completedFuture(dialog);
+    }
+
+    private void captureInputs(DialogResponseView response) {
+        if (!state.templateMode()) {
+            state.setRecipientInput(Objects.requireNonNullElse(response.getText("recipient"), "").trim());
+        }
+        state.setSubject(Objects.requireNonNullElse(response.getText("subject"), "").trim());
+        state.setContent(Objects.requireNonNullElse(response.getText("content"), "").trim());
+    }
+
+    private void submitTemplate(Messages msg) {
+        if (state.subject().isBlank() || state.content().isBlank()) {
+            state.setErrorMessage(miniMessage().deserialize(msg.createMailTemplateError));
+            refresh();
+            return;
+        }
+        Objects.requireNonNull(templateService).create(builder -> builder
+                        .subject(state.subject())
+                        .content(state.content())
+                        .attachments(state.attachments()))
+                .whenComplete((_, err) -> {
+                    if (err != null) {
+                        state.setErrorMessage(Component.text(UiManager.describeError(err), NamedTextColor.RED));
+                        refresh();
+                    } else {
+                        ThreadUtils.runSync(viewer, () -> {
+                            viewer.sendMessage(miniMessage().deserialize(msg.createMailTemplateSuccess));
+                            closeOrPop();
+                        });
+                    }
+                });
+    }
+
+    @SuppressWarnings("PatternValidation")
+    private void submitMail(Messages msg) {
+        String recipientRaw = state.recipientInput().toLowerCase(Locale.ROOT);
+        if (recipientRaw.isBlank()) {
+            state.setErrorMessage(miniMessage().deserialize(msg.emptyInputError));
+            refresh();
+            return;
+        }
+        if (!Key.parseable(recipientRaw)) {
+            state.setErrorMessage(miniMessage().deserialize(msg.invalidRecipientError));
+            refresh();
+            return;
+        }
+        if (state.subject().isBlank() || state.content().isBlank()) {
+            state.setErrorMessage(miniMessage().deserialize(msg.createMailError));
+            refresh();
+            return;
+        }
+
+        Key recipientKey = Key.key(recipientRaw);
+        Objects.requireNonNull(userService).findByAddress(recipientKey)
+                .thenCompose(optTarget -> {
+                    if (optTarget.isEmpty()) {
+                        state.setErrorMessage(miniMessage().deserialize(msg.notRegisteredError));
+                        refresh();
+                        return CompletableFuture.completedFuture(null);
+                    }
+                    var target = optTarget.get();
+                    if (viewer.getUniqueId().equals(target.id()) && !viewer.hasPermission("mailbox.admin")) {
+                        state.setErrorMessage(miniMessage().deserialize(msg.composeSendSelfError));
+                        refresh();
+                        return CompletableFuture.completedFuture(null);
+                    }
+                    if (!MailUserArgumentType.checkPermission(viewer, target.key())) {
+                        state.setErrorMessage(miniMessage().deserialize(msg.notRegisteredError));
+                        refresh();
+                        return CompletableFuture.completedFuture(null);
+                    }
+                    return Objects.requireNonNull(mailService).sendFromPlayer(
+                            viewer,
+                            target,
+                            state.subject(),
+                            state.content(),
+                            List.copyOf(state.attachments())
+                    ).thenAccept(_ -> ThreadUtils.runSync(viewer, () -> {
+                        viewer.sendMessage(miniMessage().deserialize(msg.createMailSuccess));
+                        closeOrPop();
+                    }));
+                })
+                .exceptionally(err -> {
+                    state.setErrorMessage(Component.text(UiManager.describeError(err), NamedTextColor.RED));
+                    refresh();
+                    return null;
+                });
+    }
+
+    private void closeOrPop() {
+        if (navigator.depth() > 1) {
+            navigator.pop();
+        } else {
+            navigator.closeAll();
+        }
+    }
+}
