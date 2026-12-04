@@ -1,6 +1,7 @@
 package net.sabafly.mailbox.api;
 
 import net.sabafly.mailbox.api.query.AttachmentFilter;
+import net.sabafly.mailbox.api.query.CodFilter;
 import net.sabafly.mailbox.api.query.MailQuery;
 import net.sabafly.mailbox.api.query.MailSort;
 import net.sabafly.mailbox.api.query.Page;
@@ -19,6 +20,7 @@ class MailQueryTest {
         assertNull(query.searchText());
         assertEquals(ReadFilter.ALL, query.readFilter());
         assertEquals(AttachmentFilter.ALL, query.attachmentFilter());
+        assertEquals(CodFilter.ALL, query.codFilter());
         assertEquals(MailSort.NEWEST_FIRST, query.sort());
         assertEquals(1, query.page());
         assertEquals(MailQuery.DEFAULT_PAGE_SIZE, query.pageSize());
@@ -28,6 +30,7 @@ class MailQueryTest {
     void searchTextIsTrimmedAndBlankBecomesNull() {
         assertNull(MailQuery.builder().searchText("   \t\n  ").build().searchText());
         assertEquals("reward", MailQuery.builder().searchText("  reward  ").build().searchText());
+        assertEquals(CodFilter.PENDING, MailQuery.builder().codFilter(CodFilter.PENDING).build().codFilter());
     }
 
     @Test

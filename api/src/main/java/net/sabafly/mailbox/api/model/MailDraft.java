@@ -2,8 +2,10 @@ package net.sabafly.mailbox.api.model;
 
 import com.google.common.base.Preconditions;
 import net.sabafly.mailbox.api.attachment.Attachment;
+import net.sabafly.mailbox.api.attachment.AttachmentType;
 import org.jspecify.annotations.Nullable;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
@@ -18,8 +20,21 @@ public record MailDraft(
         String subject,
         String content,
         List<Attachment<?>> attachments,
-        boolean parsePlaceholders
+        boolean parsePlaceholders,
+        double codPrice,
+        @Nullable Duration codExpireDuration
 ) {
+
+    public MailDraft(
+            MailUser sender,
+            MailUser receiver,
+            String subject,
+            String content,
+            List<Attachment<?>> attachments,
+            boolean parsePlaceholders
+    ) {
+        this(sender, receiver, subject, content, attachments, parsePlaceholders, 0.0, null);
+    }
 
     public MailDraft {
         Objects.requireNonNull(sender, "sender");
@@ -28,6 +43,19 @@ public record MailDraft(
         Objects.requireNonNull(content, "content");
         Preconditions.checkArgument(!subject.isBlank(), "subject must not be blank");
         attachments = List.copyOf(Objects.requireNonNull(attachments, "attachments"));
+        Preconditions.checkArgument(Double.isFinite(codPrice) && codPrice >= 0.0,
+                "codPrice must be finite and >= 0: " + codPrice);
+        if (codPrice > 0.0) {
+            Preconditions.checkArgument(!attachments.isEmpty(), "COD mail must have at least one attachment");
+            Preconditions.checkArgument(
+                    attachments.stream().noneMatch(a -> a.type() == AttachmentType.VAULT_VALUE),
+                    "COD mail cannot contain Vault currency attachments"
+            );
+        }
+        if (codExpireDuration != null) {
+            Preconditions.checkArgument(!codExpireDuration.isZero() && !codExpireDuration.isNegative(),
+                    "codExpireDuration must be positive: " + codExpireDuration);
+        }
     }
 
     public static Builder builder() {
@@ -41,6 +69,8 @@ public record MailDraft(
         private String content = "";
         private final List<Attachment<?>> attachments = new ArrayList<>();
         private boolean parsePlaceholders = false;
+        private double codPrice = 0.0;
+        private @Nullable Duration codExpireDuration;
 
         private Builder() {
         }
@@ -81,6 +111,16 @@ public record MailDraft(
             return this;
         }
 
+        public Builder codPrice(double codPrice) {
+            this.codPrice = codPrice;
+            return this;
+        }
+
+        public Builder codExpireDuration(@Nullable Duration codExpireDuration) {
+            this.codExpireDuration = codExpireDuration;
+            return this;
+        }
+
         public MailDraft build() {
             return new MailDraft(
                     Objects.requireNonNull(sender, "sender must be set"),
@@ -88,7 +128,9 @@ public record MailDraft(
                     Objects.requireNonNull(subject, "subject must be set"),
                     content,
                     attachments,
-                    parsePlaceholders
+                    parsePlaceholders,
+                    codPrice,
+                    codExpireDuration
             );
         }
     }

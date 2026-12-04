@@ -14,15 +14,28 @@ public record MailQuery(
         AttachmentFilter attachmentFilter,
         MailSort sort,
         int page,
-        int pageSize
+        int pageSize,
+        CodFilter codFilter
 ) {
 
     public static final int DEFAULT_PAGE_SIZE = 10;
+
+    public MailQuery(
+            @Nullable String searchText,
+            ReadFilter readFilter,
+            AttachmentFilter attachmentFilter,
+            MailSort sort,
+            int page,
+            int pageSize
+    ) {
+        this(searchText, readFilter, attachmentFilter, sort, page, pageSize, CodFilter.ALL);
+    }
 
     public MailQuery {
         Objects.requireNonNull(readFilter, "readFilter");
         Objects.requireNonNull(attachmentFilter, "attachmentFilter");
         Objects.requireNonNull(sort, "sort");
+        Objects.requireNonNull(codFilter, "codFilter");
         Preconditions.checkArgument(page >= 1, "page must be >= 1: " + page);
         Preconditions.checkArgument(pageSize >= 1, "pageSize must be >= 1: " + pageSize);
         if (searchText != null) {
@@ -48,6 +61,7 @@ public record MailQuery(
         private MailSort sort = MailSort.NEWEST_FIRST;
         private int page = 1;
         private int pageSize = DEFAULT_PAGE_SIZE;
+        private CodFilter codFilter = CodFilter.ALL;
 
         private Builder() {
         }
@@ -82,8 +96,13 @@ public record MailQuery(
             return this;
         }
 
+        public Builder codFilter(CodFilter codFilter) {
+            this.codFilter = Objects.requireNonNull(codFilter, "codFilter");
+            return this;
+        }
+
         public MailQuery build() {
-            return new MailQuery(searchText, readFilter, attachmentFilter, sort, page, pageSize);
+            return new MailQuery(searchText, readFilter, attachmentFilter, sort, page, pageSize, codFilter);
         }
     }
 }

@@ -39,4 +39,8 @@ public interface MailService {
     CompletableFuture<Boolean> delete(UUID mailId, boolean force);
 
     CompletableFuture<BulkOperationResult> deleteBulk(Collection<UUID> mailIds, boolean skipWithUnclaimedAttachments);
+
+    CompletableFuture<Mail> payCod(Player payer, UUID mailId);
+
+    CompletableFuture<Mail> rejectCod(Player receiver, UUID mailId);
 }

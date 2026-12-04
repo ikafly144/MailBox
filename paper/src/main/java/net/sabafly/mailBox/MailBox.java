@@ -94,7 +94,7 @@ public final class MailBox extends JavaPlugin {
         this.api = new MailBoxApiImpl(userService, mailService, templateService, this.uiManager);
         getServer().getServicesManager().register(MailBoxAPI.class, this.api, this, ServicePriority.Normal);
 
-        this.scheduleManager = new ScheduleManager(this);
+        this.scheduleManager = new ScheduleManager(this, mailService);
         this.scheduleManager.start();
 
         new PlayerListener().register(this);

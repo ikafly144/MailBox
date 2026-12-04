@@ -3,12 +3,15 @@ package net.sabafly.mailBox.ui.template;
 import io.papermc.paper.registry.RegistryAccess;
 import io.papermc.paper.registry.RegistryKey;
 import io.papermc.paper.registry.keys.ItemTypeKeys;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.sabafly.mailBox.mail.MailTemplateImpl;
 import net.sabafly.mailBox.ui.compose.ComposeDialogScreen;
 import net.sabafly.mailBox.ui.core.ScreenNavigator;
 import net.sabafly.mailBox.ui.inventory.InventoryScreen;
 import net.sabafly.mailBox.ui.inventory.SlotRegistry;
 import net.sabafly.mailBox.utils.DateUtils;
+import net.sabafly.mailBox.utils.EconomyUtils;
 import net.sabafly.mailbox.api.model.MailTemplate;
 import net.sabafly.mailbox.api.query.Page;
 import net.sabafly.mailbox.api.service.TemplateService;
@@ -22,6 +25,7 @@ import org.bukkit.inventory.ItemFlag;
 import org.bukkit.inventory.ItemStack;
 import org.jspecify.annotations.NullMarked;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -131,7 +135,7 @@ public class TemplateListScreen extends InventoryScreen {
                 meta.addEnchant(Enchantment.INFINITY, 1, true);
                 meta.addItemFlags(ItemFlag.HIDE_ENCHANTS);
             }
-            meta.lore(msg.mailTemplateLore
+            List<Component> lore = new ArrayList<>(msg.mailTemplateLore
                     .replaceAll("\\{sender}", Matcher.quoteReplacement(mail.sender().name()))
                     .replaceAll("\\{start}", Matcher.quoteReplacement(Optional.ofNullable(mail.startTime()).map(DateUtils::format).orElse(msg.noValue)))
                     .replaceAll("\\{end}", Matcher.quoteReplacement(Optional.ofNullable(mail.endTime()).map(DateUtils::format).orElse(msg.noValue)))
@@ -140,6 +144,13 @@ public class TemplateListScreen extends InventoryScreen {
                     .replaceAll("\\{auto_send}", Matcher.quoteReplacement(mail.autoSend() ? msg.enabled : msg.disabled))
                     .transform(s -> List.of(s.split("\n")))
                     .stream().filter(s -> !s.isBlank()).map(miniMessage()::deserialize).toList());
+            if (mail.codPrice() > 0.0) {
+                lore.add(miniMessage().deserialize(
+                        msg.templateCodLoreLine,
+                        Placeholder.unparsed("price", EconomyUtils.formatSafe(mail.codPrice()))
+                ));
+            }
+            meta.lore(lore);
         });
         return item;
     }

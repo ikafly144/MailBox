@@ -181,3 +181,46 @@ compose-remove-attachment-button: '削除: <name>'
 compose-set-expiration-button: '期限設定: <name>'
 compose-pick-icon-hint: <gray>自分のインベントリ内のアイテムをクリックしてアイコンに設定してください。</gray>
 ui-error-generic: <red>画面の読み込み中にエラーが発生しました。コンソールを確認してください。</red>
+inbox-filter-cod-pending: 代引き（未払い）
+cod-badge-pending: '[代引き: <price>]'
+cod-badge-paid: '[支払済]'
+cod-badge-rejected: '[拒否済]'
+cod-badge-expired: '[期限切]'
+cod-status-pending: <gold>支払い待ち</gold>
+cod-status-paid: <green>支払済</green>
+cod-status-rejected: <gray>受取拒否</gray>
+cod-status-expired: <red>期限切れ</red>
+cod-attachment-locked: <gold>代引き支払い後に受取可能</gold>
+cod-attachment-returned: <gray>差出人へ返送済</gray>
+cod-tooltip-line: '<gold>代引き: <white><price></white> | 状態: <status> | 期限: <white><expires></white></gold>'
+compose-cod-price-label: 代引き金額 (0または空欄 = 無効)
+compose-cod-fee-info: '<gray>代引き送信手数料: <yellow><fee></yellow></gray>'
+compose-cod-tax-info: '<gray>代引き売上税率: <yellow><tax>%</yellow></gray>'
+compose-invalid-cod-price: <red>代引き金額には 0 または正の数値を入力してください。</red>
+compose-cod-price-range-error: <red>代引き金額は <min> ～ <max> の間で指定してください。</red>
+compose-cod-price-min-error: <red>代引き金額は <min> 以上で指定してください。</red>
+compose-cod-requires-attachment-error: <red>代引きメールには1つ以上の添付が必要です。</red>
+compose-cod-vault-attachment-forbidden: <red>代引きメールには通貨添付を同梱できません。</red>
+cod-disabled-error: <red>現在代引きメール機能は無効です。</red>
+cod-detail-banner: '<gold>代引きメール</gold> | 金額: <yellow><price></yellow> | 状態: <status> | 支払期限: <white><expires></white>'
+cod-pay-button: <gold>代金を支払う (<price>)</gold>
+cod-pay-confirm-title: <gold>代引き支払いの確認</gold>
+cod-pay-confirm-content: <gray><yellow><price></yellow> を支払って <white><mail_title></white> の添付を受取可能にしますか？</gray>
+cod-pay-success: <green><price> を支払いました。添付を受け取れます。</green>
+cod-reject-button: <red>受取拒否（返送）</red>
+cod-reject-confirm-title: <red>受取拒否の確認</red>
+cod-reject-confirm-content: <gray><white><mail_title></white> の受取を拒否し、添付を差出人へ返送しますか？</gray>
+cod-reject-success: <yellow>代引きメールの受取を拒否し、差出人へ返送しました。</yellow>
+delete-cod-pending-warning: <red>未払いの代引きメールは、支払うか受取拒否するまで削除できません。</red>
+pending-cod-mail: <gold><count> 件の未払いの代引きメールがあります。</gold>
+cod-payout-mail-subject: '[代引き売上] <subject>'
+cod-payout-mail-content: '<gray><white><buyer></white> が <white><subject></white> の代引きを支払いました。<br>請求額: <yellow><price></yellow> | 手数料: <yellow><tax></yellow> | 入金額: <green><net></green></gray>'
+cod-return-rejected-mail-subject: '[代引き返送] <subject>'
+cod-return-rejected-mail-content: '<gray><white><receiver></white> が代引きメール <white><subject></white> (<yellow><price></yellow>) の受取を拒否しました。<br>添付アイテムを返送します。</gray>'
+cod-return-expired-mail-subject: '[代引き期限切れ返送] <subject>'
+cod-return-expired-mail-content: '<gray><white><receiver></white> 宛の代引きメール <white><subject></white> (<yellow><price></yellow>) が期限切れになりました。<br>添付アイテムを返送します。</gray>'
+template-cod-price: 代引き金額
+set-template-cod-price: 代引き金額を設定 (0 = 無効)
+template-edit-cod-success: テンプレート <template> の代引き金額を <price> に編集しました
+template-cod-vault-forbidden: <red>テンプレートで代引き金額と通貨添付を併用することはできません。</red>
+template-cod-lore-line: '<gray>代引き金額: <gold><price></gold>'

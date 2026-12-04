@@ -15,6 +15,8 @@ import net.sabafly.mailBox.ui.dialog.TextInputDialogScreen;
 import net.sabafly.mailBox.ui.inventory.InventoryScreen;
 import net.sabafly.mailBox.ui.inventory.SlotRegistry;
 import net.sabafly.mailBox.utils.DateUtils;
+import net.sabafly.mailBox.utils.EconomyUtils;
+import net.sabafly.mailbox.api.attachment.AttachmentType;
 import net.sabafly.mailbox.api.model.MailUser;
 import net.sabafly.mailbox.api.service.TemplateService;
 import net.sabafly.mailbox.api.service.UserService;
@@ -186,6 +188,38 @@ public class TemplateEditScreen extends InventoryScreen {
             }
         });
 
+        slots.setItem(6, codPriceItem(), (_, click) -> {
+            if (click.isLeftClick()) {
+                String def = template.codPrice() > 0.0 ? String.valueOf(template.codPrice()) : "0";
+                navigator.push(new TextInputDialogScreen(
+                        viewer,
+                        navigator,
+                        miniMessage().deserialize(msg.setTemplateCodPrice),
+                        def,
+                        false,
+                        32,
+                        value -> {
+                            double parsed;
+                            try {
+                                parsed = Double.parseDouble(value);
+                            } catch (NumberFormatException e) {
+                                throw new IllegalArgumentException(plainText().serialize(miniMessage().deserialize(msg.composeInvalidCodPrice)));
+                            }
+                            if (!Double.isFinite(parsed) || parsed < 0.0) {
+                                throw new IllegalArgumentException(plainText().serialize(miniMessage().deserialize(msg.composeInvalidCodPrice)));
+                            }
+                            if (parsed > 0.0 && template.attachmentsInternal().stream().anyMatch(a -> a.getType() == AttachmentType.VAULT_VALUE)) {
+                                throw new IllegalStateException(plainText().serialize(miniMessage().deserialize(msg.templateCodVaultForbidden)));
+                            }
+                            template.setCodPrice(parsed);
+                        }
+                ));
+            } else if (click.isRightClick()) {
+                template.setCodPrice(0.0);
+                refresh();
+            }
+        });
+
         ItemStack delete = ItemStack.of(Material.BARRIER);
         delete.editMeta(meta -> meta.itemName(miniMessage().deserialize(msg.delete)));
         slots.setItem(8, delete, (_, click) -> {
@@ -269,6 +303,7 @@ public class TemplateEditScreen extends InventoryScreen {
                         navigator,
                         template.attachmentsInternal(),
                         true,
+                        template.codPrice() > 0.0,
                         updated -> {
                             template.setAttachments(updated);
                             templateService.update(template);
@@ -276,6 +311,23 @@ public class TemplateEditScreen extends InventoryScreen {
                 ));
             }
         });
+    }
+
+    private ItemStack codPriceItem() {
+        var msg = messages();
+        ItemStack item = ItemStack.of(Material.GOLD_INGOT);
+        item.editMeta(meta -> {
+            meta.itemName(miniMessage().deserialize(msg.templateCodPrice));
+            String valueDisplay = template.codPrice() > 0.0
+                    ? EconomyUtils.formatSafe(template.codPrice())
+                    : msg.noValue;
+            meta.lore(List.of(
+                    miniMessage().deserialize(msg.leftClickTo.replace("{action}", msg.clickActionSet)),
+                    miniMessage().deserialize(msg.rightClickTo.replace("{action}", msg.clickActionUnset)),
+                    miniMessage().deserialize("<yellow>" + valueDisplay)
+            ));
+        });
+        return item;
     }
 
     private ItemStack permissionItem() {

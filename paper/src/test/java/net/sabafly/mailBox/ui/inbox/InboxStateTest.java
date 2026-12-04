@@ -2,6 +2,7 @@ package net.sabafly.mailBox.ui.inbox;
 
 import net.sabafly.mailBox.mail.SystemMailUser;
 import net.sabafly.mailbox.api.query.AttachmentFilter;
+import net.sabafly.mailbox.api.query.CodFilter;
 import net.sabafly.mailbox.api.query.MailQuery;
 import net.sabafly.mailbox.api.query.ReadFilter;
 import org.junit.jupiter.api.Test;
@@ -28,6 +29,11 @@ class InboxStateTest {
         assertEquals("diamond", query.searchText());
         assertEquals(ReadFilter.ALL, query.readFilter());
         assertEquals(AttachmentFilter.HAS_UNCLAIMED, query.attachmentFilter());
+        assertEquals(CodFilter.ALL, query.codFilter());
+
+        InboxState codState = InboxState.initial(SystemMailUser.SYSTEM_USER, 8)
+                .withSearch("", InboxFilter.COD_PENDING);
+        assertEquals(CodFilter.PENDING, codState.toQuery().codFilter());
     }
 
     @Test

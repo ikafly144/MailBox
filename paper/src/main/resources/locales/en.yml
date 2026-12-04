@@ -181,3 +181,46 @@ compose-remove-attachment-button: 'Remove: <name>'
 compose-set-expiration-button: 'Expiration: <name>'
 compose-pick-icon-hint: <gray>Click an item in your inventory to use it as the icon.</gray>
 ui-error-generic: <red>An error occurred while loading the menu. Check console for details.</red>
+inbox-filter-cod-pending: COD (Unpaid)
+cod-badge-pending: '[COD: <price>]'
+cod-badge-paid: '[COD Paid]'
+cod-badge-rejected: '[COD Rejected]'
+cod-badge-expired: '[COD Expired]'
+cod-status-pending: <gold>Awaiting Payment</gold>
+cod-status-paid: <green>Paid</green>
+cod-status-rejected: <gray>Rejected</gray>
+cod-status-expired: <red>Expired</red>
+cod-attachment-locked: <gold>Pay COD to claim</gold>
+cod-attachment-returned: <gray>Returned to sender</gray>
+cod-tooltip-line: '<gold>COD: <white><price></white> | Status: <status> | Expires: <white><expires></white></gold>'
+compose-cod-price-label: COD Amount (0 or blank = disabled)
+compose-cod-fee-info: '<gray>COD Send Fee: <yellow><fee></yellow></gray>'
+compose-cod-tax-info: '<gray>COD Sales Tax: <yellow><tax>%</yellow></gray>'
+compose-invalid-cod-price: <red>Please enter 0 or a positive number for the COD amount.</red>
+compose-cod-price-range-error: <red>COD amount must be between <min> and <max>.</red>
+compose-cod-price-min-error: <red>COD amount must be at least <min>.</red>
+compose-cod-requires-attachment-error: <red>COD mail requires at least one attachment.</red>
+compose-cod-vault-attachment-forbidden: <red>COD mail cannot contain currency attachments.</red>
+cod-disabled-error: <red>Cash on Delivery is currently disabled.</red>
+cod-detail-banner: '<gold>Cash on Delivery</gold> | Amount: <yellow><price></yellow> | Status: <status> | Deadline: <white><expires></white>'
+cod-pay-button: <gold>Pay COD (<price>)</gold>
+cod-pay-confirm-title: <gold>Confirm COD Payment</gold>
+cod-pay-confirm-content: <gray>Pay <yellow><price></yellow> to unlock attachments in <white><mail_title></white>?</gray>
+cod-pay-success: <green>Paid <price>. Attachments are now available to claim.</green>
+cod-reject-button: <red>Reject & Return</red>
+cod-reject-confirm-title: <red>Confirm COD Rejection</red>
+cod-reject-confirm-content: <gray>Reject <white><mail_title></white> and return all attachments to the sender?</gray>
+cod-reject-success: <yellow>Rejected COD mail and returned attachments to the sender.</yellow>
+delete-cod-pending-warning: <red>Pay or reject this COD mail before deleting it.</red>
+pending-cod-mail: <gold>You have <count> unpaid COD mail(s) awaiting action.</gold>
+cod-payout-mail-subject: '[COD Payout] <subject>'
+cod-payout-mail-content: '<gray>Player <white><buyer></white> paid COD for <white><subject></white>.<br>Price: <yellow><price></yellow> | Tax: <yellow><tax></yellow> | Payout: <green><net></green></gray>'
+cod-return-rejected-mail-subject: '[COD Returned] <subject>'
+cod-return-rejected-mail-content: '<gray>Player <white><receiver></white> rejected your COD mail <white><subject></white> (<yellow><price></yellow>).<br>Attached items have been returned.</gray>'
+cod-return-expired-mail-subject: '[COD Expired] <subject>'
+cod-return-expired-mail-content: '<gray>Your COD mail <white><subject></white> (<yellow><price></yellow>) to <white><receiver></white> expired.<br>Attached items have been returned.</gray>'
+template-cod-price: COD Price
+set-template-cod-price: Set COD Price (0 = disabled)
+template-edit-cod-success: Edited COD price of template <template> to <price>
+template-cod-vault-forbidden: <red>Cannot combine COD price with currency attachments in a template.</red>
+template-cod-lore-line: '<gray>COD Price: <gold><price></gold>'

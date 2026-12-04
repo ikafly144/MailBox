@@ -10,8 +10,11 @@ import net.sabafly.mailBox.MailBox;
 import net.sabafly.mailBox.mail.MailImpl;
 import net.sabafly.mailBox.mail.MailTemplateImpl;
 import net.sabafly.mailBox.mail.PlayerMailUser;
+import net.sabafly.mailBox.service.MailServiceImpl;
 import net.sabafly.mailBox.utils.PlaceholderUtils;
 import net.sabafly.mailBox.utils.ThreadUtils;
+import net.sabafly.mailbox.api.attachment.AttachmentType;
+import net.sabafly.mailbox.api.model.Mail;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.jspecify.annotations.NullMarked;
@@ -23,6 +26,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.SortedSet;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static net.sabafly.mailBox.MailBox.database;
 import static net.sabafly.mailBox.MailBox.messages;
@@ -31,10 +35,14 @@ import static net.sabafly.mailBox.MailBox.messages;
 public class ScheduleManager {
 
     private final MailBox plugin;
+    private final MailServiceImpl mailService;
     private @Nullable ScheduledTask task;
+    private @Nullable ScheduledTask codExpireTask;
+    private final AtomicBoolean processingExpiredCod = new AtomicBoolean(false);
 
-    public ScheduleManager(MailBox plugin) {
+    public ScheduleManager(MailBox plugin, MailServiceImpl mailService) {
         this.plugin = plugin;
+        this.mailService = mailService;
     }
 
     public void start() {
@@ -52,6 +60,15 @@ public class ScheduleManager {
                     for (MailTemplateImpl template : templates) {
                         if (!Optional.ofNullable(template.permission()).map(permission -> player.permissionValue(permission) == TriState.TRUE).orElse(true)) {
                             continue;
+                        }
+                        if (template.codPrice() > 0.0) {
+                            boolean invalidCodTemplate = template.attachmentsInternal().isEmpty()
+                                    || template.attachmentsInternal().stream().anyMatch(a -> a.getType() == AttachmentType.VAULT_VALUE)
+                                    || !MailBox.config().cod.enabled
+                                    || !MailBox.isVaultEnabled();
+                            if (invalidCodTemplate) {
+                                continue;
+                            }
                         }
                         long intervalCount = template.intervalCount();
                         Bukkit.getAsyncScheduler().runNow(plugin, _ -> {
@@ -71,6 +88,19 @@ public class ScheduleManager {
                 });
             });
         }, 0, 1, TimeUnit.SECONDS);
+
+        codExpireTask = Bukkit.getAsyncScheduler().runAtFixedRate(plugin, _ -> {
+            if (!processingExpiredCod.compareAndSet(false, true)) {
+                return;
+            }
+            try {
+                mailService.processExpiredCodMails();
+            } catch (Exception e) {
+                MailBox.logger().error("Failed to process expired COD mails", e);
+            } finally {
+                processingExpiredCod.set(false);
+            }
+        }, 5, 10, TimeUnit.SECONDS);
     }
 
     public static void checkNotify(Player player, PlayerMailUser user, boolean login) {
@@ -78,12 +108,17 @@ public class ScheduleManager {
         try {
             if (login) {
                 SortedSet<MailImpl> mails = database().getAllMails(user, TriState.FALSE);
-                long unreceivedAttachments = database().getAllMails(user, TriState.NOT_SET)
+                SortedSet<MailImpl> allMails = database().getAllMails(user, TriState.NOT_SET);
+                long unreceivedAttachments = allMails
                         .stream()
+                        .filter(Mail::canClaimAttachments)
                         .mapToLong(mail -> mail.attachmentsInternal().stream()
                                 .filter(attachment -> !(attachment.isExpired() || attachment.opened()))
                                 .count())
                         .sum();
+                long pendingCod = allMails.stream()
+                        .filter(Mail::isCodPending)
+                        .count();
                 if (!mails.isEmpty()) {
                     ThreadUtils.runSync(player, () -> {
                         player.sendMessage(PlaceholderUtils.deserialize(player, messages().unreadMail, TagResolver.builder().tag("count", Tag.inserting(Component.text(mails.size()))).build()));
@@ -94,6 +129,13 @@ public class ScheduleManager {
                 if (unreceivedAttachments > 0) {
                     ThreadUtils.runSync(player, () -> {
                         player.sendMessage(PlaceholderUtils.deserialize(player, messages().unreceivedAttachment, TagResolver.builder().tag("count", Tag.inserting(Component.text(unreceivedAttachments))).build()));
+                        player.playSound(Sound.sound().type(org.bukkit.Sound.UI_BUTTON_CLICK).pitch(2).build());
+                    });
+                    notified = true;
+                }
+                if (pendingCod > 0) {
+                    ThreadUtils.runSync(player, () -> {
+                        player.sendMessage(PlaceholderUtils.deserialize(player, messages().pendingCodMail, TagResolver.builder().tag("count", Tag.inserting(Component.text(pendingCod))).build()));
                         player.playSound(Sound.sound().type(org.bukkit.Sound.UI_BUTTON_CLICK).pitch(2).build());
                     });
                     notified = true;
@@ -125,6 +167,10 @@ public class ScheduleManager {
         if (task != null) {
             task.cancel();
             task = null;
+        }
+        if (codExpireTask != null) {
+            codExpireTask.cancel();
+            codExpireTask = null;
         }
     }
 }

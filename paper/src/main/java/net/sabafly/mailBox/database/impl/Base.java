@@ -11,8 +11,10 @@ import net.sabafly.mailBox.mail.MailTemplateImpl;
 import net.sabafly.mailBox.mail.SystemMailUser;
 import net.sabafly.mailbox.api.attachment.AttachmentType;
 import net.sabafly.mailbox.api.exception.MailException;
+import net.sabafly.mailbox.api.model.CodStatus;
 import net.sabafly.mailbox.api.model.MailUser;
 import net.sabafly.mailbox.api.query.AttachmentFilter;
+import net.sabafly.mailbox.api.query.CodFilter;
 import net.sabafly.mailbox.api.query.MailQuery;
 import net.sabafly.mailbox.api.query.ReadFilter;
 import org.apache.commons.dbutils.QueryRunner;
@@ -28,6 +30,7 @@ import java.io.InputStreamReader;
 import java.io.Reader;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
+import java.sql.DatabaseMetaData;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
@@ -72,7 +75,11 @@ public abstract class Base implements Database {
                 title VARCHAR(255) NOT NULL,
                 content TEXT NOT NULL,
                 is_read BOOLEAN NOT NULL,
-                sentTime TIMESTAMP NOT NULL
+                sentTime TIMESTAMP NOT NULL,
+                cod_price DOUBLE NOT NULL DEFAULT 0,
+                cod_status VARCHAR(16) NOT NULL DEFAULT 'NONE',
+                cod_expires_at TIMESTAMP DEFAULT NULL,
+                cod_paid_at TIMESTAMP DEFAULT NULL
             )
             """;
 
@@ -101,7 +108,8 @@ public abstract class Base implements Database {
                 start_time TIMESTAMP,
                 end_time TIMESTAMP,
                 send_interval BIGINT,
-                permission TEXT
+                permission TEXT,
+                cod_price DOUBLE NOT NULL DEFAULT 0
             )
             """;
 
@@ -189,10 +197,34 @@ public abstract class Base implements Database {
             runner.execute(conn, "ALTER TABLE mailbox_users ADD COLUMN IF NOT EXISTS user_data LONGBLOB DEFAULT NULL");
             runner.execute(conn, "ALTER TABLE mailbox_users ADD COLUMN IF NOT EXISTS address TEXT DEFAULT NULL UNIQUE");
 
+            addColumnIfMissing(conn, "mailbox_mails", "cod_price", "DOUBLE NOT NULL DEFAULT 0");
+            addColumnIfMissing(conn, "mailbox_mails", "cod_status", "VARCHAR(16) NOT NULL DEFAULT 'NONE'");
+            addColumnIfMissing(conn, "mailbox_mails", "cod_expires_at", "TIMESTAMP DEFAULT NULL");
+            addColumnIfMissing(conn, "mailbox_mails", "cod_paid_at", "TIMESTAMP DEFAULT NULL");
+            addColumnIfMissing(conn, "mailbox_templates", "cod_price", "DOUBLE NOT NULL DEFAULT 0");
+
             getOrCreateUser(SystemMailUser.SYSTEM_USER);
         } catch (SQLException e) {
             LOGGER.error("Failed to migrate/reload database", e);
             throw MailException.databaseError("Failed to reload database", e);
+        }
+    }
+
+    private void addColumnIfMissing(Connection conn, String tableName, String columnName, String columnDefinition) throws SQLException {
+        DatabaseMetaData meta = conn.getMetaData();
+        boolean exists = false;
+        try (ResultSet rs = meta.getColumns(conn.getCatalog(), conn.getSchema(), "%", "%")) {
+            while (rs.next()) {
+                String tbl = rs.getString("TABLE_NAME");
+                String col = rs.getString("COLUMN_NAME");
+                if (tableName.equalsIgnoreCase(tbl) && columnName.equalsIgnoreCase(col)) {
+                    exists = true;
+                    break;
+                }
+            }
+        }
+        if (!exists) {
+            runner.execute(conn, "ALTER TABLE " + tableName + " ADD COLUMN " + columnName + " " + columnDefinition);
         }
     }
 
@@ -424,6 +456,7 @@ public abstract class Base implements Database {
 
         if (query.attachmentFilter() == AttachmentFilter.HAS_UNCLAIMED) {
             where.append("""
+                     AND m.cod_status IN ('NONE', 'PAID')
                      AND EXISTS (
                         SELECT 1 FROM mailbox_mail_attachments a
                         WHERE a.mail_id = m.id
@@ -440,6 +473,14 @@ public abstract class Base implements Database {
             where.append(" AND NOT EXISTS (SELECT 1 FROM mailbox_mail_attachments a WHERE a.mail_id = m.id)");
         }
 
+        switch (query.codFilter()) {
+            case PENDING -> where.append(" AND m.cod_status = 'PENDING'");
+            case PAID -> where.append(" AND m.cod_status = 'PAID'");
+            case COD_ONLY -> where.append(" AND m.cod_status <> 'NONE'");
+            case NON_COD -> where.append(" AND m.cod_status = 'NONE'");
+            case ALL -> {}
+        }
+
         return new SqlCriteria(where.toString(), params);
     }
 
@@ -448,6 +489,17 @@ public abstract class Base implements Database {
                 .replace("!", "!!")
                 .replace("%", "!%")
                 .replace("_", "!_");
+    }
+
+    private static CodStatus parseCodStatus(@Nullable String raw) {
+        if (raw == null || raw.isBlank()) {
+            return CodStatus.NONE;
+        }
+        try {
+            return CodStatus.valueOf(raw.toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException ignored) {
+            return CodStatus.NONE;
+        }
     }
 
     private List<MailImpl> readMailRows(ResultSet rs, @Nullable MailUser knownReceiver, Map<UUID, MailUser> userCache) throws SQLException {
@@ -465,7 +517,15 @@ public abstract class Base implements Database {
             String content = rs.getString("content");
             boolean isRead = rs.getBoolean("is_read");
             LocalDateTime sentTime = rs.getTimestamp("sentTime").toLocalDateTime();
-            mails.add(new MailImpl(id, sender, receiver, title, content, List.of(), isRead, sentTime));
+            double codPrice = rs.getDouble("cod_price");
+            CodStatus codStatus = parseCodStatus(rs.getString("cod_status"));
+            @Nullable LocalDateTime codExpiresAt = Optional.ofNullable(rs.getTimestamp("cod_expires_at"))
+                    .map(Timestamp::toLocalDateTime)
+                    .orElse(null);
+            @Nullable LocalDateTime codPaidAt = Optional.ofNullable(rs.getTimestamp("cod_paid_at"))
+                    .map(Timestamp::toLocalDateTime)
+                    .orElse(null);
+            mails.add(new MailImpl(id, sender, receiver, title, content, List.of(), isRead, sentTime, codPrice, codStatus, codExpiresAt, codPaidAt));
         }
         return mails;
     }
@@ -542,9 +602,12 @@ public abstract class Base implements Database {
     public void createMail(MailImpl mail) {
         try (Connection conn = getConnection()) {
             runner.execute(conn,
-                    "INSERT INTO mailbox_mails (id, sender, receiver, title, content, is_read, sentTime) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO mailbox_mails (id, sender, receiver, title, content, is_read, sentTime, cod_price, cod_status, cod_expires_at, cod_paid_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     mail.id().toString(), mail.senderIdString(), mail.receiver().id().toString(),
-                    mail.subject(), mail.content(), mail.read(), Timestamp.valueOf(mail.sentTime()));
+                    mail.subject(), mail.content(), mail.read(), Timestamp.valueOf(mail.sentTime()),
+                    mail.codPrice(), mail.codStatus().name(),
+                    Optional.ofNullable(mail.codExpiresTime()).map(Timestamp::valueOf).orElse(null),
+                    Optional.ofNullable(mail.codPaidTime()).map(Timestamp::valueOf).orElse(null));
             for (IAttachment<?, ?> attachment : mail.attachmentsInternal()) {
                 createMailAttachment(mail, attachment);
             }
@@ -559,9 +622,13 @@ public abstract class Base implements Database {
     public void updateMail(MailImpl mail) {
         try (Connection conn = getConnection()) {
             runner.execute(conn,
-                    "UPDATE mailbox_mails SET sender = ?, receiver = ?, title = ?, content = ?, is_read = ?, sentTime = ? WHERE id = ?",
+                    "UPDATE mailbox_mails SET sender = ?, receiver = ?, title = ?, content = ?, is_read = ?, sentTime = ?, cod_price = ?, cod_status = ?, cod_expires_at = ?, cod_paid_at = ? WHERE id = ?",
                     mail.senderIdString(), mail.receiver().id().toString(), mail.subject(), mail.content(),
-                    mail.read(), Timestamp.valueOf(mail.sentTime()), mail.id().toString());
+                    mail.read(), Timestamp.valueOf(mail.sentTime()),
+                    mail.codPrice(), mail.codStatus().name(),
+                    Optional.ofNullable(mail.codExpiresTime()).map(Timestamp::valueOf).orElse(null),
+                    Optional.ofNullable(mail.codPaidTime()).map(Timestamp::valueOf).orElse(null),
+                    mail.id().toString());
             for (IAttachment<?, ?> attachment : mail.attachmentsInternal()) {
                 updateMailAttachment(mail, attachment);
             }
@@ -616,13 +683,14 @@ public abstract class Base implements Database {
     public void createMailTemplate(MailTemplateImpl template) {
         try (Connection conn = getConnection()) {
             runner.execute(conn,
-                    "INSERT INTO mailbox_templates (id, title, content, auto_send, sender, start_time, end_time, send_interval, permission) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO mailbox_templates (id, title, content, auto_send, sender, start_time, end_time, send_interval, permission, cod_price) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     template.id().toString(), template.subject(), template.content(), template.autoSend(),
                     template.sender().id().toString(),
                     Optional.ofNullable(template.startTime()).map(Timestamp::valueOf).orElse(null),
                     Optional.ofNullable(template.endTime()).map(Timestamp::valueOf).orElse(null),
                     template.intervalSeconds(),
-                    template.permission());
+                    template.permission(),
+                    template.codPrice());
             for (IAttachment<?, ?> attachment : template.attachmentsInternal()) {
                 createTemplateAttachment(template, attachment);
             }
@@ -637,13 +705,14 @@ public abstract class Base implements Database {
         try (Connection conn = getConnection()) {
             var old = getTemplateAttachments(template);
             runner.execute(conn,
-                    "UPDATE mailbox_templates SET title = ?, content = ?, auto_send = ?, sender = ?, start_time = ?, end_time = ?, send_interval = ?, permission = ? WHERE id = ?",
+                    "UPDATE mailbox_templates SET title = ?, content = ?, auto_send = ?, sender = ?, start_time = ?, end_time = ?, send_interval = ?, permission = ?, cod_price = ? WHERE id = ?",
                     template.subject(), template.content(), template.autoSend(),
                     template.sender().id().toString(),
                     Optional.ofNullable(template.startTime()).map(Timestamp::valueOf).orElse(null),
                     Optional.ofNullable(template.endTime()).map(Timestamp::valueOf).orElse(null),
                     template.intervalSeconds(),
                     template.permission(),
+                    template.codPrice(),
                     template.id().toString());
             for (IAttachment<?, ?> attachment : template.attachmentsInternal()) {
                 updateTemplateAttachment(template, attachment);
@@ -673,7 +742,8 @@ public abstract class Base implements Database {
         long intervalRaw = rs.getLong("send_interval");
         @Nullable Duration interval = (!rs.wasNull() && intervalRaw > 0) ? Duration.ofSeconds(intervalRaw) : null;
         @Nullable String permission = rs.getString("permission");
-        MailTemplateImpl template = new MailTemplateImpl(id, title, content, List.of(), autoSend, sender, startTime, endTime, interval, permission);
+        double codPrice = rs.getDouble("cod_price");
+        MailTemplateImpl template = new MailTemplateImpl(id, title, content, List.of(), autoSend, sender, startTime, endTime, interval, permission, codPrice);
         template.setAttachments(getTemplateAttachments(template));
         return template;
     }
@@ -1140,6 +1210,60 @@ public abstract class Base implements Database {
         } catch (SQLException e) {
             LOGGER.error("Failed to get user notifications", e);
             throw MailException.databaseError("Failed to get user notifications", e);
+        }
+    }
+
+    @Override
+    public boolean transitionCodStatus(
+            UUID mailId,
+            CodStatus expectedStatus,
+            CodStatus newStatus,
+            @Nullable LocalDateTime paidAt,
+            @Nullable LocalDateTime requireNotExpiredAt
+    ) {
+        try (Connection conn = getConnection()) {
+            @Nullable Timestamp paidTs = Optional.ofNullable(paidAt).map(Timestamp::valueOf).orElse(null);
+            int updated;
+            if (requireNotExpiredAt != null) {
+                updated = runner.execute(conn,
+                        "UPDATE mailbox_mails SET cod_status = ?, cod_paid_at = ? WHERE id = ? AND cod_status = ? AND (cod_expires_at IS NULL OR cod_expires_at > ?)",
+                        newStatus.name(), paidTs, mailId.toString(), expectedStatus.name(), Timestamp.valueOf(requireNotExpiredAt));
+            } else {
+                updated = runner.execute(conn,
+                        "UPDATE mailbox_mails SET cod_status = ?, cod_paid_at = ? WHERE id = ? AND cod_status = ?",
+                        newStatus.name(), paidTs, mailId.toString(), expectedStatus.name());
+            }
+            return updated == 1;
+        } catch (SQLException e) {
+            LOGGER.error("Failed to transition COD status for mail: {}", mailId, e);
+            throw MailException.databaseError("Failed to transition COD status", e);
+        }
+    }
+
+    @Override
+    public void resetMailAttachmentsReceiveTime(UUID mailId, LocalDateTime receiveTime) {
+        try (Connection conn = getConnection()) {
+            runner.execute(conn,
+                    "UPDATE mailbox_mail_attachments SET receive_time = ? WHERE mail_id = ?",
+                    Timestamp.valueOf(receiveTime), mailId.toString());
+        } catch (SQLException e) {
+            LOGGER.error("Failed to reset attachment receive_time for mail: {}", mailId, e);
+            throw MailException.databaseError("Failed to reset attachment receive time", e);
+        }
+    }
+
+    @Override
+    public List<MailImpl> getExpiredPendingCodMails(LocalDateTime now) {
+        try (Connection conn = getConnection()) {
+            List<MailImpl> loaded = runner.query(conn,
+                    "SELECT * FROM mailbox_mails WHERE cod_status = 'PENDING' AND cod_expires_at IS NOT NULL AND cod_expires_at <= ?",
+                    rs -> readMailRows(rs, null, new HashMap<>()),
+                    Timestamp.valueOf(now));
+            attachBatch(loaded);
+            return loaded;
+        } catch (SQLException e) {
+            LOGGER.error("Failed to query expired pending COD mails", e);
+            throw MailException.databaseError("Failed to query expired pending COD mails", e);
         }
     }
 }

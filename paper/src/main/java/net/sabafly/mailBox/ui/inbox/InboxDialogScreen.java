@@ -201,7 +201,7 @@ public class InboxDialogScreen extends DialogScreen {
 
         for (Mail mail : page.items()) {
             actions.add(DialogBuilderHelper.button(
-                    UiComponents.mailButtonLabel(mail, 22),
+                    UiComponents.mailButtonLabel(mail, 22, msg),
                     UiComponents.mailTooltip(mail, msg),
                     BUTTON_WIDTH,
                     (_, _) -> navigator.push(new MailDetailDialogScreen(
@@ -257,7 +257,7 @@ public class InboxDialogScreen extends DialogScreen {
         List<UUID> pageIds = pageMails.stream().map(Mail::id).toList();
         List<DialogInput> inputs = new ArrayList<>();
         for (Mail mail : pageMails) {
-            Component label = UiComponents.mailButtonLabel(mail, 24)
+            Component label = UiComponents.mailButtonLabel(mail, 24, msg)
                     .append(Component.text(" - " + mail.sender().name(), NamedTextColor.GRAY));
             inputs.add(DialogInput.bool(selectionInputKey(mail.id()), label)
                     .initial(currentState.selectedIds().contains(mail.id()))

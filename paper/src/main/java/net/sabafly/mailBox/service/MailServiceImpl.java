@@ -1,20 +1,30 @@
 package net.sabafly.mailBox.service;
 
+import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.kyori.adventure.util.TriState;
 import net.sabafly.mailBox.commands.arguments.MailUserArgumentType;
 import net.sabafly.mailBox.configuration.Config;
+import net.sabafly.mailBox.configuration.Messages;
 import net.sabafly.mailBox.database.Database;
 import net.sabafly.mailBox.mail.IAttachment;
 import net.sabafly.mailBox.mail.MailImpl;
 import net.sabafly.mailBox.mail.PlayerMailUser;
+import net.sabafly.mailBox.mail.SystemMailUser;
+import net.sabafly.mailBox.mail.attachments.ItemAttachment;
+import net.sabafly.mailBox.mail.attachments.VaultValueAttachment;
 import net.sabafly.mailBox.utils.EconomyUtils;
 import net.sabafly.mailBox.utils.PlaceholderUtils;
 import net.sabafly.mailBox.utils.ThreadUtils;
+import net.sabafly.mailbox.api.attachment.AttachmentType;
 import net.sabafly.mailbox.api.event.AttachmentClaimEvent;
+import net.sabafly.mailbox.api.event.MailCodExpireEvent;
+import net.sabafly.mailbox.api.event.MailCodPayEvent;
+import net.sabafly.mailbox.api.event.MailCodRejectEvent;
 import net.sabafly.mailbox.api.event.MailDeleteEvent;
 import net.sabafly.mailbox.api.event.MailReadEvent;
 import net.sabafly.mailbox.api.event.MailSendEvent;
 import net.sabafly.mailbox.api.exception.MailException;
+import net.sabafly.mailbox.api.model.CodStatus;
 import net.sabafly.mailbox.api.model.Mail;
 import net.sabafly.mailbox.api.model.MailDraft;
 import net.sabafly.mailbox.api.model.MailUser;
@@ -32,7 +42,9 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.Cancellable;
 import org.bukkit.event.Event;
 import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
 
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -43,14 +55,65 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
+import static net.kyori.adventure.text.minimessage.MiniMessage.miniMessage;
+import static net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText;
+
 @NullMarked
 public class MailServiceImpl implements MailService {
+
+    public interface EconomyOperations {
+        boolean has(Player player, double amount);
+
+        boolean withdraw(Player player, double amount);
+
+        boolean deposit(Player player, double amount);
+
+        String format(double amount);
+
+        static EconomyOperations vaultDefault() {
+            return new EconomyOperations() {
+                @Override
+                public boolean has(Player player, double amount) {
+                    return EconomyUtils.getEconomy().has(player, amount);
+                }
+
+                @Override
+                public boolean withdraw(Player player, double amount) {
+                    return EconomyUtils.getEconomy().withdrawPlayer(player, amount).transactionSuccess();
+                }
+
+                @Override
+                public boolean deposit(Player player, double amount) {
+                    return EconomyUtils.getEconomy().depositPlayer(player, amount).transactionSuccess();
+                }
+
+                @Override
+                public String format(double amount) {
+                    return EconomyUtils.formatSafe(amount);
+                }
+            };
+        }
+    }
+
+    @FunctionalInterface
+    public interface PayoutAttachmentFactory {
+        IAttachment<?, ?> create(double amount, @Nullable Duration expireDuration);
+
+        static PayoutAttachmentFactory vaultDefault() {
+            return (amount, expireDuration) -> {
+                VaultValueAttachment attachment = VaultValueAttachment.createNew(amount);
+                attachment.setExpireDuration(expireDuration);
+                return attachment;
+            };
+        }
+    }
 
     private final Database database;
     private final AsyncExecutor executor;
@@ -58,6 +121,9 @@ public class MailServiceImpl implements MailService {
     private final BooleanSupplier vaultEnabledSupplier;
     private final Consumer<Event> eventDispatcher;
     private final BiConsumer<Player, Runnable> playerSyncRunner;
+    private final Supplier<Messages> messagesSupplier;
+    private final EconomyOperations economyOperations;
+    private final PayoutAttachmentFactory payoutAttachmentFactory;
 
     public MailServiceImpl(
             Database database,
@@ -87,18 +153,51 @@ public class MailServiceImpl implements MailService {
             Consumer<Event> eventDispatcher,
             BiConsumer<Player, Runnable> playerSyncRunner
     ) {
+        this(
+                database,
+                executor,
+                configSupplier,
+                vaultEnabledSupplier,
+                eventDispatcher,
+                playerSyncRunner,
+                () -> net.sabafly.mailBox.MailBox.tryMessages().orElseGet(Messages::new),
+                EconomyOperations.vaultDefault(),
+                PayoutAttachmentFactory.vaultDefault()
+        );
+    }
+
+    public MailServiceImpl(
+            Database database,
+            AsyncExecutor executor,
+            Supplier<Config> configSupplier,
+            BooleanSupplier vaultEnabledSupplier,
+            Consumer<Event> eventDispatcher,
+            BiConsumer<Player, Runnable> playerSyncRunner,
+            Supplier<Messages> messagesSupplier,
+            EconomyOperations economyOperations,
+            PayoutAttachmentFactory payoutAttachmentFactory
+    ) {
         this.database = Objects.requireNonNull(database, "database");
         this.executor = Objects.requireNonNull(executor, "executor");
         this.configSupplier = Objects.requireNonNull(configSupplier, "configSupplier");
         this.vaultEnabledSupplier = Objects.requireNonNull(vaultEnabledSupplier, "vaultEnabledSupplier");
         this.eventDispatcher = Objects.requireNonNull(eventDispatcher, "eventDispatcher");
         this.playerSyncRunner = Objects.requireNonNull(playerSyncRunner, "playerSyncRunner");
+        this.messagesSupplier = Objects.requireNonNull(messagesSupplier, "messagesSupplier");
+        this.economyOperations = Objects.requireNonNull(economyOperations, "economyOperations");
+        this.payoutAttachmentFactory = Objects.requireNonNull(payoutAttachmentFactory, "payoutAttachmentFactory");
     }
 
     @Override
     public CompletableFuture<Mail> send(MailDraft draft) {
         Objects.requireNonNull(draft, "draft");
         return executor.supplyAsync(() -> {
+            Config cfg = configSupplier.get();
+            boolean isCod = draft.codPrice() > 0.0;
+            if (isCod && (!cfg.cod.enabled || !vaultEnabledSupplier.getAsBoolean())) {
+                throw MailException.codDisabled("Cash on Delivery requires Vault economy and cod.enabled=true");
+            }
+
             MailSendEvent event = new MailSendEvent(draft);
             eventDispatcher.accept(event);
             if (event.isCancelled()) {
@@ -109,7 +208,7 @@ public class MailServiceImpl implements MailService {
             MailUser receiver = database.getOrCreateUser(draft.receiver());
 
             if (!(sender instanceof SystemUser || sender instanceof PluginUser)) {
-                int maxCount = configSupplier.get().mail.maxMailCount;
+                int maxCount = cfg.mail.maxMailCount;
                 if (maxCount > 0 && database.countMails(receiver, TriState.NOT_SET) >= maxCount) {
                     throw MailException.mailboxFull(receiver);
                 }
@@ -126,6 +225,18 @@ public class MailServiceImpl implements MailService {
                     .map(IAttachment::fromApi)
                     .collect(Collectors.toCollection(ArrayList::new));
 
+            LocalDateTime now = LocalDateTime.now();
+            CodStatus codStatus = isCod ? CodStatus.PENDING : CodStatus.NONE;
+            @Nullable LocalDateTime codExpiresAt = null;
+            if (isCod) {
+                Duration expireDuration = draft.codExpireDuration() != null
+                        ? draft.codExpireDuration()
+                        : cfg.cod.getExpirationDuration();
+                if (expireDuration != null) {
+                    codExpiresAt = now.plus(expireDuration);
+                }
+            }
+
             MailImpl mail = new MailImpl(
                     UUID.randomUUID(),
                     sender,
@@ -134,7 +245,11 @@ public class MailServiceImpl implements MailService {
                     content,
                     internalAttachments,
                     false,
-                    LocalDateTime.now()
+                    now,
+                    draft.codPrice(),
+                    codStatus,
+                    codExpiresAt,
+                    null
             );
             database.createMail(mail);
             return mail;
@@ -151,17 +266,56 @@ public class MailServiceImpl implements MailService {
             String plainContent,
             List<IAttachment<?, ?>> attachments
     ) {
+        return sendFromPlayer(sender, receiver, subject, plainContent, attachments, 0.0);
+    }
+
+    /**
+     * Player-initiated mail send with optional Cash on Delivery (COD) price.
+     */
+    public CompletableFuture<Mail> sendFromPlayer(
+            Player sender,
+            MailUser receiver,
+            String subject,
+            String plainContent,
+            List<IAttachment<?, ?>> attachments,
+            double codPrice
+    ) {
         Objects.requireNonNull(sender, "sender");
         Objects.requireNonNull(receiver, "receiver");
         Objects.requireNonNull(subject, "subject");
         Objects.requireNonNull(plainContent, "plainContent");
         Objects.requireNonNull(attachments, "attachments");
 
+        if (!Double.isFinite(codPrice) || codPrice < 0.0) {
+            return CompletableFuture.failedFuture(MailException.codInvalidAmount("COD price must be >= 0"));
+        }
+
         if (!MailUserArgumentType.checkPermission(sender, receiver.key())) {
             return CompletableFuture.failedFuture(MailException.permissionDenied("Cannot send mail to " + receiver.key().asMinimalString()));
         }
 
         Config config = configSupplier.get();
+        boolean isCod = codPrice > 0.0;
+        if (isCod) {
+            if (!config.cod.enabled || !vaultEnabledSupplier.getAsBoolean()) {
+                return CompletableFuture.failedFuture(MailException.codDisabled("Cash on Delivery is disabled"));
+            }
+            if (!sender.hasPermission("mailbox.cod.send")) {
+                return CompletableFuture.failedFuture(MailException.permissionDenied("Missing mailbox.cod.send permission"));
+            }
+            if (codPrice < config.cod.minPrice || (config.cod.maxPrice > 0.0 && codPrice > config.cod.maxPrice)) {
+                return CompletableFuture.failedFuture(MailException.codInvalidAmount(
+                        "COD price must be >= " + config.cod.minPrice
+                                + (config.cod.maxPrice > 0.0 ? " and <= " + config.cod.maxPrice : "")
+                ));
+            }
+            if (attachments.isEmpty()) {
+                return CompletableFuture.failedFuture(MailException.missingRequirements("COD mail requires at least one attachment"));
+            }
+            if (attachments.stream().anyMatch(a -> a.getType() == AttachmentType.VAULT_VALUE)) {
+                return CompletableFuture.failedFuture(MailException.codInvalidAmount("COD mail cannot include currency attachments"));
+            }
+        }
 
         return executor.supplyAsync(() -> {
             PlayerMailUser senderUser = database.getUser(sender.getUniqueId());
@@ -173,7 +327,7 @@ public class MailServiceImpl implements MailService {
             }
             return senderUser;
         }).thenCompose(senderUser -> {
-            CompletableFuture<Void> consumeFuture = new CompletableFuture<>();
+            CompletableFuture<ConsumedSendResources> consumeFuture = new CompletableFuture<>();
             playerSyncRunner.accept(sender, () -> {
                 try {
                     if (!attachments.stream().allMatch(a -> a.checkRequirement(sender))) {
@@ -181,41 +335,81 @@ public class MailServiceImpl implements MailService {
                         return;
                     }
 
-                    int totalPrice = config.mail.mailPrice + attachments.size() * config.mail.attachmentPrice;
+                    double sendFee = (isCod && !sender.hasPermission("mailbox.cod.fee.bypass"))
+                            ? Math.max(0.0, config.cod.sendFee)
+                            : 0.0;
+                    double totalPrice = config.mail.mailPrice
+                            + attachments.size() * config.mail.attachmentPrice
+                            + sendFee;
                     boolean charged = false;
-                    if (totalPrice > 0 && vaultEnabledSupplier.getAsBoolean()) {
-                        var economy = EconomyUtils.getEconomy();
-                        if (!economy.withdrawPlayer(sender, totalPrice).transactionSuccess()) {
-                            consumeFuture.completeExceptionally(MailException.insufficientFunds("Need " + totalPrice));
+                    if (totalPrice > 0.0 && vaultEnabledSupplier.getAsBoolean()) {
+                        if (!economyOperations.withdraw(sender, totalPrice)) {
+                            consumeFuture.completeExceptionally(MailException.insufficientFunds("Need " + economyOperations.format(totalPrice)));
                             return;
                         }
                         charged = true;
                     }
 
-                    if (!attachments.stream().allMatch(a -> a.consumeRequirement(sender))) {
-                        if (charged) {
-                            EconomyUtils.getEconomy().depositPlayer(sender, totalPrice);
+                    List<IAttachment<?, ?>> consumed = new ArrayList<>();
+                    for (IAttachment<?, ?> attachment : attachments) {
+                        if (!attachment.consumeRequirement(sender)) {
+                            rollbackSendResources(sender, charged ? totalPrice : 0.0, consumed);
+                            consumeFuture.completeExceptionally(MailException.missingRequirements("Failed to consume attachment requirements"));
+                            return;
                         }
-                        consumeFuture.completeExceptionally(MailException.missingRequirements("Failed to consume attachment requirements"));
-                        return;
+                        consumed.add(attachment);
                     }
-                    consumeFuture.complete(null);
+                    consumeFuture.complete(new ConsumedSendResources(charged ? totalPrice : 0.0, consumed));
                 } catch (Throwable t) {
                     consumeFuture.completeExceptionally(t);
                 }
             });
 
-            return consumeFuture.thenCompose(_ -> {
+            return consumeFuture.thenCompose(resources -> {
                 MailDraft draft = MailDraft.builder()
                         .sender(senderUser)
                         .receiver(receiver)
                         .subject(subject)
                         .content(MailImpl.escapeMiniMessage(plainContent))
                         .attachments(attachments)
+                        .codPrice(codPrice)
                         .build();
-                return send(draft);
+                CompletableFuture<Mail> result = new CompletableFuture<>();
+                send(draft).whenComplete((mail, err) -> {
+                    if (err == null) {
+                        result.complete(mail);
+                        return;
+                    }
+                    if (resources.chargedAmount() > 0.0 || !resources.consumedAttachments().isEmpty()) {
+                        CompletableFuture<Void> refundFuture = new CompletableFuture<>();
+                        playerSyncRunner.accept(sender, () -> {
+                            try {
+                                rollbackSendResources(sender, resources.chargedAmount(), resources.consumedAttachments());
+                            } finally {
+                                refundFuture.complete(null);
+                            }
+                        });
+                        refundFuture.whenComplete((_, _) -> result.completeExceptionally(unwrapCompletion(err)));
+                    } else {
+                        result.completeExceptionally(unwrapCompletion(err));
+                    }
+                });
+                return result;
             });
         });
+    }
+
+    private void rollbackSendResources(Player sender, double chargedAmount, List<IAttachment<?, ?>> consumed) {
+        if (chargedAmount > 0.0 && vaultEnabledSupplier.getAsBoolean()) {
+            economyOperations.deposit(sender, chargedAmount);
+        }
+        for (IAttachment<?, ?> attachment : consumed) {
+            if (attachment instanceof ItemAttachment itemAttachment) {
+                sender.give(itemAttachment.content().value());
+            } else if (attachment instanceof VaultValueAttachment vaultAttachment && vaultEnabledSupplier.getAsBoolean()) {
+                economyOperations.deposit(sender, vaultAttachment.content().amount());
+            }
+        }
     }
 
     @Override
@@ -302,6 +496,12 @@ public class MailServiceImpl implements MailService {
         return executor.supplyAsync(() -> {
             MailImpl mail = database.getMail(mailId)
                     .orElseThrow(() -> MailException.mailNotFound(mailId));
+            if (mail.isCodPending()) {
+                throw MailException.codPaymentRequired(mailId);
+            }
+            if (!mail.canClaimAttachments()) {
+                throw MailException.codStateInvalid("Attachments cannot be claimed when COD status is " + mail.codStatus());
+            }
             IAttachment<?, ?> attachment = mail.attachmentsInternal().stream()
                     .filter(a -> a.getId().equals(attachmentId))
                     .findFirst()
@@ -354,6 +554,14 @@ public class MailServiceImpl implements MailService {
             int preSkipped = 0;
 
             for (MailImpl mail : mails) {
+                if (!mail.canClaimAttachments()) {
+                    for (IAttachment<?, ?> attachment : mail.attachmentsInternal()) {
+                        if (!attachment.opened()) {
+                            preSkipped++;
+                        }
+                    }
+                    continue;
+                }
                 for (IAttachment<?, ?> attachment : mail.attachmentsInternal()) {
                     if (attachment.opened()) {
                         continue;
@@ -420,6 +628,9 @@ public class MailServiceImpl implements MailService {
         return executor.supplyAsync(() -> {
             MailImpl mail = database.getMail(mailId)
                     .orElseThrow(() -> MailException.mailNotFound(mailId));
+            if (!force && mail.isCodPending()) {
+                throw MailException.codPaymentRequired(mailId);
+            }
             if (!force && mail.hasUnclaimedAttachments()) {
                 throw MailException.attachmentUnclaimable("Mail has unclaimed attachments");
             }
@@ -445,7 +656,7 @@ public class MailServiceImpl implements MailService {
             List<UUID> skippedIds = new ArrayList<>();
 
             for (MailImpl mail : mails) {
-                if (skipWithUnclaimedAttachments && mail.hasUnclaimedAttachments()) {
+                if (skipWithUnclaimedAttachments && (mail.isCodPending() || mail.hasUnclaimedAttachments())) {
                     skippedIds.add(mail.id());
                     continue;
                 }
@@ -465,9 +676,244 @@ public class MailServiceImpl implements MailService {
         });
     }
 
+    @Override
+    public CompletableFuture<Mail> payCod(Player payer, UUID mailId) {
+        Objects.requireNonNull(payer, "payer");
+        Objects.requireNonNull(mailId, "mailId");
+
+        return executor.supplyAsync(() -> {
+            Config cfg = configSupplier.get();
+            if (!cfg.cod.enabled || !vaultEnabledSupplier.getAsBoolean()) {
+                throw MailException.codDisabled("Cash on Delivery requires Vault economy and cod.enabled=true");
+            }
+            MailImpl mail = database.getMail(mailId)
+                    .orElseThrow(() -> MailException.mailNotFound(mailId));
+            if (!mail.receiver().id().equals(payer.getUniqueId())) {
+                throw MailException.permissionDenied("Only the mail receiver can pay COD");
+            }
+            if (mail.codStatus() != CodStatus.PENDING) {
+                throw MailException.codStateInvalid("COD status is " + mail.codStatus());
+            }
+            LocalDateTime now = LocalDateTime.now();
+            if (mail.codExpiresTime() != null && !mail.codExpiresTime().isAfter(now)) {
+                throw MailException.codStateInvalid("COD mail has expired");
+            }
+            double price = mail.codPrice();
+            if (!Double.isFinite(price) || price <= 0.0) {
+                throw MailException.codInvalidAmount("Invalid COD price on mail: " + price);
+            }
+            double clampedTaxRate = Math.max(0.0, Math.min(100.0, cfg.cod.taxRate));
+            double tax = Math.round(price * clampedTaxRate) / 100.0;
+            double netAmount = Math.max(0.0, Math.round((price - tax) * 100.0) / 100.0);
+            return new PreparedCodPayment(mail, price, tax, netAmount, cfg);
+        }).thenCompose(prepared -> {
+            CompletableFuture<Void> withdrawFuture = new CompletableFuture<>();
+            playerSyncRunner.accept(payer, () -> {
+                try {
+                    MailCodPayEvent event = new MailCodPayEvent(
+                            payer, prepared.mail(), prepared.price(), prepared.tax(), prepared.netAmount()
+                    );
+                    eventDispatcher.accept(event);
+                    if (event.isCancelled()) {
+                        withdrawFuture.completeExceptionally(MailException.cancelled("MailCodPayEvent was cancelled"));
+                        return;
+                    }
+                    if (!economyOperations.has(payer, prepared.price()) || !economyOperations.withdraw(payer, prepared.price())) {
+                        withdrawFuture.completeExceptionally(
+                                MailException.insufficientFunds("Need " + economyOperations.format(prepared.price()))
+                        );
+                        return;
+                    }
+                    withdrawFuture.complete(null);
+                } catch (Throwable t) {
+                    withdrawFuture.completeExceptionally(t);
+                }
+            });
+
+            return withdrawFuture.thenCompose(_ -> executor.supplyAsync(() -> {
+                LocalDateTime paidAt = LocalDateTime.now();
+                boolean transitioned = database.transitionCodStatus(
+                        mailId, CodStatus.PENDING, CodStatus.PAID, paidAt, paidAt
+                );
+                if (!transitioned) {
+                    return Optional.<Mail>empty();
+                }
+                database.resetMailAttachmentsReceiveTime(mailId, paidAt);
+                if (prepared.mail().sender() instanceof PlayerUser && prepared.netAmount() > 0.0) {
+                    sendCodPayoutMail(prepared.mail(), payer, prepared.price(), prepared.tax(), prepared.netAmount(), prepared.cfg());
+                }
+                return Optional.<Mail>of(database.getMail(mailId).orElseThrow(() -> MailException.mailNotFound(mailId)));
+            })).thenCompose(optUpdated -> {
+                if (optUpdated.isPresent()) {
+                    return CompletableFuture.completedFuture(optUpdated.get());
+                }
+                CompletableFuture<Void> refundFuture = new CompletableFuture<>();
+                playerSyncRunner.accept(payer, () -> {
+                    try {
+                        economyOperations.deposit(payer, prepared.price());
+                    } finally {
+                        refundFuture.complete(null);
+                    }
+                });
+                return refundFuture.thenCompose(_ -> CompletableFuture.failedFuture(
+                        MailException.codStateInvalid("COD mail is no longer pending or has expired")
+                ));
+            });
+        });
+    }
+
+    @Override
+    public CompletableFuture<Mail> rejectCod(Player receiver, UUID mailId) {
+        Objects.requireNonNull(receiver, "receiver");
+        Objects.requireNonNull(mailId, "mailId");
+
+        return executor.supplyAsync(() -> {
+            MailImpl mail = database.getMail(mailId)
+                    .orElseThrow(() -> MailException.mailNotFound(mailId));
+            if (!mail.receiver().id().equals(receiver.getUniqueId())) {
+                throw MailException.permissionDenied("Only the mail receiver can reject COD");
+            }
+            if (mail.codStatus() != CodStatus.PENDING) {
+                throw MailException.codStateInvalid("COD status is " + mail.codStatus());
+            }
+            return mail;
+        }).thenCompose(mail -> {
+            CompletableFuture<Void> eventFuture = new CompletableFuture<>();
+            playerSyncRunner.accept(receiver, () -> {
+                try {
+                    MailCodRejectEvent event = new MailCodRejectEvent(receiver, mail);
+                    eventDispatcher.accept(event);
+                    if (event.isCancelled()) {
+                        eventFuture.completeExceptionally(MailException.cancelled("MailCodRejectEvent was cancelled"));
+                        return;
+                    }
+                    eventFuture.complete(null);
+                } catch (Throwable t) {
+                    eventFuture.completeExceptionally(t);
+                }
+            });
+
+            return eventFuture.thenCompose(_ -> executor.supplyAsync(() -> {
+                boolean transitioned = database.transitionCodStatus(mailId, CodStatus.PENDING, CodStatus.REJECTED, null, null);
+                if (!transitioned) {
+                    throw MailException.codStateInvalid("COD mail is no longer pending");
+                }
+                if (mail.sender() instanceof PlayerUser) {
+                    sendCodReturnMail(mail, false, configSupplier.get());
+                }
+                return (Mail) database.getMail(mailId).orElseThrow(() -> MailException.mailNotFound(mailId));
+            }));
+        });
+    }
+
+    public int processExpiredCodMails() {
+        List<MailImpl> expiredMails = database.getExpiredPendingCodMails(LocalDateTime.now());
+        if (expiredMails.isEmpty()) {
+            return 0;
+        }
+        Config cfg = configSupplier.get();
+        int processed = 0;
+        for (MailImpl mail : expiredMails) {
+            if (!database.transitionCodStatus(mail.id(), CodStatus.PENDING, CodStatus.EXPIRED, null, null)) {
+                continue;
+            }
+            mail.setCodStatus(CodStatus.EXPIRED);
+            eventDispatcher.accept(new MailCodExpireEvent(mail));
+            if (mail.sender() instanceof PlayerUser) {
+                sendCodReturnMail(mail, true, cfg);
+            }
+            processed++;
+        }
+        return processed;
+    }
+
+    private void sendCodPayoutMail(
+            MailImpl original,
+            Player buyer,
+            double price,
+            double tax,
+            double netAmount,
+            Config cfg
+    ) {
+        Messages msg = messagesSupplier.get();
+        String subject = plainText().serialize(miniMessage().deserialize(
+                msg.codPayoutMailSubject,
+                Placeholder.unparsed("subject", original.subject())
+        ));
+        String content = miniMessage().serialize(miniMessage().deserialize(
+                msg.codPayoutMailContent,
+                Placeholder.unparsed("subject", original.subject()),
+                Placeholder.unparsed("buyer", buyer.getName()),
+                Placeholder.unparsed("price", economyOperations.format(price)),
+                Placeholder.unparsed("tax", economyOperations.format(tax)),
+                Placeholder.unparsed("net", economyOperations.format(netAmount))
+        ));
+        IAttachment<?, ?> payoutAttachment = payoutAttachmentFactory.create(netAmount, cfg.cod.getReturnExpirationDuration());
+        MailUser systemSender = database.getOrCreateUser(SystemMailUser.SYSTEM_USER);
+        MailImpl payoutMail = new MailImpl(
+                UUID.randomUUID(),
+                systemSender,
+                original.sender(),
+                subject,
+                content,
+                List.of(payoutAttachment),
+                false,
+                LocalDateTime.now()
+        );
+        database.createMail(payoutMail);
+    }
+
+    private void sendCodReturnMail(MailImpl original, boolean expired, Config cfg) {
+        Messages msg = messagesSupplier.get();
+        String subjectTemplate = expired ? msg.codReturnExpiredMailSubject : msg.codReturnRejectedMailSubject;
+        String contentTemplate = expired ? msg.codReturnExpiredMailContent : msg.codReturnRejectedMailContent;
+        String subject = plainText().serialize(miniMessage().deserialize(
+                subjectTemplate,
+                Placeholder.unparsed("subject", original.subject())
+        ));
+        String content = miniMessage().serialize(miniMessage().deserialize(
+                contentTemplate,
+                Placeholder.unparsed("subject", original.subject()),
+                Placeholder.unparsed("receiver", original.receiver().name()),
+                Placeholder.unparsed("price", economyOperations.format(original.codPrice()))
+        ));
+        @Nullable Duration returnExpiration = cfg.cod.getReturnExpirationDuration();
+        List<IAttachment<?, ?>> returnedAttachments = original.attachmentsInternal().stream()
+                .map(att -> {
+                    IAttachment<?, ?> cloned = att.create(false);
+                    cloned.setExpireDuration(returnExpiration);
+                    return cloned;
+                })
+                .collect(Collectors.toCollection(ArrayList::new));
+        MailUser systemSender = database.getOrCreateUser(SystemMailUser.SYSTEM_USER);
+        MailImpl returnMail = new MailImpl(
+                UUID.randomUUID(),
+                systemSender,
+                original.sender(),
+                subject,
+                content,
+                returnedAttachments,
+                false,
+                LocalDateTime.now()
+        );
+        database.createMail(returnMail);
+    }
+
+    private static Throwable unwrapCompletion(Throwable throwable) {
+        return throwable instanceof CompletionException ce && ce.getCause() != null
+                ? ce.getCause()
+                : throwable;
+    }
+
     public CompletableFuture<Void> clearNotifications(MailUser owner) {
         Objects.requireNonNull(owner, "owner");
         return executor.runAsync(() -> database.deleteAllUserNotification(owner));
+    }
+
+    private record ConsumedSendResources(double chargedAmount, List<IAttachment<?, ?>> consumedAttachments) {
+    }
+
+    private record PreparedCodPayment(MailImpl mail, double price, double tax, double netAmount, Config cfg) {
     }
 
     private record MailAttachmentPair(MailImpl mail, IAttachment<?, ?> attachment) {

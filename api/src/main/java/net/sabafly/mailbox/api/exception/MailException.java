@@ -27,7 +27,11 @@ public class MailException extends RuntimeException {
         MISSING_REQUIREMENTS,
         PERMISSION_DENIED,
         CANCELLED,
-        DATABASE_ERROR
+        DATABASE_ERROR,
+        COD_DISABLED,
+        COD_INVALID_AMOUNT,
+        COD_PAYMENT_REQUIRED,
+        COD_STATE_INVALID
     }
 
     private final ErrorCode errorCode;
@@ -96,5 +100,21 @@ public class MailException extends RuntimeException {
 
     public static MailException databaseError(String detail, @Nullable Throwable cause) {
         return new MailException(ErrorCode.DATABASE_ERROR, detail, cause);
+    }
+
+    public static MailException codDisabled(String detail) {
+        return new MailException(ErrorCode.COD_DISABLED, "COD is disabled: " + detail);
+    }
+
+    public static MailException codInvalidAmount(String detail) {
+        return new MailException(ErrorCode.COD_INVALID_AMOUNT, "Invalid COD amount: " + detail);
+    }
+
+    public static MailException codPaymentRequired(UUID mailId) {
+        return new MailException(ErrorCode.COD_PAYMENT_REQUIRED, "COD payment required for mail: " + mailId);
+    }
+
+    public static MailException codStateInvalid(String detail) {
+        return new MailException(ErrorCode.COD_STATE_INVALID, "Invalid COD state: " + detail);
     }
 }

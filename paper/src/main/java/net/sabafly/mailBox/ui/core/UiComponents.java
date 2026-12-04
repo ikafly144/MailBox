@@ -3,11 +3,14 @@ package net.sabafly.mailBox.ui.core;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
+import net.sabafly.mailBox.MailBox;
 import net.sabafly.mailBox.configuration.Config;
 import net.sabafly.mailBox.configuration.Messages;
 import net.sabafly.mailBox.mail.IAttachment;
 import net.sabafly.mailBox.utils.DateUtils;
+import net.sabafly.mailBox.utils.EconomyUtils;
 import net.sabafly.mailbox.api.attachment.MailAttachment;
+import net.sabafly.mailbox.api.model.CodStatus;
 import net.sabafly.mailbox.api.model.Mail;
 import net.sabafly.mailbox.api.model.MailUser;
 import org.apache.commons.lang3.time.DurationFormatUtils;
@@ -67,6 +70,10 @@ public final class UiComponents {
     }
 
     public static Component mailButtonLabel(Mail mail, int maxSubjectChars) {
+        return mailButtonLabel(mail, maxSubjectChars, null);
+    }
+
+    public static Component mailButtonLabel(Mail mail, int maxSubjectChars, @Nullable Messages messages) {
         Component prefix = mail.read()
                 ? Component.text("○ ", NamedTextColor.GRAY)
                 : Component.text("● ", NamedTextColor.GREEN);
@@ -74,6 +81,25 @@ public final class UiComponents {
                 truncate(mail.subject(), maxSubjectChars),
                 mail.read() ? NamedTextColor.WHITE : NamedTextColor.YELLOW
         );
+        if (mail.isCodPending()) {
+            String formattedPrice = EconomyUtils.formatSafe(mail.codPrice());
+            Component badge = messages != null
+                    ? miniMessage().deserialize(messages.codBadgePending, Placeholder.unparsed("price", formattedPrice))
+                    : Component.text("[COD: " + formattedPrice + "]");
+            return prefix.append(subject).appendSpace().append(badge.colorIfAbsent(NamedTextColor.GOLD));
+        }
+        if (mail.codStatus() == CodStatus.REJECTED) {
+            Component badge = messages != null
+                    ? miniMessage().deserialize(messages.codBadgeRejected)
+                    : Component.text("[COD Rejected]");
+            return prefix.append(subject).appendSpace().append(badge.colorIfAbsent(NamedTextColor.GRAY));
+        }
+        if (mail.codStatus() == CodStatus.EXPIRED) {
+            Component badge = messages != null
+                    ? miniMessage().deserialize(messages.codBadgeExpired)
+                    : Component.text("[COD Expired]");
+            return prefix.append(subject).appendSpace().append(badge.colorIfAbsent(NamedTextColor.GRAY));
+        }
         long unclaimed = mail.unclaimedAttachmentCount();
         if (unclaimed > 0) {
             return prefix.append(subject)
@@ -97,16 +123,70 @@ public final class UiComponents {
                         .replace("{attachments}", mail.attachments().size() + " (" + messages.unreceived + " " + mail.unclaimedAttachmentCount() + ")")
                         .replace("{read}", mail.read() ? messages.read : messages.unread)
         ));
+        if (mail.isCod()) {
+            String datePattern = MailBox.tryConfig()
+                    .map(c -> c.mail.dateFormat)
+                    .orElse(Config.MailConfig.DEFAULT_DATE_FORMAT);
+            lines.add(miniMessage().deserialize(
+                    messages.codTooltipLine,
+                    Placeholder.unparsed("price", EconomyUtils.formatSafe(mail.codPrice())),
+                    Placeholder.component("status", codStatusComponent(mail.codStatus(), messages)),
+                    Placeholder.unparsed("expires", formatInstant(mail.codExpiresAt(), datePattern, messages))
+            ));
+        }
         if (!bodyPreview.isEmpty()) {
             lines.add(Component.text(bodyPreview, NamedTextColor.GRAY));
         }
         return Component.join(net.kyori.adventure.text.JoinConfiguration.separator(Component.newline()), lines);
     }
 
+    public static Component codStatusComponent(CodStatus status, Messages messages) {
+        return switch (status) {
+            case PENDING -> miniMessage().deserialize(messages.codStatusPending);
+            case PAID -> miniMessage().deserialize(messages.codStatusPaid);
+            case REJECTED -> miniMessage().deserialize(messages.codStatusRejected);
+            case EXPIRED -> miniMessage().deserialize(messages.codStatusExpired);
+            case NONE -> Component.empty();
+        };
+    }
+
+    public static Component codBanner(Mail mail, Config config, Messages messages) {
+        return miniMessage().deserialize(
+                messages.codDetailBanner,
+                Placeholder.unparsed("price", EconomyUtils.formatSafe(mail.codPrice())),
+                Placeholder.component("status", codStatusComponent(mail.codStatus(), messages)),
+                Placeholder.unparsed("expires", formatInstant(mail.codExpiresAt(), config.mail.dateFormat, messages))
+        );
+    }
+
+    private static String formatInstant(@Nullable Instant instant, String dateFormat, Messages messages) {
+        if (instant == null) {
+            return plainText().serialize(miniMessage().deserialize(messages.expiresNever));
+        }
+        return LocalDateTime.ofInstant(instant, ZoneId.systemDefault())
+                .format(DateTimeFormatter.ofPattern(dateFormat));
+    }
+
     public static Component attachmentDescription(MailAttachment<?> attachment, Config config, Messages messages) {
-        String status = attachment.claimed()
-                ? messages.received
-                : attachment.expired() ? messages.expired : messages.notReceived;
+        return attachmentDescription(attachment, config, messages, CodStatus.NONE);
+    }
+
+    public static Component attachmentDescription(
+            MailAttachment<?> attachment,
+            Config config,
+            Messages messages,
+            CodStatus codStatus
+    ) {
+        String status;
+        if (codStatus == CodStatus.PENDING) {
+            status = messages.codAttachmentLocked;
+        } else if (codStatus == CodStatus.REJECTED || codStatus == CodStatus.EXPIRED) {
+            status = messages.codAttachmentReturned;
+        } else {
+            status = attachment.claimed()
+                    ? messages.received
+                    : attachment.expired() ? messages.expired : messages.notReceived;
+        }
         Instant expiresAt = attachment.expiresAt();
         String expiresStr = expiresAt != null
                 ? LocalDateTime.ofInstant(expiresAt, ZoneId.systemDefault())

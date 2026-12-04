@@ -182,3 +182,46 @@ compose-remove-attachment-button: '移除: <name>'
 compose-set-expiration-button: '设置过期时间: <name>'
 compose-pick-icon-hint: <gray>点击背包中的物品将其设为图标。</gray>
 ui-error-generic: <red>加载界面时出错，请检查控制台日志。</red>
+inbox-filter-cod-pending: 货到付款 (未支付)
+cod-badge-pending: '[代收: <price>]'
+cod-badge-paid: '[已支付]'
+cod-badge-rejected: '[已拒收]'
+cod-badge-expired: '[已过期]'
+cod-status-pending: <gold>待支付</gold>
+cod-status-paid: <green>已支付</green>
+cod-status-rejected: <gray>已拒收</gray>
+cod-status-expired: <red>已过期</red>
+cod-attachment-locked: <gold>支付货款后可领取</gold>
+cod-attachment-returned: <gray>已退回发件人</gray>
+cod-tooltip-line: '<gold>货到付款: <white><price></white> | 状态: <status> | 期限: <white><expires></white></gold>'
+compose-cod-price-label: 货到付款金额 (0或留空 = 禁用)
+compose-cod-fee-info: '<gray>货到付款寄送费: <yellow><fee></yellow></gray>'
+compose-cod-tax-info: '<gray>货到付款税率: <yellow><tax>%</yellow></gray>'
+compose-invalid-cod-price: <red>货到付款金额请输入 0 或正数。</red>
+compose-cod-price-range-error: <red>货到付款金额必须在 <min> 到 <max> 之间。</red>
+compose-cod-price-min-error: <red>货到付款金额至少需要 <min>。</red>
+compose-cod-requires-attachment-error: <red>货到付款邮件必须至少包含一个附件。</red>
+compose-cod-vault-attachment-forbidden: <red>货到付款邮件不能包含货币附件。</red>
+cod-disabled-error: <red>货到付款功能当前已禁用。</red>
+cod-detail-banner: '<gold>货到付款</gold> | 金额: <yellow><price></yellow> | 状态: <status> | 期限: <white><expires></white>'
+cod-pay-button: <gold>支付货款 (<price>)</gold>
+cod-pay-confirm-title: <gold>确认支付货款</gold>
+cod-pay-confirm-content: <gray>支付 <yellow><price></yellow> 以解锁 <white><mail_title></white> 中的附件吗？</gray>
+cod-pay-success: <green>已支付 <price>，现在可以领取附件了。</green>
+cod-reject-button: <red>拒收并退回</red>
+cod-reject-confirm-title: <red>确认拒收</red>
+cod-reject-confirm-content: <gray>确定拒收 <white><mail_title></white> 并将附件退回给发件人吗？</gray>
+cod-reject-success: <yellow>已拒收货到付款邮件并将附件退回给发件人。</yellow>
+delete-cod-pending-warning: <red>请先支付或拒收此货到付款邮件后再删除。</red>
+pending-cod-mail: <gold>你有 <count> 封未支付的货到付款邮件。</gold>
+cod-payout-mail-subject: '[货款到账] <subject>'
+cod-payout-mail-content: '<gray>玩家 <white><buyer></white> 支付了 <white><subject></white> 的货款。<br>金额: <yellow><price></yellow> | 税费: <yellow><tax></yellow> | 实收: <green><net></green></gray>'
+cod-return-rejected-mail-subject: '[货到付款退回] <subject>'
+cod-return-rejected-mail-content: '<gray>玩家 <white><receiver></white> 拒收了你的货到付款邮件 <white><subject></white> (<yellow><price></yellow>)。<br>附件物品已退回。</gray>'
+cod-return-expired-mail-subject: '[货到付款过期退回] <subject>'
+cod-return-expired-mail-content: '<gray>你发给 <white><receiver></white> 的货到付款邮件 <white><subject></white> (<yellow><price></yellow>) 已过期。<br>附件物品已退回。</gray>'
+template-cod-price: 货到付款金额
+set-template-cod-price: 设置货到付款金额 (0 = 禁用)
+template-edit-cod-success: 已将模板 <template> 的货到付款金额编辑为 <price>
+template-cod-vault-forbidden: <red>模板中不能同时设置货到付款金额和货币附件。</red>
+template-cod-lore-line: '<gray>货到付款金额: <gold><price></gold>'

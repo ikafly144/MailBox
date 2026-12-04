@@ -5,6 +5,7 @@ import net.kyori.adventure.util.TriState;
 import net.sabafly.mailBox.mail.IAttachment;
 import net.sabafly.mailBox.mail.MailImpl;
 import net.sabafly.mailBox.mail.MailTemplateImpl;
+import net.sabafly.mailbox.api.model.CodStatus;
 import net.sabafly.mailbox.api.model.MailUser;
 import net.sabafly.mailbox.api.query.MailQuery;
 import org.apache.commons.lang3.tuple.Pair;
@@ -139,4 +140,16 @@ public interface Database {
     void deleteAllUserNotification(MailUser user);
 
     List<MailImpl> getAllUserNotification(MailUser user);
+
+    boolean transitionCodStatus(
+            UUID mailId,
+            CodStatus expectedStatus,
+            CodStatus newStatus,
+            @Nullable LocalDateTime paidAt,
+            @Nullable LocalDateTime requireNotExpiredAt
+    );
+
+    void resetMailAttachmentsReceiveTime(UUID mailId, LocalDateTime receiveTime);
+
+    List<MailImpl> getExpiredPendingCodMails(LocalDateTime now);
 }

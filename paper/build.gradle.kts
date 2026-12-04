@@ -92,6 +92,7 @@ paper {
                 "mailbox.attachment.message" to true,
                 "mailbox.inbox.other" to true,
                 "mailbox.inbox.others" to true,
+                "mailbox.cod.fee.bypass" to true,
                 "mailbox.mailto.namespace.*" to true
             )
         }
@@ -103,6 +104,7 @@ paper {
                 "mailbox.send" to true,
                 "mailbox.attachment.item" to true,
                 "mailbox.attachment.vault" to true,
+                "mailbox.cod.send" to true,
                 "mailbox.mailto.namespace.minecraft" to true
             )
         }

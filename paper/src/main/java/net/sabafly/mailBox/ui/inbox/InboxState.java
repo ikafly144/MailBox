@@ -82,6 +82,7 @@ public record InboxState(
                 .searchText(searchText)
                 .readFilter(filter.readFilter())
                 .attachmentFilter(filter.attachmentFilter())
+                .codFilter(filter.codFilter())
                 .sort(sort)
                 .page(page)
                 .pageSize(pageSize)

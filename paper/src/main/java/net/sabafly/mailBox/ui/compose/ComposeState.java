@@ -15,6 +15,7 @@ public final class ComposeState {
     private String recipientInput;
     private String subject;
     private String content;
+    private String codPriceInput;
     private final List<IAttachment<?, ?>> attachments;
     private final boolean templateMode;
     private @Nullable Component errorMessage;
@@ -29,6 +30,7 @@ public final class ComposeState {
         this.recipientInput = Objects.requireNonNullElse(recipientInput, "");
         this.subject = Objects.requireNonNullElse(subject, "");
         this.content = Objects.requireNonNullElse(content, "");
+        this.codPriceInput = "";
         this.attachments = new ArrayList<>(Objects.requireNonNull(attachments, "attachments"));
         this.templateMode = templateMode;
     }
@@ -55,6 +57,14 @@ public final class ComposeState {
 
     public void setContent(String content) {
         this.content = Objects.requireNonNullElse(content, "");
+    }
+
+    public String codPriceInput() {
+        return codPriceInput;
+    }
+
+    public void setCodPriceInput(String codPriceInput) {
+        this.codPriceInput = Objects.requireNonNullElse(codPriceInput, "");
     }
 
     public List<IAttachment<?, ?>> attachments() {

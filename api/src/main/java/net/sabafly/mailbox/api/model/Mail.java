@@ -1,6 +1,7 @@
 package net.sabafly.mailbox.api.model;
 
 import net.sabafly.mailbox.api.attachment.MailAttachment;
+import org.jspecify.annotations.Nullable;
 
 import java.time.Instant;
 import java.util.List;
@@ -27,17 +28,52 @@ public interface Mail {
 
     List<MailAttachment<?>> attachments();
 
+    default double codPrice() {
+        return 0.0;
+    }
+
+    default CodStatus codStatus() {
+        return CodStatus.NONE;
+    }
+
+    default @Nullable Instant codExpiresAt() {
+        return null;
+    }
+
+    default @Nullable Instant codPaidAt() {
+        return null;
+    }
+
+    default boolean isCod() {
+        return codStatus() != CodStatus.NONE;
+    }
+
+    default boolean isCodPending() {
+        return codStatus() == CodStatus.PENDING;
+    }
+
+    default boolean canClaimAttachments() {
+        CodStatus status = codStatus();
+        return status == CodStatus.NONE || status == CodStatus.PAID;
+    }
+
     /**
-     * @return {@code true} if at least one attachment has not been claimed and is not expired
+     * @return {@code true} if attachments can currently be claimed and at least one is unclaimed and unexpired
      */
     default boolean hasUnclaimedAttachments() {
+        if (!canClaimAttachments()) {
+            return false;
+        }
         return attachments().stream().anyMatch(attachment -> !attachment.claimed() && !attachment.expired());
     }
 
     /**
-     * @return count of attachments that have not been claimed and are not expired
+     * @return count of attachments that can currently be claimed and are unclaimed and unexpired
      */
     default long unclaimedAttachmentCount() {
+        if (!canClaimAttachments()) {
+            return 0L;
+        }
         return attachments().stream().filter(attachment -> !attachment.claimed() && !attachment.expired()).count();
     }
 }

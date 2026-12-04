@@ -32,4 +32,8 @@ public interface MailTemplate {
     @Nullable Duration interval();
 
     @Nullable String permission();
+
+    default double codPrice() {
+        return 0.0;
+    }
 }

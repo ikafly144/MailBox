@@ -7,8 +7,10 @@ import net.sabafly.mailBox.mail.PluginMailUser;
 import net.sabafly.mailBox.mail.SystemMailUser;
 import net.sabafly.mailBox.mail.attachments.CommandAttachment;
 import net.sabafly.mailBox.mail.attachments.ItemAttachment;
+import net.sabafly.mailbox.api.model.CodStatus;
 import net.sabafly.mailbox.api.model.MailUser;
 import net.sabafly.mailbox.api.query.AttachmentFilter;
+import net.sabafly.mailbox.api.query.CodFilter;
 import net.sabafly.mailbox.api.query.MailQuery;
 import net.sabafly.mailbox.api.query.MailSort;
 import net.sabafly.mailbox.api.query.ReadFilter;
@@ -163,5 +165,81 @@ class DatabaseQueryTest {
         int deleted = database.deleteMails(List.of(oldestRead.id(), middleUnread.id()));
         assertEquals(2, deleted);
         assertEquals(1L, database.countMails(alice, MailQuery.defaultQuery()));
+    }
+
+    @Test
+    void codFieldsPersistFilterCasTransitionAndResetReceiveTime() {
+        LocalDateTime now = LocalDateTime.now();
+
+        IAttachment<?, ?> pendingAtt = new CommandAttachment(
+                UUID.randomUUID(), "PendingCmd", false, dummyIcon, now.minusHours(5), Duration.ofDays(7), "say pending"
+        );
+        IAttachment<?, ?> paidAtt = new CommandAttachment(
+                UUID.randomUUID(), "PaidCmd", false, dummyIcon, now.minusHours(5), Duration.ofDays(7), "say paid"
+        );
+        IAttachment<?, ?> expiredAtt = new CommandAttachment(
+                UUID.randomUUID(), "ExpiredCodCmd", false, dummyIcon, now.minusHours(5), Duration.ofDays(7), "say exp"
+        );
+
+        MailImpl pendingCod = new MailImpl(
+                UUID.randomUUID(), bob, alice, "Pending COD", "body", List.of(pendingAtt),
+                false, now.minusMinutes(10), 150.0, CodStatus.PENDING, now.plusDays(1), null
+        );
+        MailImpl paidCod = new MailImpl(
+                UUID.randomUUID(), bob, alice, "Paid COD", "body", List.of(paidAtt),
+                false, now.minusMinutes(9), 200.0, CodStatus.PAID, now.plusDays(1), now.minusMinutes(1)
+        );
+        MailImpl overdueCod = new MailImpl(
+                UUID.randomUUID(), bob, alice, "Overdue COD", "body", List.of(expiredAtt),
+                false, now.minusHours(5), 300.0, CodStatus.PENDING, now.minusMinutes(5), null
+        );
+        MailImpl regular = createMail(bob, alice, "Normal", "body", false, now, List.of());
+
+        database.createMail(pendingCod);
+        database.createMail(paidCod);
+        database.createMail(overdueCod);
+
+        MailImpl loadedPending = database.getMail(pendingCod.id()).orElseThrow();
+        assertEquals(150.0, loadedPending.codPrice());
+        assertEquals(CodStatus.PENDING, loadedPending.codStatus());
+        assertNotNull(loadedPending.codExpiresAt());
+        assertNull(loadedPending.codPaidAt());
+
+        // CodFilter queries
+        assertEquals(List.of(pendingCod.id(), overdueCod.id()),
+                database.queryMails(alice, MailQuery.builder().codFilter(CodFilter.PENDING).build())
+                        .stream().map(MailImpl::id).toList());
+        assertEquals(List.of(paidCod.id()),
+                database.queryMails(alice, MailQuery.builder().codFilter(CodFilter.PAID).build())
+                        .stream().map(MailImpl::id).toList());
+        assertEquals(List.of(regular.id()),
+                database.queryMails(alice, MailQuery.builder().codFilter(CodFilter.NON_COD).build())
+                        .stream().map(MailImpl::id).toList());
+
+        // HAS_UNCLAIMED excludes PENDING COD mails
+        assertEquals(List.of(paidCod.id()),
+                database.queryMails(alice, MailQuery.builder().attachmentFilter(AttachmentFilter.HAS_UNCLAIMED).build())
+                        .stream().map(MailImpl::id).toList());
+
+        // Expired pending COD query returns only overdue pending mail
+        List<MailImpl> expiredList = database.getExpiredPendingCodMails(now);
+        assertEquals(List.of(overdueCod.id()), expiredList.stream().map(MailImpl::id).toList());
+
+        // CAS prevents paying an already overdue COD mail when requireNotExpiredAt is provided
+        assertFalse(database.transitionCodStatus(overdueCod.id(), CodStatus.PENDING, CodStatus.PAID, now, now));
+        assertTrue(database.transitionCodStatus(overdueCod.id(), CodStatus.PENDING, CodStatus.EXPIRED, null, null));
+        assertFalse(database.transitionCodStatus(overdueCod.id(), CodStatus.PENDING, CodStatus.EXPIRED, null, null));
+
+        // CAS succeeds once on valid pending mail, fails second time
+        assertTrue(database.transitionCodStatus(pendingCod.id(), CodStatus.PENDING, CodStatus.PAID, now, now));
+        assertFalse(database.transitionCodStatus(pendingCod.id(), CodStatus.PENDING, CodStatus.PAID, now, now));
+
+        LocalDateTime resetTime = now.plusMinutes(1);
+        database.resetMailAttachmentsReceiveTime(pendingCod.id(), resetTime);
+        MailImpl reloaded = database.getMail(pendingCod.id()).orElseThrow();
+        assertEquals(CodStatus.PAID, reloaded.codStatus());
+        assertNotNull(reloaded.codPaidAt());
+        assertEquals(resetTime.withNano(0),
+                reloaded.attachmentsInternal().getFirst().getReceivedTime().withNano(0));
     }
 }

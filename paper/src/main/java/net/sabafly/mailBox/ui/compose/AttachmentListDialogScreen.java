@@ -46,6 +46,7 @@ public class AttachmentListDialogScreen extends DialogScreen {
 
     private final List<IAttachment<?, ?>> attachments;
     private final boolean templateMode;
+    private final boolean codMode;
     private final Consumer<List<IAttachment<?, ?>>> onSave;
     private @Nullable Component errorBanner;
 
@@ -56,9 +57,21 @@ public class AttachmentListDialogScreen extends DialogScreen {
             boolean templateMode,
             Consumer<List<IAttachment<?, ?>>> onSave
     ) {
+        this(viewer, navigator, initialAttachments, templateMode, false, onSave);
+    }
+
+    public AttachmentListDialogScreen(
+            Player viewer,
+            ScreenNavigator navigator,
+            List<IAttachment<?, ?>> initialAttachments,
+            boolean templateMode,
+            boolean codMode,
+            Consumer<List<IAttachment<?, ?>>> onSave
+    ) {
         super(viewer, navigator);
         this.attachments = new ArrayList<>(Objects.requireNonNull(initialAttachments, "initialAttachments"));
         this.templateMode = templateMode;
+        this.codMode = codMode;
         this.onSave = Objects.requireNonNull(onSave, "onSave");
     }
 
@@ -118,7 +131,7 @@ public class AttachmentListDialogScreen extends DialogScreen {
             ));
         }
 
-        if (viewer.hasPermission("mailbox.attachment.vault") && MailBox.isVaultEnabled()) {
+        if (!codMode && viewer.hasPermission("mailbox.attachment.vault") && MailBox.isVaultEnabled()) {
             String currency = EconomyUtils.getEconomy().currencyNamePlural();
             Component title = miniMessage().deserialize(
                     msg.attachmentAppendVault.replaceAll("\\{currency}", Matcher.quoteReplacement(currency))

@@ -68,4 +68,26 @@ public class Config extends BaseConfig {
             return expirationTime.value().map(Duration::seconds).map(java.time.Duration::ofSeconds).orElse(null);
         }
     }
+
+    public CodConfig cod = new CodConfig();
+
+    @ConfigSerializable
+    public static class CodConfig extends BaseConfig {
+        public boolean enabled = true;
+        public double minPrice = 1.0;
+        public double maxPrice = 0.0;
+        public double sendFee = 0.0;
+        @Range(from = 0, to = 100)
+        public double taxRate = 0.0;
+        public DurationOrDisabled expirationTime = new DurationOrDisabled(Optional.of(Duration.of("3d")));
+        public DurationOrDisabled returnExpirationTime = new DurationOrDisabled(Optional.of(Duration.of("7d")));
+
+        public @Nullable java.time.Duration getExpirationDuration() {
+            return expirationTime.value().map(Duration::seconds).map(java.time.Duration::ofSeconds).orElse(null);
+        }
+
+        public @Nullable java.time.Duration getReturnExpirationDuration() {
+            return returnExpirationTime.value().map(Duration::seconds).map(java.time.Duration::ofSeconds).orElse(null);
+        }
+    }
 }

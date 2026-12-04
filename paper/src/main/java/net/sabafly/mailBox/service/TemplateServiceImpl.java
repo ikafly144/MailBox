@@ -3,6 +3,7 @@ package net.sabafly.mailBox.service;
 import net.sabafly.mailBox.database.Database;
 import net.sabafly.mailBox.mail.MailTemplateImpl;
 import net.sabafly.mailBox.mail.SystemMailUser;
+import net.sabafly.mailbox.api.attachment.AttachmentType;
 import net.sabafly.mailbox.api.exception.MailException;
 import net.sabafly.mailbox.api.model.Mail;
 import net.sabafly.mailbox.api.model.MailDraft;
@@ -58,6 +59,10 @@ public class TemplateServiceImpl implements TemplateService {
     public CompletableFuture<MailTemplate> update(MailTemplate template) {
         Objects.requireNonNull(template, "template");
         return executor.supplyAsync(() -> {
+            if (template.codPrice() > 0.0
+                    && template.attachments().stream().anyMatch(a -> a.type() == AttachmentType.VAULT_VALUE)) {
+                throw MailException.codInvalidAmount("COD mail template cannot contain Vault currency attachments");
+            }
             MailTemplateImpl impl = template instanceof MailTemplateImpl existing
                     ? new MailTemplateImpl(existing)
                     : MailTemplateImpl.fromDraft(
@@ -71,6 +76,7 @@ public class TemplateServiceImpl implements TemplateService {
                                     .endTime(template.endTime())
                                     .interval(template.interval())
                                     .permission(template.permission())
+                                    .codPrice(template.codPrice())
                                     .build(),
                             template.sender()
                     );
@@ -136,12 +142,18 @@ public class TemplateServiceImpl implements TemplateService {
                 .orElseThrow(() -> MailException.templateNotFound(templateId.toString())))
                 .thenCompose(template -> {
                     var rendered = template.createMail(receiver);
+                    if (template.codPrice() > 0.0 && rendered.attachmentsInternal().isEmpty()) {
+                        return CompletableFuture.failedFuture(
+                                MailException.missingRequirements("COD template requires at least one attachment")
+                        );
+                    }
                     MailDraft draft = MailDraft.builder()
                             .sender(rendered.sender())
                             .receiver(receiver)
                             .subject(rendered.subject())
                             .content(rendered.content())
                             .attachments(rendered.attachmentsInternal())
+                            .codPrice(template.codPrice())
                             .build();
                     return mailService.send(draft);
                 });

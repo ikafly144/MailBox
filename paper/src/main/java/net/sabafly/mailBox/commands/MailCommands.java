@@ -2,6 +2,7 @@ package net.sabafly.mailBox.commands;
 
 import com.google.common.collect.Streams;
 import com.mojang.brigadier.Command;
+import com.mojang.brigadier.arguments.DoubleArgumentType;
 import com.mojang.brigadier.arguments.FloatArgumentType;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
@@ -28,7 +29,9 @@ import net.sabafly.mailBox.mail.MailTemplateImpl;
 import net.sabafly.mailBox.mail.PlayerMailUser;
 import net.sabafly.mailBox.mail.SystemMailUser;
 import net.sabafly.mailBox.mail.attachments.AttachmentFactoryImpl;
+import net.sabafly.mailBox.utils.EconomyUtils;
 import net.sabafly.mailbox.api.attachment.Attachment;
+import net.sabafly.mailbox.api.attachment.AttachmentType;
 import net.sabafly.mailbox.api.model.MailUser;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
@@ -225,6 +228,31 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                 })
                                                         )
                                                 )
+                                                .then(Commands.literal("cod")
+                                                        .then(Commands.argument("price", DoubleArgumentType.doubleArg(0.0))
+                                                                .executes(context -> {
+                                                                    var template = context.getArgument("template", MailTemplateImpl.class);
+                                                                    double price = context.getArgument("price", Double.class);
+                                                                    if (!Double.isFinite(price) || price < 0.0) {
+                                                                        context.getSource().getSender().sendMessage(miniMessage().deserialize(messages().composeInvalidCodPrice));
+                                                                        return Command.SINGLE_SUCCESS;
+                                                                    }
+                                                                    if (price > 0.0 && database().getTemplateAttachments(template).stream()
+                                                                            .anyMatch(a -> a.getType() == AttachmentType.VAULT_VALUE)) {
+                                                                        context.getSource().getSender().sendMessage(miniMessage().deserialize(messages().templateCodVaultForbidden));
+                                                                        return Command.SINGLE_SUCCESS;
+                                                                    }
+                                                                    template.setCodPrice(price);
+                                                                    database().updateMailTemplate(template);
+                                                                    context.getSource().getSender().sendMessage(miniMessage().deserialize(
+                                                                            messages().templateEditCodSuccess,
+                                                                            Placeholder.component("template", miniMessage().deserialize(template.subject())),
+                                                                            Placeholder.unparsed("price", EconomyUtils.formatSafe(price))
+                                                                    ));
+                                                                    return Command.SINGLE_SUCCESS;
+                                                                })
+                                                        )
+                                                )
                                                 .then(Commands.literal("attachment")
                                                         .then(Commands.literal("list")
                                                                 .executes(context -> {
@@ -410,6 +438,10 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
         return node.executes(context -> {
             var template = context.getArgument("template", MailTemplateImpl.class);
             var attachment = attachmentGetter.apply(context).build();
+            if (template.codPrice() > 0.0 && attachment.type() == AttachmentType.VAULT_VALUE) {
+                context.getSource().getSender().sendMessage(miniMessage().deserialize(messages().templateCodVaultForbidden));
+                return Command.SINGLE_SUCCESS;
+            }
             IAttachment<?, ?> internal = IAttachment.templateFromApi(attachment);
             database().createTemplateAttachment(template, internal);
             context.getSource().getSender().sendMessage(miniMessage().deserialize(

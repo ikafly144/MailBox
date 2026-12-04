@@ -2,6 +2,7 @@ package net.sabafly.mailbox.api.model;
 
 import com.google.common.base.Preconditions;
 import net.sabafly.mailbox.api.attachment.Attachment;
+import net.sabafly.mailbox.api.attachment.AttachmentType;
 import org.jspecify.annotations.Nullable;
 
 import java.time.Duration;
@@ -23,14 +24,37 @@ public record MailTemplateDraft(
         @Nullable LocalDateTime startTime,
         @Nullable LocalDateTime endTime,
         @Nullable Duration interval,
-        @Nullable String permission
+        @Nullable String permission,
+        double codPrice
 ) {
+
+    public MailTemplateDraft(
+            String subject,
+            String content,
+            @Nullable MailUser sender,
+            List<Attachment<?>> attachments,
+            boolean autoSend,
+            @Nullable LocalDateTime startTime,
+            @Nullable LocalDateTime endTime,
+            @Nullable Duration interval,
+            @Nullable String permission
+    ) {
+        this(subject, content, sender, attachments, autoSend, startTime, endTime, interval, permission, 0.0);
+    }
 
     public MailTemplateDraft {
         Objects.requireNonNull(subject, "subject");
         Objects.requireNonNull(content, "content");
         Preconditions.checkArgument(!subject.isBlank(), "subject must not be blank");
         attachments = List.copyOf(Objects.requireNonNull(attachments, "attachments"));
+        Preconditions.checkArgument(Double.isFinite(codPrice) && codPrice >= 0.0,
+                "codPrice must be finite and >= 0: " + codPrice);
+        if (codPrice > 0.0) {
+            Preconditions.checkArgument(
+                    attachments.stream().noneMatch(a -> a.type() == AttachmentType.VAULT_VALUE),
+                    "COD mail template cannot contain Vault currency attachments"
+            );
+        }
     }
 
     public static Builder builder() {
@@ -47,6 +71,7 @@ public record MailTemplateDraft(
         private @Nullable LocalDateTime endTime;
         private @Nullable Duration interval;
         private @Nullable String permission;
+        private double codPrice = 0.0;
 
         private Builder() {
         }
@@ -102,6 +127,11 @@ public record MailTemplateDraft(
             return this;
         }
 
+        public Builder codPrice(double codPrice) {
+            this.codPrice = codPrice;
+            return this;
+        }
+
         public MailTemplateDraft build() {
             return new MailTemplateDraft(
                     Objects.requireNonNull(subject, "subject must be set"),
@@ -112,7 +142,8 @@ public record MailTemplateDraft(
                     startTime,
                     endTime,
                     interval,
-                    permission
+                    permission,
+                    codPrice
             );
         }
     }
