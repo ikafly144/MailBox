@@ -42,7 +42,7 @@ public class MailUserArgumentType implements CustomArgumentType<MailUser, Key> {
 
     @Override
     public @NonNull MailUser parse(@NonNull StringReader reader) throws CommandSyntaxException {
-        @SuppressWarnings("PatternValidation") var key = Key.key(reader.readUnquotedString().toLowerCase());
+        @SuppressWarnings("PatternValidation") var key = ArgumentTypes.key().parse(reader);
         var user = database().getUserByAddress(key);
         if (user == null) {
             throw NO_SUCH_USER_EXCEPTION.create(key);
@@ -53,7 +53,7 @@ public class MailUserArgumentType implements CustomArgumentType<MailUser, Key> {
     @Override
     public <S> @NonNull MailUser parse(@NonNull StringReader reader, @NonNull S source) throws CommandSyntaxException {
         var c = reader.getCursor();
-        @SuppressWarnings("PatternValidation") var key = Key.key(reader.readUnquotedString().toLowerCase());
+        @SuppressWarnings("PatternValidation") var key = ArgumentTypes.key().parse(reader, source);
         reader.setCursor(c);
         if (source instanceof CommandSourceStack stack) {
             var sender = stack.getSender();
