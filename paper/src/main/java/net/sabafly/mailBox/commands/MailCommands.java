@@ -322,12 +322,12 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
         return node.then(Commands.literal("type")
                 .then(Commands.literal("item")
                         .requires(context -> context.getSender().hasPermission("mailbox.attachment.item"))
-                        .then(Commands.argument("item", ArgumentTypes.itemStack())
+                        .then(Commands.argument("add_item", ArgumentTypes.itemStack())
                                 .then(
                                         attachmentIcon(
                                                 Commands.argument("amount", IntegerArgumentType.integer(1, 6400)),
                                                 c -> {
-                                                    var item = c.getArgument("item", ItemStack.class);
+                                                    var item = c.getArgument("add_item", ItemStack.class);
                                                     var amount = c.getArgument("amount", Integer.class);
                                                     item.setAmount(amount);
                                                     return factory.item(item);
@@ -400,9 +400,9 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
         return node.then(Commands.literal("icon")
                 .then(
                         attachmentExpires(
-                                Commands.argument("item", ArgumentTypes.itemStack()),
+                                Commands.argument("icon_item", ArgumentTypes.itemStack()),
                                 context -> {
-                                    var item = context.getArgument("item", ItemStack.class);
+                                    var item = context.getArgument("icon_item", ItemStack.class);
                                     var builder = attachmentGetter.apply(context);
                                     builder.icon(item);
                                     return builder;
