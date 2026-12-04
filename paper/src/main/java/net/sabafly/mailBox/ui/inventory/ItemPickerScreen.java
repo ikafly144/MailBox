@@ -33,6 +33,7 @@ public final class ItemPickerScreen extends InventoryScreen {
     private final Component title;
     private final @Nullable ItemStack currentPreview;
     private final Consumer<ItemStack> onPick;
+    private final Consumer<Runnable> syncRunner;
     private boolean handled = false;
 
     private ItemPickerScreen(
@@ -43,11 +44,24 @@ public final class ItemPickerScreen extends InventoryScreen {
             @Nullable ItemStack currentPreview,
             Consumer<ItemStack> onPick
     ) {
+        this(viewer, navigator, mode, title, currentPreview, onPick, runnable -> ThreadUtils.runSync(viewer, runnable));
+    }
+
+    ItemPickerScreen(
+            Player viewer,
+            ScreenNavigator navigator,
+            PickMode mode,
+            Component title,
+            @Nullable ItemStack currentPreview,
+            Consumer<ItemStack> onPick,
+            Consumer<Runnable> syncRunner
+    ) {
         super(viewer, navigator);
         this.mode = mode;
         this.title = Objects.requireNonNull(title, "title");
         this.currentPreview = currentPreview;
         this.onPick = Objects.requireNonNull(onPick, "onPick");
+        this.syncRunner = Objects.requireNonNull(syncRunner, "syncRunner");
     }
 
     public static ItemPickerScreen forAttachmentItem(
@@ -108,7 +122,7 @@ public final class ItemPickerScreen extends InventoryScreen {
         }
         handled = true;
         ItemStack copy = clicked.asOne();
-        ThreadUtils.runSync(viewer, () -> {
+        syncRunner.accept(() -> {
             onPick.accept(copy);
             navigator.pop();
         });
@@ -125,7 +139,39 @@ public final class ItemPickerScreen extends InventoryScreen {
             ItemStack copy = picked.clone();
             view.getTopInventory().setItem(4, null);
             viewer.give(copy);
+            syncRunner.accept(() -> {
+                if (viewer.isOnline()) {
+                    viewer.updateInventory();
+                }
+            });
             onPick.accept(copy.clone());
         }
+    }
+
+    @Override
+    public void close() {
+        syncRunner.accept(() -> {
+            if (!viewer.isOnline()) {
+                return;
+            }
+            Inventory top = viewer.getOpenInventory().getTopInventory();
+            if (!(top.getHolder() instanceof Holder h) || h.screen() != this) {
+                return;
+            }
+            @Nullable ItemStack toReturn = null;
+            if (mode == PickMode.SLOT_ITEM_RETURN && !handled) {
+                ItemStack picked = top.getItem(4);
+                if (picked != null && !picked.getType().isAir()) {
+                    handled = true;
+                    toReturn = picked.clone();
+                    top.setItem(4, null);
+                }
+            }
+            viewer.closeInventory();
+            if (toReturn != null) {
+                viewer.give(toReturn);
+                viewer.updateInventory();
+            }
+        });
     }
 }
