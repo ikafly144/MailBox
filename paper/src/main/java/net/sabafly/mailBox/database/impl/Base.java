@@ -12,10 +12,13 @@ import net.sabafly.mailBox.mail.SystemMailUser;
 import net.sabafly.mailbox.api.attachment.AttachmentType;
 import net.sabafly.mailbox.api.exception.MailException;
 import net.sabafly.mailbox.api.model.CodStatus;
+import net.sabafly.mailbox.api.model.MailMetadata;
 import net.sabafly.mailbox.api.model.MailUser;
 import net.sabafly.mailbox.api.query.AttachmentFilter;
 import net.sabafly.mailbox.api.query.CodFilter;
 import net.sabafly.mailbox.api.query.MailQuery;
+import net.sabafly.mailbox.api.query.MailSort;
+import net.sabafly.mailbox.api.query.MetadataFilter;
 import net.sabafly.mailbox.api.query.ReadFilter;
 import org.apache.commons.dbutils.QueryRunner;
 import org.apache.commons.lang3.tuple.Pair;
@@ -145,6 +148,24 @@ public abstract class Base implements Database {
             )
             """;
 
+    private static final String CREATE_TABLE_MAIL_METADATA = """
+            CREATE TABLE IF NOT EXISTS mailbox_mail_metadata (
+                mail_id VARCHAR(36) NOT NULL REFERENCES mailbox_mails(id) ON DELETE CASCADE,
+                meta_key VARCHAR(255) NOT NULL,
+                meta_value TEXT NOT NULL,
+                PRIMARY KEY (mail_id, meta_key)
+            )
+            """;
+
+    private static final String CREATE_TABLE_TEMPLATE_METADATA = """
+            CREATE TABLE IF NOT EXISTS mailbox_template_metadata (
+                template_id VARCHAR(36) NOT NULL REFERENCES mailbox_templates(id) ON DELETE CASCADE,
+                meta_key VARCHAR(255) NOT NULL,
+                meta_value TEXT NOT NULL,
+                PRIMARY KEY (template_id, meta_key)
+            )
+            """;
+
     protected Base() {
         this(ItemCodec.BUKKIT);
     }
@@ -165,6 +186,8 @@ public abstract class Base implements Database {
             runner.execute(conn, CREATE_TABLE_TEMPLATE_ATTACHMENTS);
             runner.execute(conn, CREATE_TABLE_USER_TEMPLATE);
             runner.execute(conn, CREATE_TABLE_USER_NOTIFICATION);
+            runner.execute(conn, CREATE_TABLE_MAIL_METADATA);
+            runner.execute(conn, CREATE_TABLE_TEMPLATE_METADATA);
         } catch (SQLException e) {
             LOGGER.error("Failed to create database tables", e);
             throw MailException.databaseError("Failed to create database tables", e);
@@ -207,11 +230,44 @@ public abstract class Base implements Database {
             addColumnIfMissing(conn, "mailbox_mails", "cod_expires_at", "TIMESTAMP DEFAULT NULL");
             addColumnIfMissing(conn, "mailbox_mails", "cod_paid_at", "TIMESTAMP DEFAULT NULL");
             addColumnIfMissing(conn, "mailbox_templates", "cod_price", "DOUBLE NOT NULL DEFAULT 0");
+            addIndexIfMissing(conn, "mailbox_mail_metadata", "idx_mailbox_mail_metadata_key", "meta_key");
 
             getOrCreateUser(SystemMailUser.SYSTEM_USER);
         } catch (SQLException e) {
             LOGGER.error("Failed to migrate/reload database", e);
             throw MailException.databaseError("Failed to reload database", e);
+        }
+    }
+
+    private void addIndexIfMissing(Connection conn, String tableName, String indexName, String columnsSql)
+            throws SQLException {
+        DatabaseMetaData meta = conn.getMetaData();
+        @Nullable
+        String actualTableName = null;
+        try (ResultSet tables = meta.getTables(conn.getCatalog(), conn.getSchema(), "%", new String[] { "TABLE" })) {
+            while (tables.next()) {
+                String tbl = tables.getString("TABLE_NAME");
+                if (tableName.equalsIgnoreCase(tbl)) {
+                    actualTableName = tbl;
+                    break;
+                }
+            }
+        }
+        if (actualTableName == null) {
+            actualTableName = tableName;
+        }
+        boolean exists = false;
+        try (ResultSet rs = meta.getIndexInfo(conn.getCatalog(), conn.getSchema(), actualTableName, false, true)) {
+            while (rs.next()) {
+                String idx = rs.getString("INDEX_NAME");
+                if (indexName.equalsIgnoreCase(idx)) {
+                    exists = true;
+                    break;
+                }
+            }
+        }
+        if (!exists) {
+            runner.execute(conn, "CREATE INDEX " + indexName + " ON " + tableName + " (" + columnsSql + ")");
         }
     }
 
@@ -394,14 +450,18 @@ public abstract class Base implements Database {
         }
     }
 
-    @Override
-    public List<MailImpl> queryMails(MailUser owner, MailQuery query) {
-        SqlCriteria criteria = buildInboxCriteria(owner, query);
-        String orderBy = switch (query.sort()) {
+    private static String orderByClause(MailSort sort) {
+        return switch (sort) {
             case NEWEST_FIRST -> "ORDER BY m.sentTime DESC, m.id ASC";
             case OLDEST_FIRST -> "ORDER BY m.sentTime ASC, m.id ASC";
             case UNREAD_FIRST -> "ORDER BY m.is_read ASC, m.sentTime DESC, m.id ASC";
         };
+    }
+
+    @Override
+    public List<MailImpl> queryMails(MailUser owner, MailQuery query) {
+        SqlCriteria criteria = buildInboxCriteria(owner, query);
+        String orderBy = orderByClause(query.sort());
         String sql = "SELECT m.* FROM mailbox_mails m "
                 + "LEFT JOIN mailbox_users u ON m.sender = u.uuid "
                 + "WHERE " + criteria.whereClause() + " "
@@ -490,7 +550,27 @@ public abstract class Base implements Database {
             }
         }
 
+        appendMetadataFilters(where, params, query.metadataFilters());
+
         return new SqlCriteria(where.toString(), params);
+    }
+
+    private static void appendMetadataFilters(
+            StringBuilder where,
+            List<Object> params,
+            List<MetadataFilter> filters) {
+        for (MetadataFilter filter : filters) {
+            if (filter.isKeyPresenceOnly()) {
+                where.append(
+                        " AND EXISTS (SELECT 1 FROM mailbox_mail_metadata mm WHERE mm.mail_id = m.id AND mm.meta_key = ?)");
+                params.add(filter.key().asString());
+            } else {
+                where.append(
+                        " AND EXISTS (SELECT 1 FROM mailbox_mail_metadata mm WHERE mm.mail_id = m.id AND mm.meta_key = ? AND mm.meta_value = ?)");
+                params.add(filter.key().asString());
+                params.add(Objects.requireNonNull(filter.value()));
+            }
+        }
     }
 
     private static String escapeLike(String raw) {
@@ -549,8 +629,10 @@ public abstract class Base implements Database {
         }
         List<UUID> ids = mails.stream().map(MailImpl::id).toList();
         Map<UUID, List<IAttachment<?, ?>>> batch = getMailAttachmentsBatch(ids);
+        Map<UUID, MailMetadata> metadataBatch = getMailMetadataBatch(ids);
         for (MailImpl mail : mails) {
             mail.setAttachments(batch.getOrDefault(mail.id(), List.of()));
+            mail.setMetadata(metadataBatch.getOrDefault(mail.id(), MailMetadata.empty()));
         }
     }
 
@@ -621,6 +703,7 @@ public abstract class Base implements Database {
                     mail.codPrice(), mail.codStatus().name(),
                     Optional.ofNullable(mail.codExpiresTime()).map(Timestamp::valueOf).orElse(null),
                     Optional.ofNullable(mail.codPaidTime()).map(Timestamp::valueOf).orElse(null));
+            insertMetadataRows(conn, "mailbox_mail_metadata", "mail_id", mail.id(), mail.metadata());
             for (IAttachment<?, ?> attachment : mail.attachmentsInternal()) {
                 createMailAttachment(mail, attachment);
             }
@@ -688,6 +771,8 @@ public abstract class Base implements Database {
                     params);
             runner.execute(conn, "DELETE FROM mailbox_user_notifications WHERE mail_id IN (" + placeholders + ")",
                     params);
+            runner.execute(conn, "DELETE FROM mailbox_mail_metadata WHERE mail_id IN (" + placeholders + ")",
+                    params);
             return runner.execute(conn, "DELETE FROM mailbox_mails WHERE id IN (" + placeholders + ")", params);
         } catch (SQLException e) {
             LOGGER.error("Failed to delete mails", e);
@@ -707,6 +792,7 @@ public abstract class Base implements Database {
                     template.intervalSeconds(),
                     template.permission(),
                     template.codPrice());
+            insertMetadataRows(conn, "mailbox_template_metadata", "template_id", template.id(), template.metadata());
             for (IAttachment<?, ?> attachment : template.attachmentsInternal()) {
                 createTemplateAttachment(template, attachment);
             }
@@ -740,6 +826,7 @@ public abstract class Base implements Database {
             LOGGER.error("Failed to update mail template: {}", template.id(), e);
             throw MailException.databaseError("Failed to update mail template", e);
         }
+        replaceMetadataRows("mailbox_template_metadata", "template_id", template.id(), template.metadata());
     }
 
     private MailTemplateImpl readTemplateRow(ResultSet rs, Map<UUID, MailUser> userCache) throws SQLException {
@@ -766,6 +853,7 @@ public abstract class Base implements Database {
         MailTemplateImpl template = new MailTemplateImpl(id, title, content, List.of(), autoSend, sender, startTime,
                 endTime, interval, permission, codPrice);
         template.setAttachments(getTemplateAttachments(template));
+        template.setMetadata(getTemplateMetadata(id));
         return template;
     }
 
@@ -865,6 +953,8 @@ public abstract class Base implements Database {
     public void deleteMailTemplate(MailTemplateImpl template) {
         try (Connection conn = getConnection()) {
             deleteAllTemplateAttachments(template);
+            runner.execute(conn, "DELETE FROM mailbox_template_metadata WHERE template_id = ?",
+                    template.id().toString());
             runner.execute(conn, "DELETE FROM mailbox_templates WHERE id = ?", template.id().toString());
         } catch (SQLException e) {
             LOGGER.error("Failed to delete mail template: {}", template.id(), e);
@@ -1296,5 +1386,217 @@ public abstract class Base implements Database {
             LOGGER.error("Failed to query expired pending COD mails", e);
             throw MailException.databaseError("Failed to query expired pending COD mails", e);
         }
+    }
+
+    @Override
+    public Map<UUID, MailMetadata> getMailMetadataBatch(Collection<UUID> mailIds) {
+        if (mailIds.isEmpty()) {
+            return Map.of();
+        }
+        List<UUID> uniqueIds = mailIds.stream().distinct().toList();
+        String placeholders = String.join(",", Collections.nCopies(uniqueIds.size(), "?"));
+        Object[] params = uniqueIds.stream().map(UUID::toString).toArray();
+        try (Connection conn = getConnection()) {
+            return runner.query(
+                    conn,
+                    "SELECT mail_id, meta_key, meta_value FROM mailbox_mail_metadata WHERE mail_id IN ("
+                            + placeholders + ") ORDER BY mail_id, meta_key",
+                    rs -> {
+                        Map<UUID, MailMetadata.Builder> builders = new LinkedHashMap<>();
+                        while (rs.next()) {
+                            UUID mailId = UUID.fromString(rs.getString("mail_id"));
+                            Key key = parseMetadataKey(rs.getString("meta_key"));
+                            String value = rs.getString("meta_value");
+                            if (key != null && value != null) {
+                                builders.computeIfAbsent(mailId, _ -> MailMetadata.builder()).put(key, value);
+                            }
+                        }
+                        Map<UUID, MailMetadata> result = new LinkedHashMap<>();
+                        for (Map.Entry<UUID, MailMetadata.Builder> entry : builders.entrySet()) {
+                            result.put(entry.getKey(), entry.getValue().build());
+                        }
+                        return result;
+                    },
+                    params);
+        } catch (SQLException e) {
+            LOGGER.error("Failed to batch load mail metadata", e);
+            throw MailException.databaseError("Failed to batch load mail metadata", e);
+        }
+    }
+
+    @Override
+    public void setMailMetadata(UUID mailId, Key key, String value) {
+        Key normalized = MailMetadata.normalizeKey(key);
+        Objects.requireNonNull(value, "value");
+        String mailIdStr = mailId.toString();
+        String keyStr = normalized.asString();
+        try {
+            runInTransaction(conn -> {
+                int updated = runner.execute(conn,
+                        "UPDATE mailbox_mail_metadata SET meta_value = ? WHERE mail_id = ? AND meta_key = ?",
+                        value, mailIdStr, keyStr);
+                if (updated == 0) {
+                    runner.execute(conn,
+                            "INSERT INTO mailbox_mail_metadata (mail_id, meta_key, meta_value) VALUES (?, ?, ?)",
+                            mailIdStr, keyStr, value);
+                }
+            });
+        } catch (SQLException e) {
+            LOGGER.error("Failed to set mail metadata for mail {}: {}", mailId, keyStr, e);
+            throw MailException.databaseError("Failed to set mail metadata", e);
+        }
+    }
+
+    @Override
+    public boolean removeMailMetadata(UUID mailId, Key key) {
+        Key normalized = MailMetadata.normalizeKey(key);
+        try (Connection conn = getConnection()) {
+            return runner.execute(conn,
+                    "DELETE FROM mailbox_mail_metadata WHERE mail_id = ? AND meta_key = ?",
+                    mailId.toString(), normalized.asString()) > 0;
+        } catch (SQLException e) {
+            LOGGER.error("Failed to remove mail metadata for mail {}: {}", mailId, normalized.asString(), e);
+            throw MailException.databaseError("Failed to remove mail metadata", e);
+        }
+    }
+
+    @Override
+    public void replaceMailMetadata(UUID mailId, MailMetadata metadata) {
+        replaceMetadataRows("mailbox_mail_metadata", "mail_id", mailId, metadata);
+    }
+
+    @Override
+    public MailMetadata getTemplateMetadata(UUID templateId) {
+        try (Connection conn = getConnection()) {
+            return runner.query(
+                    conn,
+                    "SELECT meta_key, meta_value FROM mailbox_template_metadata WHERE template_id = ? ORDER BY meta_key",
+                    rs -> {
+                        MailMetadata.Builder builder = MailMetadata.builder();
+                        while (rs.next()) {
+                            Key key = parseMetadataKey(rs.getString("meta_key"));
+                            String value = rs.getString("meta_value");
+                            if (key != null && value != null) {
+                                builder.put(key, value);
+                            }
+                        }
+                        return builder.build();
+                    },
+                    templateId.toString());
+        } catch (SQLException e) {
+            LOGGER.error("Failed to load template metadata for template {}", templateId, e);
+            throw MailException.databaseError("Failed to load template metadata", e);
+        }
+    }
+
+    @Override
+    public List<MailImpl> queryMailsByMetadata(List<MetadataFilter> filters, MailSort sort, int page, int pageSize) {
+        if (filters.isEmpty()) {
+            return List.of();
+        }
+        StringBuilder where = new StringBuilder("1=1");
+        List<Object> params = new ArrayList<>();
+        appendMetadataFilters(where, params, filters);
+
+        String sql = "SELECT m.* FROM mailbox_mails m WHERE " + where + " "
+                + orderByClause(sort) + " LIMIT ? OFFSET ?";
+        params.add(pageSize);
+        params.add((page - 1) * pageSize);
+
+        try (Connection conn = getConnection()) {
+            List<MailImpl> loaded = runner.query(conn, sql, rs -> readMailRows(rs, null, new HashMap<>()),
+                    params.toArray());
+            attachBatch(loaded);
+            return loaded;
+        } catch (SQLException e) {
+            LOGGER.error("Failed to query mails by metadata", e);
+            throw MailException.databaseError("Failed to query mails by metadata", e);
+        }
+    }
+
+    @Override
+    public long countMailsByMetadata(List<MetadataFilter> filters) {
+        if (filters.isEmpty()) {
+            return 0L;
+        }
+        StringBuilder where = new StringBuilder("1=1");
+        List<Object> params = new ArrayList<>();
+        appendMetadataFilters(where, params, filters);
+
+        String sql = "SELECT COUNT(*) FROM mailbox_mails m WHERE " + where;
+        try (Connection conn = getConnection()) {
+            Long count = runner.query(conn, sql, rs -> rs.next() ? rs.getLong(1) : 0L, params.toArray());
+            return count == null ? 0L : count;
+        } catch (SQLException e) {
+            LOGGER.error("Failed to count mails by metadata", e);
+            throw MailException.databaseError("Failed to count mails by metadata", e);
+        }
+    }
+
+    @FunctionalInterface
+    private interface SqlWork {
+        void execute(Connection conn) throws SQLException;
+    }
+
+    private void runInTransaction(SqlWork work) throws SQLException {
+        try (Connection conn = getConnection()) {
+            boolean prevAutoCommit = conn.getAutoCommit();
+            conn.setAutoCommit(false);
+            try {
+                work.execute(conn);
+                conn.commit();
+            } catch (SQLException e) {
+                try {
+                    conn.rollback();
+                } catch (SQLException rollbackEx) {
+                    e.addSuppressed(rollbackEx);
+                }
+                throw e;
+            } finally {
+                if (prevAutoCommit) {
+                    try {
+                        conn.setAutoCommit(true);
+                    } catch (SQLException ignored) {
+                    }
+                }
+            }
+        }
+    }
+
+    private void replaceMetadataRows(String tableName, String idColumn, UUID ownerId, MailMetadata metadata) {
+        try {
+            runInTransaction(conn -> {
+                runner.execute(conn, "DELETE FROM " + tableName + " WHERE " + idColumn + " = ?", ownerId.toString());
+                insertMetadataRows(conn, tableName, idColumn, ownerId, metadata);
+            });
+        } catch (SQLException e) {
+            LOGGER.error("Failed to replace metadata in {} for {}", tableName, ownerId, e);
+            throw MailException.databaseError("Failed to replace metadata", e);
+        }
+    }
+
+    private void insertMetadataRows(
+            Connection conn,
+            String tableName,
+            String idColumn,
+            UUID ownerId,
+            MailMetadata metadata) throws SQLException {
+        if (metadata.isEmpty()) {
+            return;
+        }
+        String sql = "INSERT INTO " + tableName + " (" + idColumn + ", meta_key, meta_value) VALUES (?, ?, ?)";
+        String ownerIdStr = ownerId.toString();
+        for (Map.Entry<Key, String> entry : metadata.asMap().entrySet()) {
+            runner.execute(conn, sql, ownerIdStr, entry.getKey().asString(), entry.getValue());
+        }
+    }
+
+    @SuppressWarnings("PatternValidation")
+    private static @Nullable Key parseMetadataKey(@Nullable String rawKey) {
+        if (rawKey == null || rawKey.isBlank() || !Key.parseable(rawKey)) {
+            LOGGER.warn("Ignoring invalid metadata key in database: {}", rawKey);
+            return null;
+        }
+        return Key.key(rawKey);
     }
 }

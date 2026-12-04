@@ -37,6 +37,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.OptionalDouble;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
 import static net.kyori.adventure.text.minimessage.MiniMessage.miniMessage;
@@ -90,13 +91,24 @@ public class ComposeDialogScreen extends DialogScreen {
             UserService userService,
             String recipientAddress,
             String subject) {
+        return forReply(viewer, navigator, mailService, userService, recipientAddress, subject, null);
+    }
+
+    public static ComposeDialogScreen forReply(
+            Player viewer,
+            ScreenNavigator navigator,
+            MailServiceImpl mailService,
+            UserService userService,
+            String recipientAddress,
+            String subject,
+            @Nullable UUID replyToMailId) {
         return new ComposeDialogScreen(
                 viewer,
                 navigator,
                 Objects.requireNonNull(mailService, "mailService"),
                 Objects.requireNonNull(userService, "userService"),
                 null,
-                new ComposeState(recipientAddress, subject, "", List.of(), false));
+                new ComposeState(recipientAddress, subject, "", List.of(), false, replyToMailId));
     }
 
     public static ComposeDialogScreen forTemplate(
@@ -406,7 +418,8 @@ public class ComposeDialogScreen extends DialogScreen {
                             state.subject(),
                             state.content(),
                             List.copyOf(state.attachments()),
-                            codPrice).thenAccept(_ -> ThreadUtils.runSync(viewer, () -> {
+                            codPrice,
+                            state.replyToMailId()).thenAccept(_ -> ThreadUtils.runSync(viewer, () -> {
                                 viewer.sendMessage(miniMessage().deserialize(msg.createMailSuccess));
                                 closeOrPop();
                             }));

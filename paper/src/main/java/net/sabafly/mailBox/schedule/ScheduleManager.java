@@ -87,7 +87,7 @@ public class ScheduleManager {
                                 }
                                 database().deleteUserTemplate(playerMailUser, template, (int) intervalCount);
                             }
-                            MailImpl mail = template.createMail(playerMailUser);
+                            MailImpl mail = template.createAutoSendMail(playerMailUser, intervalCount);
                             database().createMail(mail);
                             database().createUserTemplate(playerMailUser, template, (int) intervalCount);
                         });

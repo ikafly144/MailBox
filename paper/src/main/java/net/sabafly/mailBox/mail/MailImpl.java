@@ -4,6 +4,7 @@ import net.sabafly.mailBox.utils.PlaceholderUtils;
 import net.sabafly.mailbox.api.attachment.MailAttachment;
 import net.sabafly.mailbox.api.model.CodStatus;
 import net.sabafly.mailbox.api.model.Mail;
+import net.sabafly.mailbox.api.model.MailMetadata;
 import net.sabafly.mailbox.api.model.MailUser;
 import net.sabafly.mailbox.api.model.PlayerUser;
 import org.jetbrains.annotations.ApiStatus;
@@ -36,6 +37,7 @@ public class MailImpl implements Comparable<MailImpl>, Mail {
     private CodStatus codStatus;
     private final @Nullable LocalDateTime codExpiresAt;
     private @Nullable LocalDateTime codPaidAt;
+    private MailMetadata metadata;
 
     public static String escapeMiniMessage(String plain) {
         return miniMessage().serialize(plainText().deserialize(plain));
@@ -64,7 +66,8 @@ public class MailImpl implements Comparable<MailImpl>, Mail {
             String subject,
             String content,
             List<IAttachment<?, ?>> attachments) {
-        return createFromTemplateNow(sender, receiver, subject, content, attachments, 0.0, CodStatus.NONE, null);
+        return createFromTemplateNow(sender, receiver, subject, content, attachments, 0.0, CodStatus.NONE, null,
+                MailMetadata.empty());
     }
 
     public static MailImpl createFromTemplateNow(
@@ -76,6 +79,20 @@ public class MailImpl implements Comparable<MailImpl>, Mail {
             double codPrice,
             CodStatus codStatus,
             @Nullable LocalDateTime codExpiresAt) {
+        return createFromTemplateNow(sender, receiver, subject, content, attachments, codPrice, codStatus, codExpiresAt,
+                MailMetadata.empty());
+    }
+
+    public static MailImpl createFromTemplateNow(
+            MailUser sender,
+            MailUser receiver,
+            String subject,
+            String content,
+            List<IAttachment<?, ?>> attachments,
+            double codPrice,
+            CodStatus codStatus,
+            @Nullable LocalDateTime codExpiresAt,
+            MailMetadata metadata) {
         return new MailImpl(
                 UUID.randomUUID(),
                 sender,
@@ -88,7 +105,8 @@ public class MailImpl implements Comparable<MailImpl>, Mail {
                 codPrice,
                 codStatus,
                 codExpiresAt,
-                null);
+                null,
+                metadata);
     }
 
     private static String applyPlaceholder(MailUser user, String text) {
@@ -106,7 +124,8 @@ public class MailImpl implements Comparable<MailImpl>, Mail {
             List<IAttachment<?, ?>> attachments,
             boolean read,
             LocalDateTime sentTime) {
-        this(id, sender, receiver, subject, content, attachments, read, sentTime, 0.0, CodStatus.NONE, null, null);
+        this(id, sender, receiver, subject, content, attachments, read, sentTime, 0.0, CodStatus.NONE, null, null,
+                MailMetadata.empty());
     }
 
     public MailImpl(
@@ -122,6 +141,24 @@ public class MailImpl implements Comparable<MailImpl>, Mail {
             CodStatus codStatus,
             @Nullable LocalDateTime codExpiresAt,
             @Nullable LocalDateTime codPaidAt) {
+        this(id, sender, receiver, subject, content, attachments, read, sentTime, codPrice, codStatus, codExpiresAt,
+                codPaidAt, MailMetadata.empty());
+    }
+
+    public MailImpl(
+            UUID id,
+            MailUser sender,
+            MailUser receiver,
+            String subject,
+            String content,
+            List<IAttachment<?, ?>> attachments,
+            boolean read,
+            LocalDateTime sentTime,
+            double codPrice,
+            CodStatus codStatus,
+            @Nullable LocalDateTime codExpiresAt,
+            @Nullable LocalDateTime codPaidAt,
+            MailMetadata metadata) {
         this.id = Objects.requireNonNull(id, "id");
         this.sender = Objects.requireNonNull(sender, "sender");
         this.receiver = Objects.requireNonNull(receiver, "receiver");
@@ -135,6 +172,7 @@ public class MailImpl implements Comparable<MailImpl>, Mail {
         this.codStatus = Objects.requireNonNull(codStatus, "codStatus");
         this.codExpiresAt = codExpiresAt;
         this.codPaidAt = codPaidAt;
+        this.metadata = Objects.requireNonNull(metadata, "metadata");
     }
 
     @Override
@@ -197,7 +235,16 @@ public class MailImpl implements Comparable<MailImpl>, Mail {
 
     public MailImpl withRead(boolean newRead) {
         return new MailImpl(id, sender, receiver, subject, content, attachments, newRead, sentTime, codPrice, codStatus,
-                codExpiresAt, codPaidAt);
+                codExpiresAt, codPaidAt, metadata);
+    }
+
+    @Override
+    public MailMetadata metadata() {
+        return metadata;
+    }
+
+    public void setMetadata(MailMetadata metadata) {
+        this.metadata = Objects.requireNonNull(metadata, "metadata");
     }
 
     @Override

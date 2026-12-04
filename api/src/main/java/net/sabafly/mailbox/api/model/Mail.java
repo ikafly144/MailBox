@@ -28,6 +28,13 @@ public interface Mail {
 
     List<MailAttachment<?>> attachments();
 
+    /**
+     * @return immutable metadata attached to this mail
+     */
+    default MailMetadata metadata() {
+        return MailMetadata.empty();
+    }
+
     default double codPrice() {
         return 0.0;
     }

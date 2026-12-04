@@ -1,18 +1,23 @@
 package net.sabafly.mailBox.database;
 
+import net.kyori.adventure.key.Key;
 import net.sabafly.mailBox.database.impl.H2;
 import net.sabafly.mailBox.mail.IAttachment;
 import net.sabafly.mailBox.mail.MailImpl;
+import net.sabafly.mailBox.mail.MailTemplateImpl;
 import net.sabafly.mailBox.mail.PluginMailUser;
 import net.sabafly.mailBox.mail.SystemMailUser;
 import net.sabafly.mailBox.mail.attachments.CommandAttachment;
 import net.sabafly.mailBox.mail.attachments.ItemAttachment;
 import net.sabafly.mailbox.api.model.CodStatus;
+import net.sabafly.mailbox.api.model.MailMetadata;
+import net.sabafly.mailbox.api.model.MailMetadataKeys;
 import net.sabafly.mailbox.api.model.MailUser;
 import net.sabafly.mailbox.api.query.AttachmentFilter;
 import net.sabafly.mailbox.api.query.CodFilter;
 import net.sabafly.mailbox.api.query.MailQuery;
 import net.sabafly.mailbox.api.query.MailSort;
+import net.sabafly.mailbox.api.query.MetadataFilter;
 import net.sabafly.mailbox.api.query.ReadFilter;
 import org.bukkit.inventory.ItemStack;
 import org.junit.jupiter.api.AfterEach;
@@ -254,5 +259,107 @@ class DatabaseQueryTest {
                 assertNotNull(reloaded.codPaidAt());
                 assertEquals(resetTime.withNano(0),
                                 reloaded.attachmentsInternal().getFirst().getReceivedTime().withNano(0));
+        }
+
+        @Test
+        void metadataPersistsOnMailsAndTemplatesSupportsFilteringAndCrossInboxQueries() {
+                database.reload(); // Verify addIndexIfMissing is idempotent
+
+                LocalDateTime base = LocalDateTime.now().minusMinutes(10);
+                Key orderKey = Key.key("shop", "order_id");
+                Key tierKey = Key.key("shop", "tier");
+
+                MailImpl aliceOrder = new MailImpl(
+                                UUID.randomUUID(), bob, alice, "Alice Order", "b1", List.of(),
+                                false, base.plusMinutes(1), 0.0, CodStatus.NONE, null, null,
+                                MailMetadata.builder()
+                                                .put(orderKey, "ORD-1")
+                                                .put(tierKey, "gold")
+                                                .put(MailMetadataKeys.SOURCE, MailMetadataKeys.SOURCE_API)
+                                                .build());
+                MailImpl aliceSilver = new MailImpl(
+                                UUID.randomUUID(), bob, alice, "Alice Silver", "b2", List.of(),
+                                false, base.plusMinutes(2), 0.0, CodStatus.NONE, null, null,
+                                MailMetadata.builder()
+                                                .put(orderKey, "ORD-2")
+                                                .put(tierKey, "silver")
+                                                .build());
+                MailImpl bobGold = new MailImpl(
+                                UUID.randomUUID(), SystemMailUser.SYSTEM_USER, bob, "Bob Gold", "b3", List.of(),
+                                false, base.plusMinutes(3), 0.0, CodStatus.NONE, null, null,
+                                MailMetadata.builder()
+                                                .put(orderKey, "ORD-3")
+                                                .put(tierKey, "gold")
+                                                .put(MailMetadataKeys.SOURCE, MailMetadataKeys.SOURCE_API)
+                                                .build());
+
+                database.createMail(aliceOrder);
+                database.createMail(aliceSilver);
+                database.createMail(bobGold);
+
+                MailImpl loaded = database.getMail(aliceOrder.id()).orElseThrow();
+                assertEquals("ORD-1", loaded.metadata().getString(orderKey).orElseThrow());
+                assertEquals("gold", loaded.metadata().getString(tierKey).orElseThrow());
+                assertEquals(MailMetadataKeys.SOURCE_API,
+                                loaded.metadata().getString(MailMetadataKeys.SOURCE).orElseThrow());
+
+                // Inbox query filtering (presence + exact value)
+                MailQuery aliceHasOrder = MailQuery.builder().hasMetadata(orderKey).sort(MailSort.OLDEST_FIRST).build();
+                assertEquals(2L, database.countMails(alice, aliceHasOrder));
+                assertEquals(List.of(aliceOrder.id(), aliceSilver.id()),
+                                database.queryMails(alice, aliceHasOrder).stream().map(MailImpl::id).toList());
+
+                MailQuery aliceGoldApi = MailQuery.builder()
+                                .metadataEquals(tierKey, "gold")
+                                .metadataEquals(MailMetadataKeys.SOURCE, MailMetadataKeys.SOURCE_API)
+                                .build();
+                assertEquals(1L, database.countMails(alice, aliceGoldApi));
+                assertEquals(List.of(aliceOrder.id()),
+                                database.queryMails(alice, aliceGoldApi).stream().map(MailImpl::id).toList());
+
+                // Cross-inbox query & pagination
+                List<MetadataFilter> goldFilter = List.of(MetadataFilter.equalsValue(tierKey, "gold"));
+                assertEquals(2L, database.countMailsByMetadata(goldFilter));
+                assertEquals(List.of(bobGold.id(), aliceOrder.id()),
+                                database.queryMailsByMetadata(goldFilter, MailSort.NEWEST_FIRST, 1, 10)
+                                                .stream().map(MailImpl::id).toList());
+                assertEquals(List.of(aliceOrder.id()),
+                                database.queryMailsByMetadata(goldFilter, MailSort.OLDEST_FIRST, 1, 1)
+                                                .stream().map(MailImpl::id).toList());
+
+                // Single-key upsert / delete / bulk replace
+                database.setMailMetadata(aliceSilver.id(), tierKey, "platinum");
+                assertEquals("platinum",
+                                database.getMail(aliceSilver.id()).orElseThrow().metadata().getString(tierKey)
+                                                .orElseThrow());
+                assertTrue(database.removeMailMetadata(aliceSilver.id(), tierKey));
+                assertFalse(database.removeMailMetadata(aliceSilver.id(), tierKey));
+                assertFalse(database.getMail(aliceSilver.id()).orElseThrow().metadata().containsKey(tierKey));
+
+                database.replaceMailMetadata(aliceOrder.id(), MailMetadata.of(orderKey, "ORD-REPLACED"));
+                MailImpl replaced = database.getMail(aliceOrder.id()).orElseThrow();
+                assertEquals(1, replaced.metadata().size());
+                assertEquals("ORD-REPLACED", replaced.metadata().getString(orderKey).orElseThrow());
+
+                // Delete removes metadata cleanly
+                assertEquals(1, database.deleteMails(List.of(bobGold.id())));
+                assertTrue(database.getMailMetadataBatch(List.of(bobGold.id())).isEmpty());
+
+                // Template metadata persistence, update, and delete
+                MailTemplateImpl template = new MailTemplateImpl(
+                                UUID.randomUUID(), "Season Pass", "Reward", List.of(), false,
+                                SystemMailUser.SYSTEM_USER, null, null, null, null, 0.0,
+                                MailMetadata.of(Key.key("seasons", "season"), "4"));
+                database.createMailTemplate(template);
+                MailTemplateImpl loadedTemplate = database.getMailTemplate(template.id()).orElseThrow();
+                assertEquals("4", loadedTemplate.metadata().getString(Key.key("seasons", "season")).orElseThrow());
+
+                loadedTemplate.setMetadata(MailMetadata.of(Key.key("seasons", "season"), "5"));
+                database.updateMailTemplate(loadedTemplate);
+                assertEquals("5", database.getTemplateMetadata(template.id())
+                                .getString(Key.key("seasons", "season")).orElseThrow());
+
+                database.deleteMailTemplate(loadedTemplate);
+                assertTrue(database.getTemplateMetadata(template.id()).isEmpty());
         }
 }

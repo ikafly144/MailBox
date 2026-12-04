@@ -242,7 +242,8 @@ public class MailDetailDialogScreen extends DialogScreen {
                             mailService,
                             MailBox.api().users(),
                             mail.sender().key().asMinimalString(),
-                            replySubject))));
+                            replySubject,
+                            mail.id()))));
         }
 
         if (isOwnerView()) {

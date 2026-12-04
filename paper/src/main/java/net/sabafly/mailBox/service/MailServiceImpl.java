@@ -20,8 +20,10 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
+import net.kyori.adventure.key.Key;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.kyori.adventure.util.TriState;
+import com.google.common.base.Preconditions;
 import net.sabafly.mailBox.commands.arguments.MailUserArgumentType;
 import net.sabafly.mailBox.configuration.Config;
 import net.sabafly.mailBox.configuration.Messages;
@@ -41,12 +43,15 @@ import net.sabafly.mailbox.api.event.MailCodExpireEvent;
 import net.sabafly.mailbox.api.event.MailCodPayEvent;
 import net.sabafly.mailbox.api.event.MailCodRejectEvent;
 import net.sabafly.mailbox.api.event.MailDeleteEvent;
+import net.sabafly.mailbox.api.event.MailMetadataUpdateEvent;
 import net.sabafly.mailbox.api.event.MailReadEvent;
 import net.sabafly.mailbox.api.event.MailSendEvent;
 import net.sabafly.mailbox.api.exception.MailException;
 import net.sabafly.mailbox.api.model.CodStatus;
 import net.sabafly.mailbox.api.model.Mail;
 import net.sabafly.mailbox.api.model.MailDraft;
+import net.sabafly.mailbox.api.model.MailMetadata;
+import net.sabafly.mailbox.api.model.MailMetadataKeys;
 import net.sabafly.mailbox.api.model.MailUser;
 import net.sabafly.mailbox.api.model.PlayerUser;
 import net.sabafly.mailbox.api.model.PluginUser;
@@ -54,10 +59,13 @@ import net.sabafly.mailbox.api.model.SystemUser;
 import net.sabafly.mailbox.api.query.BulkClaimResult;
 import net.sabafly.mailbox.api.query.BulkOperationResult;
 import net.sabafly.mailbox.api.query.MailQuery;
+import net.sabafly.mailbox.api.query.MailSort;
+import net.sabafly.mailbox.api.query.MetadataFilter;
 import net.sabafly.mailbox.api.query.Page;
 import net.sabafly.mailbox.api.query.ReadFilter;
 import net.sabafly.mailbox.api.service.MailService;
 import org.bukkit.Bukkit;
+import org.bukkit.World;
 import org.bukkit.entity.Player;
 import org.bukkit.event.Cancellable;
 import org.bukkit.event.Event;
@@ -127,6 +135,19 @@ public class MailServiceImpl implements MailService {
   private final Supplier<Messages> messagesSupplier;
   private final EconomyOperations economyOperations;
   private final PayoutAttachmentFactory payoutAttachmentFactory;
+  private final Object[] metadataLocks = createMetadataLocks();
+
+  private static Object[] createMetadataLocks() {
+    Object[] locks = new Object[64];
+    for (int i = 0; i < locks.length; i++) {
+      locks[i] = new Object();
+    }
+    return locks;
+  }
+
+  private Object metadataLock(UUID mailId) {
+    return metadataLocks[Math.floorMod(mailId.hashCode(), metadataLocks.length)];
+  }
 
   public MailServiceImpl(Database database, AsyncExecutor executor,
       Supplier<Config> configSupplier,
@@ -174,6 +195,22 @@ public class MailServiceImpl implements MailService {
   @Override
   public CompletableFuture<Mail> send(MailDraft draft) {
     Objects.requireNonNull(draft, "draft");
+    return sendInternal(draft, MailMetadata.of(MailMetadataKeys.SOURCE, MailMetadataKeys.SOURCE_API));
+  }
+
+  public CompletableFuture<Mail> sendFromTemplate(MailDraft draft, UUID templateId) {
+    Objects.requireNonNull(draft, "draft");
+    Objects.requireNonNull(templateId, "templateId");
+    MailMetadata systemMetadata = MailMetadata.builder()
+        .put(MailMetadataKeys.SOURCE, MailMetadataKeys.SOURCE_TEMPLATE)
+        .put(MailMetadataKeys.TEMPLATE_ID, templateId)
+        .build();
+    return sendInternal(draft, systemMetadata);
+  }
+
+  private CompletableFuture<Mail> sendInternal(MailDraft draft, MailMetadata systemMetadata) {
+    Objects.requireNonNull(draft, "draft");
+    Objects.requireNonNull(systemMetadata, "systemMetadata");
     return executor.supplyAsync(() -> {
       Config cfg = configSupplier.get();
       boolean isCod = draft.codPrice() > 0.0;
@@ -182,7 +219,11 @@ public class MailServiceImpl implements MailService {
             "Cash on Delivery requires Vault economy and cod.enabled=true");
       }
 
-      MailSendEvent event = new MailSendEvent(draft);
+      MailMetadata mergedMetadata = draft.metadata().toBuilder()
+          .putAll(systemMetadata)
+          .build();
+
+      MailSendEvent event = new MailSendEvent(draft, mergedMetadata);
       eventDispatcher.accept(event);
       if (event.isCancelled()) {
         throw MailException.cancelled("MailSendEvent was cancelled");
@@ -226,7 +267,7 @@ public class MailServiceImpl implements MailService {
 
       MailImpl mail = new MailImpl(UUID.randomUUID(), sender, receiver, subject, content,
           internalAttachments, false, now, draft.codPrice(),
-          codStatus, codExpiresAt, null);
+          codStatus, codExpiresAt, null, mergedMetadata);
       database.createMail(mail);
       return mail;
     });
@@ -239,7 +280,7 @@ public class MailServiceImpl implements MailService {
   public CompletableFuture<Mail> sendFromPlayer(Player sender, MailUser receiver, String subject,
       String plainContent, List<IAttachment<?, ?>> attachments) {
     return sendFromPlayer(sender, receiver, subject, plainContent, attachments,
-        0.0);
+        0.0, null);
   }
 
   /**
@@ -248,6 +289,16 @@ public class MailServiceImpl implements MailService {
   public CompletableFuture<Mail> sendFromPlayer(Player sender, MailUser receiver, String subject,
       String plainContent, List<IAttachment<?, ?>> attachments,
       double codPrice) {
+    return sendFromPlayer(sender, receiver, subject, plainContent, attachments, codPrice, null);
+  }
+
+  /**
+   * Player-initiated mail send with optional Cash on Delivery (COD) price and
+   * reply target mail ID.
+   */
+  public CompletableFuture<Mail> sendFromPlayer(Player sender, MailUser receiver, String subject,
+      String plainContent, List<IAttachment<?, ?>> attachments,
+      double codPrice, @Nullable UUID replyToMailId) {
     Objects.requireNonNull(sender, "sender");
     Objects.requireNonNull(receiver, "receiver");
     Objects.requireNonNull(subject, "subject");
@@ -346,8 +397,11 @@ public class MailServiceImpl implements MailService {
                 }
                 consumed.add(attachment);
               }
+              World world = sender.getWorld();
+              @Nullable
+              String senderWorld = world != null ? world.getName() : null;
               consumeFuture.complete(new ConsumedSendResources(
-                  charged ? totalPrice : 0.0, consumed));
+                  charged ? totalPrice : 0.0, consumed, senderWorld));
             } catch (Throwable t) {
               consumeFuture.completeExceptionally(t);
             }
@@ -362,8 +416,17 @@ public class MailServiceImpl implements MailService {
                 .attachments(attachments)
                 .codPrice(codPrice)
                 .build();
+            MailMetadata.Builder metaBuilder = MailMetadata.builder()
+                .put(MailMetadataKeys.SOURCE, MailMetadataKeys.SOURCE_PLAYER)
+                .put(MailMetadataKeys.SEND_FEE, resources.chargedAmount());
+            if (resources.senderWorld() != null && !resources.senderWorld().isBlank()) {
+              metaBuilder.put(MailMetadataKeys.SENDER_WORLD, resources.senderWorld());
+            }
+            if (replyToMailId != null) {
+              metaBuilder.put(MailMetadataKeys.REPLY_TO, replyToMailId);
+            }
             CompletableFuture<Mail> result = new CompletableFuture<>();
-            send(draft).whenComplete((mail, err) -> {
+            sendInternal(draft, metaBuilder.build()).whenComplete((mail, err) -> {
               if (err == null) {
                 result.complete(mail);
                 return;
@@ -878,9 +941,18 @@ public class MailServiceImpl implements MailService {
     IAttachment<?, ?> payoutAttachment = payoutAttachmentFactory.create(
         netAmount, cfg.cod.getReturnExpirationDuration());
     MailUser systemSender = database.getOrCreateUser(SystemMailUser.SYSTEM_USER);
+    MailMetadata payoutMetadata = MailMetadata.builder()
+        .put(MailMetadataKeys.SOURCE, MailMetadataKeys.SOURCE_COD_PAYOUT)
+        .put(MailMetadataKeys.RELATED_MAIL_ID, original.id())
+        .put(MailMetadataKeys.COD_BUYER_ID, buyer.getUniqueId())
+        .put(MailMetadataKeys.COD_GROSS_AMOUNT, price)
+        .put(MailMetadataKeys.COD_TAX_AMOUNT, tax)
+        .put(MailMetadataKeys.COD_NET_AMOUNT, netAmount)
+        .build();
     MailImpl payoutMail = new MailImpl(
         UUID.randomUUID(), systemSender, original.sender(), subject, content,
-        List.of(payoutAttachment), false, LocalDateTime.now());
+        List.of(payoutAttachment), false, LocalDateTime.now(),
+        0.0, CodStatus.NONE, null, null, payoutMetadata);
     database.createMail(payoutMail);
   }
 
@@ -909,10 +981,109 @@ public class MailServiceImpl implements MailService {
         })
         .collect(Collectors.toCollection(ArrayList::new));
     MailUser systemSender = database.getOrCreateUser(SystemMailUser.SYSTEM_USER);
+    MailMetadata returnMetadata = MailMetadata.builder()
+        .put(MailMetadataKeys.SOURCE, MailMetadataKeys.SOURCE_COD_RETURN)
+        .put(MailMetadataKeys.RELATED_MAIL_ID, original.id())
+        .put(MailMetadataKeys.COD_RETURN_REASON,
+            expired ? MailMetadataKeys.COD_RETURN_REASON_EXPIRED
+                : MailMetadataKeys.COD_RETURN_REASON_REJECTED)
+        .build();
     MailImpl returnMail = new MailImpl(
         UUID.randomUUID(), systemSender, original.sender(), subject, content,
-        returnedAttachments, false, LocalDateTime.now());
+        returnedAttachments, false, LocalDateTime.now(),
+        0.0, CodStatus.NONE, null, null, returnMetadata);
     database.createMail(returnMail);
+  }
+
+  @Override
+  public CompletableFuture<Mail> setMetadata(UUID mailId, Key key, String value) {
+    Objects.requireNonNull(mailId, "mailId");
+    Key normalized = MailMetadata.normalizeKey(key);
+    MailMetadataKeys.requireNotReserved(normalized);
+    Objects.requireNonNull(value, "value");
+    return executor.supplyAsync(() -> {
+      synchronized (metadataLock(mailId)) {
+        MailImpl mail = database.getMail(mailId).orElseThrow(
+            () -> MailException.mailNotFound(mailId));
+        MailMetadata previous = mail.metadata();
+        database.setMailMetadata(mailId, normalized, value);
+        MailMetadata updated = previous.toBuilder().put(normalized, value).build();
+        if (!updated.equals(previous)) {
+          mail.setMetadata(updated);
+          eventDispatcher.accept(new MailMetadataUpdateEvent(mail, previous, updated));
+        }
+        return mail;
+      }
+    });
+  }
+
+  @Override
+  public CompletableFuture<Mail> removeMetadata(UUID mailId, Key key) {
+    Objects.requireNonNull(mailId, "mailId");
+    Key normalized = MailMetadata.normalizeKey(key);
+    MailMetadataKeys.requireNotReserved(normalized);
+    return executor.supplyAsync(() -> {
+      synchronized (metadataLock(mailId)) {
+        MailImpl mail = database.getMail(mailId).orElseThrow(
+            () -> MailException.mailNotFound(mailId));
+        MailMetadata previous = mail.metadata();
+        if (database.removeMailMetadata(mailId, normalized)) {
+          MailMetadata updated = previous.toBuilder().remove(normalized).build();
+          mail.setMetadata(updated);
+          eventDispatcher.accept(new MailMetadataUpdateEvent(mail, previous, updated));
+        }
+        return mail;
+      }
+    });
+  }
+
+  @Override
+  public CompletableFuture<Mail> updateMetadata(UUID mailId,
+      Consumer<MailMetadata.Builder> mutator) {
+    Objects.requireNonNull(mailId, "mailId");
+    Objects.requireNonNull(mutator, "mutator");
+    return executor.supplyAsync(() -> {
+      synchronized (metadataLock(mailId)) {
+        MailImpl mail = database.getMail(mailId).orElseThrow(
+            () -> MailException.mailNotFound(mailId));
+        MailMetadata previous = mail.metadata();
+        MailMetadata.Builder builder = previous.toBuilder();
+        mutator.accept(builder);
+        MailMetadata updated = builder.build();
+        Preconditions.checkArgument(
+            updated.byNamespace(MailMetadataKeys.NAMESPACE)
+                .equals(previous.byNamespace(MailMetadataKeys.NAMESPACE)),
+            "Metadata namespace '%s' is reserved for internal MailBox use and cannot be modified or removed",
+            MailMetadataKeys.NAMESPACE);
+        if (!updated.equals(previous)) {
+          database.replaceMailMetadata(mailId, updated);
+          mail.setMetadata(updated);
+          eventDispatcher.accept(new MailMetadataUpdateEvent(mail, previous, updated));
+        }
+        return mail;
+      }
+    });
+  }
+
+  @Override
+  public CompletableFuture<Page<Mail>> findByMetadata(
+      Collection<MetadataFilter> filters,
+      MailSort sort,
+      int page,
+      int pageSize) {
+    Objects.requireNonNull(filters, "filters");
+    Objects.requireNonNull(sort, "sort");
+    Preconditions.checkArgument(page >= 1, "page must be >= 1: " + page);
+    Preconditions.checkArgument(pageSize >= 1, "pageSize must be >= 1: " + pageSize);
+    List<MetadataFilter> filterList = List.copyOf(filters);
+    Preconditions.checkArgument(!filterList.isEmpty(), "filters must not be empty");
+    return executor.supplyAsync(() -> {
+      long total = database.countMailsByMetadata(filterList);
+      List<Mail> items = total == 0L
+          ? List.of()
+          : List.copyOf(database.queryMailsByMetadata(filterList, sort, page, pageSize));
+      return new Page<>(items, page, pageSize, total);
+    });
   }
 
   private static Throwable unwrapCompletion(Throwable throwable) {
@@ -927,7 +1098,8 @@ public class MailServiceImpl implements MailService {
   }
 
   private record ConsumedSendResources(double chargedAmount,
-      List<IAttachment<?, ?>> consumedAttachments) {
+      List<IAttachment<?, ?>> consumedAttachments,
+      @Nullable String senderWorld) {
   }
 
   private record PreparedCodPayment(MailImpl mail, double price, double tax,

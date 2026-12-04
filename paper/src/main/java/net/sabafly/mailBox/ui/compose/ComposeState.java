@@ -8,6 +8,7 @@ import org.jspecify.annotations.Nullable;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.UUID;
 
 @NullMarked
 public final class ComposeState {
@@ -18,6 +19,7 @@ public final class ComposeState {
     private String codPriceInput;
     private final List<IAttachment<?, ?>> attachments;
     private final boolean templateMode;
+    private final @Nullable UUID replyToMailId;
     private @Nullable Component errorMessage;
 
     public ComposeState(
@@ -26,12 +28,23 @@ public final class ComposeState {
             String content,
             List<IAttachment<?, ?>> attachments,
             boolean templateMode) {
+        this(recipientInput, subject, content, attachments, templateMode, null);
+    }
+
+    public ComposeState(
+            String recipientInput,
+            String subject,
+            String content,
+            List<IAttachment<?, ?>> attachments,
+            boolean templateMode,
+            @Nullable UUID replyToMailId) {
         this.recipientInput = Objects.requireNonNullElse(recipientInput, "");
         this.subject = Objects.requireNonNullElse(subject, "");
         this.content = Objects.requireNonNullElse(content, "");
         this.codPriceInput = "";
         this.attachments = new ArrayList<>(Objects.requireNonNull(attachments, "attachments"));
         this.templateMode = templateMode;
+        this.replyToMailId = replyToMailId;
     }
 
     public String recipientInput() {
@@ -72,6 +85,10 @@ public final class ComposeState {
 
     public boolean templateMode() {
         return templateMode;
+    }
+
+    public @Nullable UUID replyToMailId() {
+        return replyToMailId;
     }
 
     public @Nullable Component errorMessage() {

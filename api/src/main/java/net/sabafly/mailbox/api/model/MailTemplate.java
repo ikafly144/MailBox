@@ -40,4 +40,11 @@ public interface MailTemplate {
     default double codPrice() {
         return 0.0;
     }
+
+    /**
+     * @return immutable custom metadata configured on this template
+     */
+    default MailMetadata metadata() {
+        return MailMetadata.empty();
+    }
 }

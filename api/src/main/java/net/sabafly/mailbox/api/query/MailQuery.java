@@ -1,8 +1,12 @@
 package net.sabafly.mailbox.api.query;
 
 import com.google.common.base.Preconditions;
+import net.kyori.adventure.key.Key;
 import org.jspecify.annotations.Nullable;
 
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
 import java.util.Objects;
 
 /**
@@ -16,7 +20,8 @@ public record MailQuery(
         MailSort sort,
         int page,
         int pageSize,
-        CodFilter codFilter) {
+        CodFilter codFilter,
+        List<MetadataFilter> metadataFilters) {
 
     public static final int DEFAULT_PAGE_SIZE = 10;
 
@@ -27,7 +32,18 @@ public record MailQuery(
             MailSort sort,
             int page,
             int pageSize) {
-        this(searchText, readFilter, attachmentFilter, sort, page, pageSize, CodFilter.ALL);
+        this(searchText, readFilter, attachmentFilter, sort, page, pageSize, CodFilter.ALL, List.of());
+    }
+
+    public MailQuery(
+            @Nullable String searchText,
+            ReadFilter readFilter,
+            AttachmentFilter attachmentFilter,
+            MailSort sort,
+            int page,
+            int pageSize,
+            CodFilter codFilter) {
+        this(searchText, readFilter, attachmentFilter, sort, page, pageSize, codFilter, List.of());
     }
 
     public MailQuery {
@@ -35,6 +51,7 @@ public record MailQuery(
         Objects.requireNonNull(attachmentFilter, "attachmentFilter");
         Objects.requireNonNull(sort, "sort");
         Objects.requireNonNull(codFilter, "codFilter");
+        metadataFilters = List.copyOf(Objects.requireNonNull(metadataFilters, "metadataFilters"));
         Preconditions.checkArgument(page >= 1, "page must be >= 1: " + page);
         Preconditions.checkArgument(pageSize >= 1, "pageSize must be >= 1: " + pageSize);
         if (searchText != null) {
@@ -61,6 +78,7 @@ public record MailQuery(
         private int page = 1;
         private int pageSize = DEFAULT_PAGE_SIZE;
         private CodFilter codFilter = CodFilter.ALL;
+        private final List<MetadataFilter> metadataFilters = new ArrayList<>();
 
         private Builder() {
         }
@@ -100,8 +118,30 @@ public record MailQuery(
             return this;
         }
 
+        public Builder hasMetadata(Key key) {
+            return addMetadataFilter(MetadataFilter.hasKey(key));
+        }
+
+        public Builder metadataEquals(Key key, String value) {
+            return addMetadataFilter(MetadataFilter.equalsValue(key, value));
+        }
+
+        public Builder addMetadataFilter(MetadataFilter filter) {
+            this.metadataFilters.add(Objects.requireNonNull(filter, "filter"));
+            return this;
+        }
+
+        public Builder metadataFilters(Collection<MetadataFilter> filters) {
+            Objects.requireNonNull(filters, "filters");
+            List<MetadataFilter> copy = List.copyOf(filters);
+            this.metadataFilters.clear();
+            this.metadataFilters.addAll(copy);
+            return this;
+        }
+
         public MailQuery build() {
-            return new MailQuery(searchText, readFilter, attachmentFilter, sort, page, pageSize, codFilter);
+            return new MailQuery(searchText, readFilter, attachmentFilter, sort, page, pageSize, codFilter,
+                    metadataFilters);
         }
     }
 }

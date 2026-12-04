@@ -1,6 +1,7 @@
 package net.sabafly.mailbox.api.model;
 
 import com.google.common.base.Preconditions;
+import net.kyori.adventure.key.Key;
 import net.sabafly.mailbox.api.attachment.Attachment;
 import net.sabafly.mailbox.api.attachment.AttachmentType;
 import org.jspecify.annotations.Nullable;
@@ -9,7 +10,9 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
 
 /**
  * Immutable specification for sending a new mail.
@@ -22,7 +25,8 @@ public record MailDraft(
         List<Attachment<?>> attachments,
         boolean parsePlaceholders,
         double codPrice,
-        @Nullable Duration codExpireDuration) {
+        @Nullable Duration codExpireDuration,
+        MailMetadata metadata) {
 
     public MailDraft(
             MailUser sender,
@@ -31,7 +35,20 @@ public record MailDraft(
             String content,
             List<Attachment<?>> attachments,
             boolean parsePlaceholders) {
-        this(sender, receiver, subject, content, attachments, parsePlaceholders, 0.0, null);
+        this(sender, receiver, subject, content, attachments, parsePlaceholders, 0.0, null, MailMetadata.empty());
+    }
+
+    public MailDraft(
+            MailUser sender,
+            MailUser receiver,
+            String subject,
+            String content,
+            List<Attachment<?>> attachments,
+            boolean parsePlaceholders,
+            double codPrice,
+            @Nullable Duration codExpireDuration) {
+        this(sender, receiver, subject, content, attachments, parsePlaceholders, codPrice, codExpireDuration,
+                MailMetadata.empty());
     }
 
     public MailDraft {
@@ -53,6 +70,8 @@ public record MailDraft(
             Preconditions.checkArgument(!codExpireDuration.isZero() && !codExpireDuration.isNegative(),
                     "codExpireDuration must be positive: " + codExpireDuration);
         }
+        Objects.requireNonNull(metadata, "metadata");
+        metadata.keys().forEach(MailMetadataKeys::requireNotReserved);
     }
 
     public static Builder builder() {
@@ -68,6 +87,7 @@ public record MailDraft(
         private boolean parsePlaceholders = false;
         private double codPrice = 0.0;
         private @Nullable Duration codExpireDuration;
+        private final MailMetadata.Builder metadataBuilder = MailMetadata.builder();
 
         private Builder() {
         }
@@ -118,6 +138,75 @@ public record MailDraft(
             return this;
         }
 
+        public Builder metadata(MailMetadata metadata) {
+            Objects.requireNonNull(metadata, "metadata");
+            metadata.keys().forEach(MailMetadataKeys::requireNotReserved);
+            this.metadataBuilder.clear().putAll(metadata);
+            return this;
+        }
+
+        public Builder metadata(Map<Key, String> entries) {
+            Objects.requireNonNull(entries, "entries");
+            entries.keySet().forEach(MailMetadataKeys::requireNotReserved);
+            this.metadataBuilder.clear().putAll(entries);
+            return this;
+        }
+
+        public Builder putMetadata(Key key, String value) {
+            MailMetadataKeys.requireNotReserved(key);
+            this.metadataBuilder.put(key, value);
+            return this;
+        }
+
+        public Builder putMetadata(Key key, int value) {
+            MailMetadataKeys.requireNotReserved(key);
+            this.metadataBuilder.put(key, value);
+            return this;
+        }
+
+        public Builder putMetadata(Key key, long value) {
+            MailMetadataKeys.requireNotReserved(key);
+            this.metadataBuilder.put(key, value);
+            return this;
+        }
+
+        public Builder putMetadata(Key key, double value) {
+            MailMetadataKeys.requireNotReserved(key);
+            this.metadataBuilder.put(key, value);
+            return this;
+        }
+
+        public Builder putMetadata(Key key, boolean value) {
+            MailMetadataKeys.requireNotReserved(key);
+            this.metadataBuilder.put(key, value);
+            return this;
+        }
+
+        public Builder putMetadata(Key key, UUID value) {
+            MailMetadataKeys.requireNotReserved(key);
+            this.metadataBuilder.put(key, value);
+            return this;
+        }
+
+        public Builder putAllMetadata(Map<Key, String> entries) {
+            Objects.requireNonNull(entries, "entries");
+            entries.keySet().forEach(MailMetadataKeys::requireNotReserved);
+            this.metadataBuilder.putAll(entries);
+            return this;
+        }
+
+        public Builder putAllMetadata(MailMetadata metadata) {
+            Objects.requireNonNull(metadata, "metadata");
+            metadata.keys().forEach(MailMetadataKeys::requireNotReserved);
+            this.metadataBuilder.putAll(metadata);
+            return this;
+        }
+
+        public Builder removeMetadata(Key key) {
+            this.metadataBuilder.remove(key);
+            return this;
+        }
+
         public MailDraft build() {
             return new MailDraft(
                     Objects.requireNonNull(sender, "sender must be set"),
@@ -127,7 +216,8 @@ public record MailDraft(
                     attachments,
                     parsePlaceholders,
                     codPrice,
-                    codExpireDuration);
+                    codExpireDuration,
+                    metadataBuilder.build());
         }
     }
 }

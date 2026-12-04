@@ -5,6 +5,8 @@ import net.sabafly.mailBox.MailBox;
 import net.sabafly.mailBox.configuration.Config;
 import net.sabafly.mailbox.api.attachment.Attachment;
 import net.sabafly.mailbox.api.model.CodStatus;
+import net.sabafly.mailbox.api.model.MailMetadata;
+import net.sabafly.mailbox.api.model.MailMetadataKeys;
 import net.sabafly.mailbox.api.model.MailTemplate;
 import net.sabafly.mailbox.api.model.MailTemplateDraft;
 import net.sabafly.mailbox.api.model.MailUser;
@@ -46,6 +48,7 @@ public class MailTemplateImpl implements Comparable<MailTemplateImpl>, MailTempl
     private @Nullable String permission;
     @Setter
     private double codPrice;
+    private MailMetadata metadata;
 
     public MailTemplateImpl(MailTemplateImpl template) {
         this(
@@ -59,7 +62,8 @@ public class MailTemplateImpl implements Comparable<MailTemplateImpl>, MailTempl
                 template.endTime,
                 template.interval,
                 template.permission,
-                template.codPrice);
+                template.codPrice,
+                template.metadata);
     }
 
     public MailTemplateImpl(
@@ -73,7 +77,8 @@ public class MailTemplateImpl implements Comparable<MailTemplateImpl>, MailTempl
             @Nullable LocalDateTime endTime,
             @Nullable Duration interval,
             @Nullable String permission) {
-        this(id, subject, content, attachments, autoSend, sender, startTime, endTime, interval, permission, 0.0);
+        this(id, subject, content, attachments, autoSend, sender, startTime, endTime, interval, permission, 0.0,
+                MailMetadata.empty());
     }
 
     public MailTemplateImpl(
@@ -88,6 +93,23 @@ public class MailTemplateImpl implements Comparable<MailTemplateImpl>, MailTempl
             @Nullable Duration interval,
             @Nullable String permission,
             double codPrice) {
+        this(id, subject, content, attachments, autoSend, sender, startTime, endTime, interval, permission, codPrice,
+                MailMetadata.empty());
+    }
+
+    public MailTemplateImpl(
+            UUID id,
+            String subject,
+            String content,
+            List<IAttachment<?, ?>> attachments,
+            boolean autoSend,
+            MailUser sender,
+            @Nullable LocalDateTime startTime,
+            @Nullable LocalDateTime endTime,
+            @Nullable Duration interval,
+            @Nullable String permission,
+            double codPrice,
+            MailMetadata metadata) {
         this.id = Objects.requireNonNull(id, "id");
         this.subject = Objects.requireNonNull(subject, "subject");
         this.content = Objects.requireNonNull(content, "content");
@@ -99,6 +121,7 @@ public class MailTemplateImpl implements Comparable<MailTemplateImpl>, MailTempl
         this.interval = interval;
         this.permission = permission;
         this.codPrice = codPrice;
+        this.metadata = Objects.requireNonNull(metadata, "metadata");
     }
 
     public static MailTemplateImpl createNow(
@@ -117,7 +140,8 @@ public class MailTemplateImpl implements Comparable<MailTemplateImpl>, MailTempl
                 null,
                 null,
                 null,
-                0.0);
+                0.0,
+                MailMetadata.empty());
     }
 
     public static MailTemplateImpl fromDraft(MailTemplateDraft draft, MailUser defaultSender) {
@@ -135,7 +159,8 @@ public class MailTemplateImpl implements Comparable<MailTemplateImpl>, MailTempl
                 draft.endTime(),
                 draft.interval(),
                 draft.permission(),
-                draft.codPrice());
+                draft.codPrice(),
+                draft.metadata());
     }
 
     @Override
@@ -207,7 +232,29 @@ public class MailTemplateImpl implements Comparable<MailTemplateImpl>, MailTempl
         return codPrice;
     }
 
+    @Override
+    public MailMetadata metadata() {
+        return metadata;
+    }
+
+    public void setMetadata(MailMetadata metadata) {
+        this.metadata = Objects.requireNonNull(metadata, "metadata");
+    }
+
     public MailImpl createMail(MailUser receiver) {
+        return createMailWithMetadata(receiver, this.metadata);
+    }
+
+    public MailImpl createAutoSendMail(MailUser receiver, long intervalCount) {
+        MailMetadata merged = this.metadata.toBuilder()
+                .put(MailMetadataKeys.SOURCE, MailMetadataKeys.SOURCE_TEMPLATE_AUTO)
+                .put(MailMetadataKeys.TEMPLATE_ID, id)
+                .put(MailMetadataKeys.TEMPLATE_INTERVAL, intervalCount)
+                .build();
+        return createMailWithMetadata(receiver, merged);
+    }
+
+    private MailImpl createMailWithMetadata(MailUser receiver, MailMetadata mailMetadata) {
         List<IAttachment<?, ?>> newAttachments = attachments.stream()
                 .map(IAttachment::create)
                 .collect(Collectors.toList());
@@ -232,7 +279,7 @@ public class MailTemplateImpl implements Comparable<MailTemplateImpl>, MailTempl
                         .orElse(null)
                 : null;
         return MailImpl.createFromTemplateNow(sender, receiver, resolvedTitle, resolvedContent, newAttachments,
-                codPrice, codStatus, codExpiresAt);
+                codPrice, codStatus, codExpiresAt, mailMetadata);
     }
 
     public long intervalCount() {
@@ -263,13 +310,14 @@ public class MailTemplateImpl implements Comparable<MailTemplateImpl>, MailTempl
                 && Objects.equals(this.endTime, that.endTime)
                 && Objects.equals(this.interval, that.interval)
                 && Objects.equals(this.permission, that.permission)
-                && Double.compare(this.codPrice, that.codPrice) == 0;
+                && Double.compare(this.codPrice, that.codPrice) == 0
+                && Objects.equals(this.metadata, that.metadata);
     }
 
     @Override
     public int hashCode() {
         return Objects.hash(id, subject, content, attachments, autoSend, sender, startTime, endTime, interval,
-                permission, codPrice);
+                permission, codPrice, metadata);
     }
 
     @Override

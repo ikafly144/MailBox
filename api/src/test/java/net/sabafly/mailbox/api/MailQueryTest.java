@@ -1,9 +1,12 @@
 package net.sabafly.mailbox.api;
 
+import net.kyori.adventure.key.Key;
+import net.sabafly.mailbox.api.model.MailMetadataKeys;
 import net.sabafly.mailbox.api.query.AttachmentFilter;
 import net.sabafly.mailbox.api.query.CodFilter;
 import net.sabafly.mailbox.api.query.MailQuery;
 import net.sabafly.mailbox.api.query.MailSort;
+import net.sabafly.mailbox.api.query.MetadataFilter;
 import net.sabafly.mailbox.api.query.Page;
 import net.sabafly.mailbox.api.query.ReadFilter;
 import org.junit.jupiter.api.Test;
@@ -24,6 +27,30 @@ class MailQueryTest {
         assertEquals(MailSort.NEWEST_FIRST, query.sort());
         assertEquals(1, query.page());
         assertEquals(MailQuery.DEFAULT_PAGE_SIZE, query.pageSize());
+        assertTrue(query.metadataFilters().isEmpty());
+    }
+
+    @Test
+    void metadataFiltersWorkIncludingReservedKeysAndLegacyConstructors() {
+        Key customKey = Key.key("shop", "order_id");
+        MailQuery filtered = MailQuery.builder()
+                .hasMetadata(customKey)
+                .metadataEquals(MailMetadataKeys.SOURCE, MailMetadataKeys.SOURCE_API)
+                .build();
+
+        assertEquals(2, filtered.metadataFilters().size());
+        assertEquals(MetadataFilter.hasKey(customKey), filtered.metadataFilters().get(0));
+        assertTrue(filtered.metadataFilters().get(0).isKeyPresenceOnly());
+        assertEquals(
+                MetadataFilter.equalsValue(MailMetadataKeys.SOURCE, MailMetadataKeys.SOURCE_API),
+                filtered.metadataFilters().get(1));
+        assertFalse(filtered.metadataFilters().get(1).isKeyPresenceOnly());
+
+        MailQuery legacy6 = new MailQuery(null, ReadFilter.ALL, AttachmentFilter.ALL, MailSort.NEWEST_FIRST, 1, 10);
+        MailQuery legacy7 = new MailQuery(null, ReadFilter.ALL, AttachmentFilter.ALL, MailSort.NEWEST_FIRST, 1, 10,
+                CodFilter.ALL);
+        assertTrue(legacy6.metadataFilters().isEmpty());
+        assertTrue(legacy7.metadataFilters().isEmpty());
     }
 
     @Test

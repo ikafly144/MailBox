@@ -7,6 +7,7 @@ import net.sabafly.mailbox.api.attachment.AttachmentType;
 import net.sabafly.mailbox.api.exception.MailException;
 import net.sabafly.mailbox.api.model.Mail;
 import net.sabafly.mailbox.api.model.MailDraft;
+import net.sabafly.mailbox.api.model.MailMetadataKeys;
 import net.sabafly.mailbox.api.model.MailTemplate;
 import net.sabafly.mailbox.api.model.MailTemplateDraft;
 import net.sabafly.mailbox.api.model.MailUser;
@@ -58,6 +59,8 @@ public class TemplateServiceImpl implements TemplateService {
     @Override
     public CompletableFuture<MailTemplate> update(MailTemplate template) {
         Objects.requireNonNull(template, "template");
+        Objects.requireNonNull(template.metadata(), "metadata");
+        template.metadata().keys().forEach(MailMetadataKeys::requireNotReserved);
         return executor.supplyAsync(() -> {
             if (template.codPrice() > 0.0
                     && template.attachments().stream().anyMatch(a -> a.type() == AttachmentType.VAULT_VALUE)) {
@@ -77,6 +80,7 @@ public class TemplateServiceImpl implements TemplateService {
                                     .interval(template.interval())
                                     .permission(template.permission())
                                     .codPrice(template.codPrice())
+                                    .metadata(template.metadata())
                                     .build(),
                             template.sender());
             database.updateMailTemplate(impl);
@@ -152,7 +156,11 @@ public class TemplateServiceImpl implements TemplateService {
                             .content(rendered.content())
                             .attachments(rendered.attachmentsInternal())
                             .codPrice(template.codPrice())
+                            .metadata(template.metadata())
                             .build();
+                    if (mailService instanceof MailServiceImpl impl) {
+                        return impl.sendFromTemplate(draft, template.id());
+                    }
                     return mailService.send(draft);
                 });
     }

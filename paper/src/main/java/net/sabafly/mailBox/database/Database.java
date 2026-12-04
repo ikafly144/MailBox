@@ -6,8 +6,11 @@ import net.sabafly.mailBox.mail.IAttachment;
 import net.sabafly.mailBox.mail.MailImpl;
 import net.sabafly.mailBox.mail.MailTemplateImpl;
 import net.sabafly.mailbox.api.model.CodStatus;
+import net.sabafly.mailbox.api.model.MailMetadata;
 import net.sabafly.mailbox.api.model.MailUser;
 import net.sabafly.mailbox.api.query.MailQuery;
+import net.sabafly.mailbox.api.query.MailSort;
+import net.sabafly.mailbox.api.query.MetadataFilter;
 import org.apache.commons.lang3.tuple.Pair;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
@@ -153,4 +156,18 @@ public interface Database {
     void resetMailAttachmentsReceiveTime(UUID mailId, LocalDateTime receiveTime);
 
     List<MailImpl> getExpiredPendingCodMails(LocalDateTime now);
+
+    Map<UUID, MailMetadata> getMailMetadataBatch(Collection<UUID> mailIds);
+
+    void setMailMetadata(UUID mailId, Key key, String value);
+
+    boolean removeMailMetadata(UUID mailId, Key key);
+
+    void replaceMailMetadata(UUID mailId, MailMetadata metadata);
+
+    MailMetadata getTemplateMetadata(UUID templateId);
+
+    List<MailImpl> queryMailsByMetadata(List<MetadataFilter> filters, MailSort sort, int page, int pageSize);
+
+    long countMailsByMetadata(List<MetadataFilter> filters);
 }

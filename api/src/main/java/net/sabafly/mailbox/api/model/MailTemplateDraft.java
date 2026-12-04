@@ -1,6 +1,7 @@
 package net.sabafly.mailbox.api.model;
 
 import com.google.common.base.Preconditions;
+import net.kyori.adventure.key.Key;
 import net.sabafly.mailbox.api.attachment.Attachment;
 import net.sabafly.mailbox.api.attachment.AttachmentType;
 import org.jspecify.annotations.Nullable;
@@ -10,7 +11,9 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
 
 /**
  * Immutable specification for creating a new {@link MailTemplate}.
@@ -25,7 +28,8 @@ public record MailTemplateDraft(
         @Nullable LocalDateTime endTime,
         @Nullable Duration interval,
         @Nullable String permission,
-        double codPrice) {
+        double codPrice,
+        MailMetadata metadata) {
 
     public MailTemplateDraft(
             String subject,
@@ -37,7 +41,23 @@ public record MailTemplateDraft(
             @Nullable LocalDateTime endTime,
             @Nullable Duration interval,
             @Nullable String permission) {
-        this(subject, content, sender, attachments, autoSend, startTime, endTime, interval, permission, 0.0);
+        this(subject, content, sender, attachments, autoSend, startTime, endTime, interval, permission, 0.0,
+                MailMetadata.empty());
+    }
+
+    public MailTemplateDraft(
+            String subject,
+            String content,
+            @Nullable MailUser sender,
+            List<Attachment<?>> attachments,
+            boolean autoSend,
+            @Nullable LocalDateTime startTime,
+            @Nullable LocalDateTime endTime,
+            @Nullable Duration interval,
+            @Nullable String permission,
+            double codPrice) {
+        this(subject, content, sender, attachments, autoSend, startTime, endTime, interval, permission, codPrice,
+                MailMetadata.empty());
     }
 
     public MailTemplateDraft {
@@ -52,6 +72,8 @@ public record MailTemplateDraft(
                     attachments.stream().noneMatch(a -> a.type() == AttachmentType.VAULT_VALUE),
                     "COD mail template cannot contain Vault currency attachments");
         }
+        Objects.requireNonNull(metadata, "metadata");
+        metadata.keys().forEach(MailMetadataKeys::requireNotReserved);
     }
 
     public static Builder builder() {
@@ -69,6 +91,7 @@ public record MailTemplateDraft(
         private @Nullable Duration interval;
         private @Nullable String permission;
         private double codPrice = 0.0;
+        private final MailMetadata.Builder metadataBuilder = MailMetadata.builder();
 
         private Builder() {
         }
@@ -129,6 +152,75 @@ public record MailTemplateDraft(
             return this;
         }
 
+        public Builder metadata(MailMetadata metadata) {
+            Objects.requireNonNull(metadata, "metadata");
+            metadata.keys().forEach(MailMetadataKeys::requireNotReserved);
+            this.metadataBuilder.clear().putAll(metadata);
+            return this;
+        }
+
+        public Builder metadata(Map<Key, String> entries) {
+            Objects.requireNonNull(entries, "entries");
+            entries.keySet().forEach(MailMetadataKeys::requireNotReserved);
+            this.metadataBuilder.clear().putAll(entries);
+            return this;
+        }
+
+        public Builder putMetadata(Key key, String value) {
+            MailMetadataKeys.requireNotReserved(key);
+            this.metadataBuilder.put(key, value);
+            return this;
+        }
+
+        public Builder putMetadata(Key key, int value) {
+            MailMetadataKeys.requireNotReserved(key);
+            this.metadataBuilder.put(key, value);
+            return this;
+        }
+
+        public Builder putMetadata(Key key, long value) {
+            MailMetadataKeys.requireNotReserved(key);
+            this.metadataBuilder.put(key, value);
+            return this;
+        }
+
+        public Builder putMetadata(Key key, double value) {
+            MailMetadataKeys.requireNotReserved(key);
+            this.metadataBuilder.put(key, value);
+            return this;
+        }
+
+        public Builder putMetadata(Key key, boolean value) {
+            MailMetadataKeys.requireNotReserved(key);
+            this.metadataBuilder.put(key, value);
+            return this;
+        }
+
+        public Builder putMetadata(Key key, UUID value) {
+            MailMetadataKeys.requireNotReserved(key);
+            this.metadataBuilder.put(key, value);
+            return this;
+        }
+
+        public Builder putAllMetadata(Map<Key, String> entries) {
+            Objects.requireNonNull(entries, "entries");
+            entries.keySet().forEach(MailMetadataKeys::requireNotReserved);
+            this.metadataBuilder.putAll(entries);
+            return this;
+        }
+
+        public Builder putAllMetadata(MailMetadata metadata) {
+            Objects.requireNonNull(metadata, "metadata");
+            metadata.keys().forEach(MailMetadataKeys::requireNotReserved);
+            this.metadataBuilder.putAll(metadata);
+            return this;
+        }
+
+        public Builder removeMetadata(Key key) {
+            this.metadataBuilder.remove(key);
+            return this;
+        }
+
         public MailTemplateDraft build() {
             return new MailTemplateDraft(
                     Objects.requireNonNull(subject, "subject must be set"),
@@ -140,7 +232,8 @@ public record MailTemplateDraft(
                     endTime,
                     interval,
                     permission,
-                    codPrice);
+                    codPrice,
+                    metadataBuilder.build());
         }
     }
 }
