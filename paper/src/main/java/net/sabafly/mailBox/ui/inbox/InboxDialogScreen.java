@@ -259,7 +259,7 @@ public class InboxDialogScreen extends DialogScreen {
         for (Mail mail : pageMails) {
             Component label = UiComponents.mailButtonLabel(mail, 24)
                     .append(Component.text(" - " + mail.sender().name(), NamedTextColor.GRAY));
-            inputs.add(DialogInput.bool("sel_" + mail.id(), label)
+            inputs.add(DialogInput.bool(selectionInputKey(mail.id()), label)
                     .initial(currentState.selectedIds().contains(mail.id()))
                     .build());
         }
@@ -378,10 +378,14 @@ public class InboxDialogScreen extends DialogScreen {
         }
     }
 
+    static String selectionInputKey(UUID mailId) {
+        return "sel_" + mailId.toString().replace("-", "");
+    }
+
     private InboxState mergeSelection(InboxState currentState, List<UUID> pageIds, DialogResponseView response) {
         Set<UUID> checked = new LinkedHashSet<>();
         for (UUID id : pageIds) {
-            if (Boolean.TRUE.equals(response.getBoolean("sel_" + id))) {
+            if (Boolean.TRUE.equals(response.getBoolean(selectionInputKey(id)))) {
                 checked.add(id);
             }
         }

@@ -56,4 +56,16 @@ class InboxStateTest {
         assertTrue(backToPage1.clearSelection().selectedIds().isEmpty());
         assertEquals(Set.of(page1A, page1B), backToPage1.clearSelection().selectAllOnPage(List.of(page1A, page1B)).selectedIds());
     }
+
+    @Test
+    void selectionInputKeyContainsOnlyValidDialogIdentifierChars() {
+        UUID first = UUID.randomUUID();
+        UUID second = UUID.randomUUID();
+        String firstKey = InboxDialogScreen.selectionInputKey(first);
+        String secondKey = InboxDialogScreen.selectionInputKey(second);
+
+        assertTrue(firstKey.matches("^[A-Za-z0-9_]+$"), "Invalid dialog input key: " + firstKey);
+        assertTrue(secondKey.matches("^[A-Za-z0-9_]+$"), "Invalid dialog input key: " + secondKey);
+        assertNotEquals(firstKey, secondKey);
+    }
 }
