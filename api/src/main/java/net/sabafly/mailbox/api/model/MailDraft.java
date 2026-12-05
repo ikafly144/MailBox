@@ -56,7 +56,6 @@ public record MailDraft(
         Objects.requireNonNull(receiver, "receiver");
         Objects.requireNonNull(subject, "subject");
         Objects.requireNonNull(content, "content");
-        Preconditions.checkArgument(!subject.isBlank(), "subject must not be blank");
         attachments = List.copyOf(Objects.requireNonNull(attachments, "attachments"));
         Preconditions.checkArgument(Double.isFinite(codPrice) && codPrice >= 0.0,
                 "codPrice must be finite and >= 0: " + codPrice);

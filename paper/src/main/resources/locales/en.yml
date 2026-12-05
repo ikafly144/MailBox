@@ -1,6 +1,7 @@
 # MailBox English locale
 
 system-name: System
+empty-subject: <gray>(No Subject)</gray>
 mail-menu-title: <red>Mail</red><white>Box</white>
 mail-viewer-menu-title: <red>Mail</red><white>Viewer</white>
 create-mail-menu-title: <red>Create</red><white>Mail</white>
@@ -34,7 +35,7 @@ attachment-append-command: <gray>Append Command</gray>
 set-attachment: Set Attachment
 send: Send
 create-mail-success: <green>Mail created successfully</green>
-create-mail-error: <red>Mail creation failed</red>
+empty-content-error: <red>Content cannot be empty</red>
 sender-value: "Sender: <bold><sender></bold>"
 set-sender: Set Sender
 next-page: Next Page

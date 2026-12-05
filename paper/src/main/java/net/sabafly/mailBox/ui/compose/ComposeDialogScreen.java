@@ -347,8 +347,8 @@ public class ComposeDialogScreen extends DialogScreen {
             refresh();
             return;
         }
-        if (state.subject().isBlank() || state.content().isBlank()) {
-            state.setErrorMessage(miniMessage().deserialize(msg.createMailError));
+        if (state.content().isBlank()) {
+            state.setErrorMessage(miniMessage().deserialize(msg.emptyContentError));
             refresh();
             return;
         }

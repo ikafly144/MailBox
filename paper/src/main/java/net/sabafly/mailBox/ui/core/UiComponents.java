@@ -69,34 +69,27 @@ public final class UiComponents {
         return text.substring(0, Math.max(1, maxChars - 3)) + "...";
     }
 
-    public static Component mailButtonLabel(Mail mail, int maxSubjectChars) {
-        return mailButtonLabel(mail, maxSubjectChars, null);
-    }
-
-    public static Component mailButtonLabel(Mail mail, int maxSubjectChars, @Nullable Messages messages) {
+    public static Component mailButtonLabel(Mail mail, int maxSubjectChars, Messages messages) {
         Component prefix = mail.read()
                 ? Component.text("○ ", NamedTextColor.GRAY)
                 : Component.text("● ", NamedTextColor.GREEN);
-        Component subject = Component.text(
-                truncate(mail.subject(), maxSubjectChars),
-                mail.read() ? NamedTextColor.WHITE : NamedTextColor.YELLOW);
+        Component subject = mail.subject().isBlank()
+                ? miniMessage().deserialize(messages.emptySubject)
+                : Component.text(
+                        truncate(mail.subject(), maxSubjectChars),
+                        mail.read() ? NamedTextColor.WHITE : NamedTextColor.YELLOW);
         if (mail.isCodPending()) {
             String formattedPrice = EconomyUtils.formatSafe(mail.codPrice());
-            Component badge = messages != null
-                    ? miniMessage().deserialize(messages.codBadgePending, Placeholder.unparsed("price", formattedPrice))
-                    : Component.text("[COD: " + formattedPrice + "]");
+            Component badge = miniMessage().deserialize(messages.codBadgePending,
+                    Placeholder.unparsed("price", formattedPrice));
             return prefix.append(subject).appendSpace().append(badge.colorIfAbsent(NamedTextColor.GOLD));
         }
         if (mail.codStatus() == CodStatus.REJECTED) {
-            Component badge = messages != null
-                    ? miniMessage().deserialize(messages.codBadgeRejected)
-                    : Component.text("[COD Rejected]");
+            Component badge = miniMessage().deserialize(messages.codBadgeRejected);
             return prefix.append(subject).appendSpace().append(badge.colorIfAbsent(NamedTextColor.GRAY));
         }
         if (mail.codStatus() == CodStatus.EXPIRED) {
-            Component badge = messages != null
-                    ? miniMessage().deserialize(messages.codBadgeExpired)
-                    : Component.text("[COD Expired]");
+            Component badge = miniMessage().deserialize(messages.codBadgeExpired);
             return prefix.append(subject).appendSpace().append(badge.colorIfAbsent(NamedTextColor.GRAY));
         }
         long unclaimed = mail.unclaimedAttachmentCount();
@@ -114,7 +107,9 @@ public final class UiComponents {
         String bodyPreview = truncate(bodyPlain, 80);
 
         List<Component> lines = new ArrayList<>();
-        lines.add(Component.text(mail.subject(), NamedTextColor.GOLD));
+        lines.add(mail.subject().isBlank()
+                ? miniMessage().deserialize(messages.emptySubject)
+                : Component.text(mail.subject(), NamedTextColor.GOLD));
         lines.add(miniMessage().deserialize(
                 messages.mailMenuMailLore
                         .replace("{sender}", mail.sender().name())

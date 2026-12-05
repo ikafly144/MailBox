@@ -2,6 +2,7 @@
 # Translation by: windy664
 
 system-name: 系统
+empty-subject: <gray>(无主题)</gray>
 mail-menu-title: <red>邮件</red><white>箱</white>
 mail-viewer-menu-title: <red>邮件</red><white>查看器</white>
 create-mail-menu-title: <red>创建</red><white>邮件</white>
@@ -35,7 +36,7 @@ attachment-append-command: <gray>添加命令</gray>
 set-attachment: 设置附件
 send: 发送
 create-mail-success: <green>邮件创建成功</green>
-create-mail-error: <red>邮件创建失败</red>
+empty-content-error: <red>内容是空的</red>
 sender-value: "发送者: <bold><sender></bold>"
 set-sender: 设置发送者
 next-page: 下一页

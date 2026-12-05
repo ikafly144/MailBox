@@ -16,6 +16,8 @@ public class Messages {
         @Comment("This field cannot use minimessage")
         public String systemName = "System";
 
+        public String emptySubject = "<gray>(No Subject)</gray>";
+
         public String mailMenuTitle = "<red>Mail</red><white>Box</white>";
         public String mailViewerMenuTitle = "<red>Mail</red><white>Viewer</white>";
         public String createMailMenuTitle = "<red>Create</red><white>Mail</white>";
@@ -50,7 +52,7 @@ public class Messages {
         public String setAttachment = "Set Attachment";
         public String send = "Send";
         public String createMailSuccess = "<green>Mail created successfully</green>";
-        public String createMailError = "<red>Mail creation failed</red>";
+        public String emptyContentError = "<red>Content cannot be empty</red>";
         public String senderValue = "Sender: <bold><sender></bold>";
         public String setSender = "Set Sender";
         public String nextPage = "Next Page";

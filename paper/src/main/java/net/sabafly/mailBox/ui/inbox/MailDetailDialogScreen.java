@@ -144,7 +144,9 @@ public class MailDetailDialogScreen extends DialogScreen {
                                 miniMessage().deserialize(
                                         msg.codPayConfirmContent,
                                         Placeholder.unparsed("price", formattedPrice),
-                                        Placeholder.component("mail_title", plainText().deserialize(mail.subject()))),
+                                        Placeholder.component("mail_title", mail.subject().isBlank()
+                                                ? miniMessage().deserialize(msg.emptySubject)
+                                                : plainText().deserialize(mail.subject()))),
                                 () -> mailService.payCod(viewer, mail.id())
                                         .whenComplete((_, err) -> {
                                             if (err != null) {
@@ -167,7 +169,9 @@ public class MailDetailDialogScreen extends DialogScreen {
                                 miniMessage().deserialize(msg.codRejectConfirmTitle),
                                 miniMessage().deserialize(
                                         msg.codRejectConfirmContent,
-                                        Placeholder.component("mail_title", plainText().deserialize(mail.subject()))),
+                                        Placeholder.component("mail_title", mail.subject().isBlank()
+                                                ? miniMessage().deserialize(msg.emptySubject)
+                                                : plainText().deserialize(mail.subject()))),
                                 () -> mailService.rejectCod(viewer, mail.id())
                                         .whenComplete((_, err) -> {
                                             if (err != null) {
@@ -232,7 +236,11 @@ public class MailDetailDialogScreen extends DialogScreen {
                 && viewer.hasPermission("mailbox.send")
                 && MailUserArgumentType.checkPermission(viewer, mail.sender().key());
         if (canReply) {
-            String replySubject = mail.subject().startsWith("Re: ") ? mail.subject() : "Re: " + mail.subject();
+            String replySubject = mail.subject().startsWith("Re: ")
+                    ? mail.subject()
+                    : mail.subject().isBlank()
+                            ? "Re:"
+                            : "Re: " + mail.subject();
             actions.add(DialogBuilderHelper.button(
                     miniMessage().deserialize(msg.replyButton),
                     BUTTON_WIDTH,
@@ -282,7 +290,9 @@ public class MailDetailDialogScreen extends DialogScreen {
                             miniMessage().deserialize(msg.deleteMailConfirmTitle),
                             miniMessage().deserialize(
                                     msg.deleteMailConfirmContent,
-                                    Placeholder.component("mail_title", plainText().deserialize(mail.subject()))),
+                                    Placeholder.component("mail_title", mail.subject().isBlank()
+                                            ? miniMessage().deserialize(msg.emptySubject)
+                                            : plainText().deserialize(mail.subject()))),
                             () -> mailService.delete(mail.id(), false)
                                     .whenComplete((_, err) -> {
                                         if (err != null) {
@@ -296,7 +306,9 @@ public class MailDetailDialogScreen extends DialogScreen {
                 }));
 
         return Dialog.create(factory -> factory.empty()
-                .base(DialogBase.builder(plainText().deserialize(mail.subject()))
+                .base(DialogBase.builder(mail.subject().isBlank()
+                        ? miniMessage().deserialize(msg.emptySubject)
+                        : plainText().deserialize(mail.subject()))
                         .canCloseWithEscape(true)
                         .body(body)
                         .build())

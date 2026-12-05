@@ -1,6 +1,7 @@
 # MailBox 日本語ロケール
 
 system-name: システム
+empty-subject: <gray>(件名なし)</gray>
 mail-menu-title: <red>メール</red><white>ボックス</white>
 mail-viewer-menu-title: <red>メール</red><white>ビューア</white>
 create-mail-menu-title: <red>メール</red><white>作成</white>
@@ -34,7 +35,7 @@ attachment-append-command: <gray>コマンドを追加</gray>
 set-attachment: 添付を設定
 send: 送信
 create-mail-success: <green>メールが作成されました</green>
-create-mail-error: <red>メールの作成に失敗しました</red>
+empty-content-error: <red>内容は空にできません</red>
 sender-value: "送信者: <bold><sender></bold>"
 set-sender: 送信者を設定
 next-page: 次のページ
