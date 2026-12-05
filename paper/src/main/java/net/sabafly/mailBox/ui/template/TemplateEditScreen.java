@@ -2,6 +2,7 @@ package net.sabafly.mailBox.ui.template;
 
 import net.kyori.adventure.key.Key;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.TextDecoration;
 import net.kyori.adventure.text.minimessage.tag.Tag;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;
@@ -384,11 +385,14 @@ public class TemplateEditScreen extends InventoryScreen {
         var msg = messages();
         ItemStack item = UiComponents.senderHead(template.sender());
         item.editMeta(meta -> {
-            meta.customName(miniMessage().deserialize(
-                    msg.senderValue,
-                    TagResolver.builder()
-                            .tag("sender", Tag.inserting(miniMessage().deserialize(template.sender().name())))
-                            .build()));
+            meta.customName(Component.text()
+                    .style(b -> b.decoration(TextDecoration.ITALIC, false))
+                    .append(miniMessage().deserialize(
+                            msg.senderValue,
+                            TagResolver.builder()
+                                    .tag("sender", Tag.inserting(miniMessage().deserialize(template.sender().name())))
+                                    .build()))
+                    .build());
             meta.lore(List.of(
                     miniMessage().deserialize(msg.leftClickTo.replace("{action}", msg.clickActionSet)),
                     miniMessage().deserialize(msg.rightClickTo.replace("{action}", msg.clickActionUnset))));

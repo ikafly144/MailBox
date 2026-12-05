@@ -2,6 +2,7 @@ package net.sabafly.mailBox.ui.core;
 
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
+import net.kyori.adventure.text.format.TextDecoration;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.sabafly.mailBox.MailBox;
 import net.sabafly.mailBox.configuration.Config;
@@ -58,7 +59,12 @@ public final class UiComponents {
             } catch (IllegalArgumentException | MalformedURLException ignored) {
             }
         });
-        head.editMeta(meta -> meta.itemName(Component.text(sender.name())));
+        head.editMeta(meta -> meta.customName(Component.text()
+                .style(b -> b
+                        .decoration(TextDecoration.ITALIC, false)
+                        .color(NamedTextColor.YELLOW))
+                .append(Component.text(sender.name()))
+                .build()));
         return head;
     }
 
