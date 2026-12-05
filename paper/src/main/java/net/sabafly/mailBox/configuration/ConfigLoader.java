@@ -65,11 +65,12 @@ public class ConfigLoader {
                     loader.save(root);
                 }
                 this.config = root.get(Config.class, new Config());
-                Locale locale = Locale.fromString(this.config.locale);
-                localeManager.loadLocale(locale);
             } else {
                 this.config = new Config();
+                loader.save(loader.createNode().set(Config.class, this.config));
             }
+            Locale locale = Locale.fromString(this.config.locale);
+            localeManager.loadLocale(locale);
         } catch (Exception e) {
             logger.error("Failed to load config", e);
         }
