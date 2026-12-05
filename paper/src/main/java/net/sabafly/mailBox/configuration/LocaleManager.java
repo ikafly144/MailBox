@@ -106,6 +106,9 @@ public class LocaleManager {
         }
 
         for (Locale locale : Locale.values()) {
+            if (locale == Locale.CUSTOM) {
+                continue; // skip custom locale
+            }
             copyResourceIfMissing("/locales/" + locale.fileName() + ".yml",
                     localesDir.resolve(locale.fileName() + ".yml"));
         }
