@@ -116,9 +116,9 @@ reload-success: <green>配置重载成功</green>
 how-to-open-mail: <gray>使用 <command> 或按 <yellow><key:key.quickActions></yellow> 打开你的邮箱。</gray>
 send-template-success: 已向 <count> 名玩家发送 <template>。
 not-enough-money: <red>你没有足够的 <missing_amount> <currency> 来执行此操作</red>
-mail-price-info: "<gray>邮件费用: <yellow><price> <currency></yellow></gray>"
-attachment-price-info: "<gray>附件费用: <yellow><price> <currency> × <count></yellow></gray>"
-total-price-info: "<gray>总费用: <yellow><price> <currency></yellow></gray>"
+mail-price-info: "<gray>邮件费用: <yellow><price></yellow></gray>"
+attachment-price-info: "<gray>附件费用: <yellow><price> × <count></yellow></gray>"
+total-price-info: "<gray>总费用: <yellow><price></yellow></gray>"
 inbox-owner: <dark_gray>{owner} 的收件箱</dark_gray>
 template-already-exists: <red>名为 <template> 的模板已存在</red>
 not-enough-attachment-content: <red>你缺少一些附件内容。</red>

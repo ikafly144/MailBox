@@ -115,9 +115,9 @@ reload-success: <green>Configuration reloaded successfully</green>
 how-to-open-mail: <gray>Use <command> or press <yellow><key:key.quickActions></yellow> to open your mail box.</gray>
 send-template-success: Sent <template> to <count> players.
 not-enough-money: <red>You don't have <missing_amount> <currency> to perform this action</red>
-mail-price-info: "<gray>Mail Price: <yellow><price> <currency></yellow></gray>"
-attachment-price-info: "<gray>Attachment Price: <yellow><price> <currency> × <count></yellow></gray>"
-total-price-info: "<gray>Total Price: <yellow><price> <currency></yellow></gray>"
+mail-price-info: "<gray>Mail Price: <yellow><price></yellow></gray>"
+attachment-price-info: "<gray>Attachment Price: <yellow><price> × <count></yellow></gray>"
+total-price-info: "<gray>Total Price: <yellow><price></yellow></gray>"
 inbox-owner: <dark_gray>{owner}'s inbox</dark_gray>
 template-already-exists: <red>A template with the name <template> already exists</red>
 not-enough-attachment-content: <red>You don't have some contents of attachments.</red>

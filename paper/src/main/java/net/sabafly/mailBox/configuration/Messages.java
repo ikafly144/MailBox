@@ -134,9 +134,9 @@ public class Messages {
         public String howToOpenMail = "<gray>Use <command> or press <yellow><key:key.quickActions></yellow> to open your mail box.</gray>";
         public String sendTemplateSuccess = "Sent <template> to <count> players.";
         public String notEnoughMoney = "<red>You don't have <missing_amount> <currency> to perform this action</red>";
-        public String mailPriceInfo = "<gray>Mail Price: <yellow><price> <currency></yellow></gray>";
-        public String attachmentPriceInfo = "<gray>Attachment Price: <yellow><price> <currency> × <count></yellow></gray>";
-        public String totalPriceInfo = "<gray>Total Price: <yellow><price> <currency></yellow></gray>";
+        public String mailPriceInfo = "<gray>Mail Price: <yellow><price></yellow></gray>";
+        public String attachmentPriceInfo = "<gray>Attachment Price: <yellow><price> × <count></yellow></gray>";
+        public String totalPriceInfo = "<gray>Total Price: <yellow><price></yellow></gray>";
         public String inboxOwner = "<dark_gray>{owner}'s inbox</dark_gray>";
         public String templateAlreadyExists = "<red>A template with the name <template> already exists</red>";
         public String notEnoughAttachmentContent = "<red>You don't have some contents of attachments.</red>";

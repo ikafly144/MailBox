@@ -115,9 +115,9 @@ reload-success: <green>設定がリロードされました</green>
 how-to-open-mail: <gray><command> を使用するか、<yellow><key:key.quickActions></yellow> を押してメールボックスを開きます。</gray>
 send-template-success: <template> を <count> 人のプレイヤーに送信しました。
 not-enough-money: <red>この操作に必要な <missing_amount> <currency> が不足しています</red>
-mail-price-info: "<gray>メール料金: <yellow><price> <currency></yellow></gray>"
-attachment-price-info: "<gray>添付料金: <yellow><price> <currency> × <count></yellow></gray>"
-total-price-info: "<gray>合計: <yellow><price> <currency></yellow></gray>"
+mail-price-info: "<gray>メール料金: <yellow><price></yellow></gray>"
+attachment-price-info: "<gray>添付料金: <yellow><price> × <count></yellow></gray>"
+total-price-info: "<gray>合計: <yellow><price></yellow></gray>"
 inbox-owner: <dark_gray>{owner} の受信箱</dark_gray>
 template-already-exists: <red><template> というテンプレートは既に存在します</red>
 not-enough-attachment-content: <red>添付コンテンツの一部が不足しています。</red>
