@@ -2,6 +2,7 @@ package net.sabafly.mailBox.ui.dialog;
 
 import io.papermc.paper.dialog.Dialog;
 import net.sabafly.mailBox.MailBox;
+import net.sabafly.mailBox.ui.core.DialogClickScope;
 import net.sabafly.mailBox.ui.core.Screen;
 import net.sabafly.mailBox.ui.core.ScreenNavigator;
 import net.sabafly.mailBox.utils.ThreadUtils;
@@ -10,6 +11,7 @@ import org.jspecify.annotations.NullMarked;
 
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static net.kyori.adventure.text.minimessage.MiniMessage.miniMessage;
 
@@ -19,6 +21,7 @@ public abstract class DialogScreen implements Screen {
 
     protected final Player viewer;
     protected final ScreenNavigator navigator;
+    private final AtomicLong renderSequence = new AtomicLong();
 
     protected DialogScreen(Player viewer, ScreenNavigator navigator) {
         this.viewer = Objects.requireNonNull(viewer, "viewer");
@@ -30,22 +33,41 @@ public abstract class DialogScreen implements Screen {
         return viewer;
     }
 
-    protected abstract CompletableFuture<Dialog> buildDialog();
+    protected CompletableFuture<Dialog> buildDialog() {
+        throw new UnsupportedOperationException(getClass().getSimpleName() + " must override buildDialog");
+    }
+
+    protected CompletableFuture<Dialog> buildDialog(DialogClickScope clicks) {
+        return buildDialog();
+    }
 
     @Override
     public void open() {
-        buildDialog().whenComplete((dialog, error) -> {
+        long renderToken = renderSequence.incrementAndGet();
+        DialogClickScope clicks = new DialogClickScope();
+        buildDialog(clicks).whenComplete((dialog, error) -> {
             if (error != null) {
+                clicks.invalidate();
                 MailBox.logger().error("Failed to build dialog {}", getClass().getSimpleName(), error);
                 ThreadUtils.runSync(viewer, () -> MailBox.tryMessages()
                         .ifPresent(m -> viewer.sendMessage(miniMessage().deserialize(m.uiErrorGeneric))));
                 return;
             }
             ThreadUtils.runSync(viewer, () -> {
-                if (viewer.isOnline()) {
-                    viewer.showDialog(dialog);
+                if (!viewer.isOnline()
+                        || renderSequence.get() != renderToken
+                        || navigator.current().orElse(null) != this) {
+                    clicks.invalidate();
+                    return;
                 }
+                navigator.activateDialogClicks(clicks);
+                viewer.showDialog(dialog);
             });
         });
+    }
+
+    @Override
+    public void close() {
+        renderSequence.incrementAndGet();
     }
 }

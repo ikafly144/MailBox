@@ -4,6 +4,7 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.event.ClickEvent;
 import net.kyori.adventure.text.event.HoverEvent;
 import net.kyori.adventure.text.format.NamedTextColor;
+import net.kyori.adventure.text.format.TextColor;
 import net.kyori.adventure.text.format.TextDecoration;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.sabafly.mailBox.MailBox;
@@ -16,6 +17,7 @@ import net.sabafly.mailbox.api.attachment.MailAttachment;
 import net.sabafly.mailbox.api.model.CodStatus;
 import net.sabafly.mailbox.api.model.Mail;
 import net.sabafly.mailbox.api.model.MailUser;
+import net.sabafly.mailbox.api.query.MailSort;
 import org.apache.commons.lang3.time.DurationFormatUtils;
 import org.bukkit.Bukkit;
 import org.bukkit.inventory.ItemStack;
@@ -219,11 +221,30 @@ public final class UiComponents {
         return lore;
     }
 
-    public static Component copyableId(UUID id, Messages messages) {
-        String raw = id.toString();
-        return Component.text(raw, NamedTextColor.WHITE, TextDecoration.UNDERLINED)
+    public static Component copyableText(String raw, TextColor color, Component tooltip) {
+        return Component.text(raw, color, TextDecoration.UNDERLINED)
                 .clickEvent(ClickEvent.copyToClipboard(raw))
-                .hoverEvent(HoverEvent.showText(miniMessage().deserialize(messages.clickToCopyId)));
+                .hoverEvent(HoverEvent.showText(tooltip));
+    }
+
+    public static Component copyBadge(String raw, Component label, Component tooltip) {
+        return Component.text("[", NamedTextColor.GRAY)
+                .append(label.colorIfAbsent(NamedTextColor.GRAY))
+                .append(Component.text("]", NamedTextColor.GRAY))
+                .clickEvent(ClickEvent.copyToClipboard(raw))
+                .hoverEvent(HoverEvent.showText(tooltip));
+    }
+
+    public static Component copyableId(UUID id, Messages messages) {
+        return copyableText(id.toString(), NamedTextColor.WHITE, miniMessage().deserialize(messages.clickToCopyId));
+    }
+
+    public static Component sortLabel(MailSort sort, Messages messages) {
+        return switch (sort) {
+            case NEWEST_FIRST -> miniMessage().deserialize(messages.inboxSortNewest);
+            case OLDEST_FIRST -> miniMessage().deserialize(messages.inboxSortOldest);
+            case UNREAD_FIRST -> miniMessage().deserialize(messages.inboxSortUnread);
+        };
     }
 
     public static List<Component> splitMultilineMiniMessage(String raw) {

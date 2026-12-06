@@ -4,6 +4,7 @@ import net.sabafly.mailBox.mail.SystemMailUser;
 import net.sabafly.mailbox.api.query.AttachmentFilter;
 import net.sabafly.mailbox.api.query.CodFilter;
 import net.sabafly.mailbox.api.query.MailQuery;
+import net.sabafly.mailbox.api.query.MailSort;
 import net.sabafly.mailbox.api.query.ReadFilter;
 import org.junit.jupiter.api.Test;
 
@@ -74,5 +75,36 @@ class InboxStateTest {
                 assertTrue(firstKey.matches("^[A-Za-z0-9_]+$"), "Invalid dialog input key: " + firstKey);
                 assertTrue(secondKey.matches("^[A-Za-z0-9_]+$"), "Invalid dialog input key: " + secondKey);
                 assertNotEquals(firstKey, secondKey);
+        }
+
+        @Test
+        void withFilterSortCycleAndClearWorkAndResetPage() {
+                InboxState base = InboxState.initial(SystemMailUser.SYSTEM_USER, 8)
+                                .withSearch("gift", InboxFilter.ALL)
+                                .withPage(3);
+                assertTrue(base.hasActiveSearchOrFilter());
+
+                InboxState filtered = base.withFilter(InboxFilter.UNREAD);
+                assertEquals(1, filtered.page());
+                assertEquals("gift", filtered.searchText());
+                assertEquals(InboxFilter.UNREAD, filtered.filter());
+                assertEquals(MailSort.NEWEST_FIRST, filtered.sort());
+
+                InboxState oldest = filtered.withPage(2).nextSort();
+                assertEquals(1, oldest.page());
+                assertEquals(MailSort.OLDEST_FIRST, oldest.sort());
+                assertEquals(MailSort.OLDEST_FIRST, oldest.toQuery().sort());
+
+                InboxState unreadFirst = oldest.nextSort();
+                assertEquals(MailSort.UNREAD_FIRST, unreadFirst.sort());
+
+                InboxState wrapped = unreadFirst.nextSort();
+                assertEquals(MailSort.NEWEST_FIRST, wrapped.sort());
+
+                InboxState cleared = wrapped.withPage(4).clearSearchAndFilter();
+                assertEquals(1, cleared.page());
+                assertEquals("", cleared.searchText());
+                assertEquals(InboxFilter.ALL, cleared.filter());
+                assertFalse(cleared.hasActiveSearchOrFilter());
         }
 }

@@ -4,9 +4,7 @@ import io.papermc.paper.dialog.Dialog;
 import io.papermc.paper.registry.data.dialog.ActionButton;
 import io.papermc.paper.registry.data.dialog.DialogBase;
 import io.papermc.paper.registry.data.dialog.body.DialogBody;
-import io.papermc.paper.registry.data.dialog.type.DialogType;
 import net.kyori.adventure.text.Component;
-import net.kyori.adventure.text.event.ClickEvent;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.sabafly.mailBox.MailBox;
@@ -15,6 +13,7 @@ import net.sabafly.mailBox.configuration.Config;
 import net.sabafly.mailBox.configuration.Messages;
 import net.sabafly.mailBox.service.MailServiceImpl;
 import net.sabafly.mailBox.ui.compose.ComposeDialogScreen;
+import net.sabafly.mailBox.ui.core.DialogClickScope;
 import net.sabafly.mailBox.ui.core.ScreenNavigator;
 import net.sabafly.mailBox.ui.core.UiComponents;
 import net.sabafly.mailBox.ui.core.UiManager;
@@ -23,6 +22,7 @@ import net.sabafly.mailBox.ui.dialog.DialogBuilderHelper;
 import net.sabafly.mailBox.ui.dialog.DialogScreen;
 import net.sabafly.mailBox.utils.DateUtils;
 import net.sabafly.mailBox.utils.EconomyUtils;
+import net.sabafly.mailBox.utils.ThreadUtils;
 import net.sabafly.mailbox.api.attachment.MailAttachment;
 import net.sabafly.mailbox.api.model.Mail;
 import net.sabafly.mailbox.api.model.MailUser;
@@ -48,6 +48,8 @@ import static net.sabafly.mailBox.MailBox.messages;
 public class MailDetailDialogScreen extends DialogScreen {
 
     private static final int BUTTON_WIDTH = DialogBuilderHelper.DEFAULT_TWO_COL_WIDTH;
+    private static final int BODY_WIDTH = DialogBuilderHelper.DEFAULT_BODY_WIDTH;
+    private static final int ITEM_DESC_WIDTH = DialogBuilderHelper.DEFAULT_ITEM_DESC_WIDTH;
 
     private final MailUser owner;
     private final UUID mailId;
@@ -78,7 +80,7 @@ public class MailDetailDialogScreen extends DialogScreen {
     }
 
     @Override
-    protected CompletableFuture<Dialog> buildDialog() {
+    protected CompletableFuture<Dialog> buildDialog(DialogClickScope clicks) {
         CompletableFuture<Mail> mailFuture;
         if (!markedReadOnOpen) {
             markedReadOnOpen = true;
@@ -93,52 +95,118 @@ public class MailDetailDialogScreen extends DialogScreen {
 
         return mailFuture.thenApply(mail -> {
             this.currentMail = mail;
-            return createDialog(mail);
+            return createDialog(mail, clicks);
         });
     }
 
-    private Dialog createDialog(Mail mail) {
+    private Dialog createDialog(Mail mail, DialogClickScope clicks) {
         Messages msg = messages();
         Config cfg = config();
 
         List<DialogBody> body = new ArrayList<>();
         if (statusBanner != null) {
-            body.add(DialogBody.plainMessage(statusBanner, 320));
+            body.add(DialogBody.plainMessage(statusBanner, BODY_WIDTH));
         }
 
         if (!isOwnerView()) {
+            Component idPart = UiComponents.copyableId(mail.id(), msg)
+                    .appendSpace()
+                    .append(UiComponents.copyBadge(
+                            mail.id().toString(),
+                            miniMessage().deserialize(msg.inlineCopyAction),
+                            miniMessage().deserialize(msg.clickToCopyId)));
+            Component statusBase = miniMessage().deserialize(mail.read() ? msg.read : msg.unread);
+            Component statusPart = canManageOthers()
+                    ? clicks.link(
+                            statusBase,
+                            miniMessage().deserialize(msg.inlineToggleReadTooltip),
+                            () -> toggleAdminRead(mail))
+                    : statusBase;
             body.add(DialogBody.plainMessage(
                     miniMessage().deserialize(
                             msg.adminDetailInfoLine,
-                            Placeholder.component("id", UiComponents.copyableId(mail.id(), msg)),
+                            Placeholder.component("id", idPart),
                             Placeholder.unparsed("receiver", owner.name()),
-                            Placeholder.component("status",
-                                    miniMessage().deserialize(mail.read() ? msg.read : msg.unread))),
-                    320));
+                            Placeholder.component("status", statusPart)),
+                    BODY_WIDTH));
         }
 
         LocalDateTime sent = LocalDateTime.ofInstant(mail.sentAt(), ZoneId.systemDefault());
-        Component headerDesc = miniMessage().deserialize(
+        boolean canReply = isOwnerView()
+                && !mail.sender().id().equals(viewer.getUniqueId())
+                && viewer.hasPermission("mailbox.send")
+                && MailUserArgumentType.checkPermission(viewer, mail.sender().key());
+        Component senderLine = miniMessage().deserialize(
                 msg.senderValue,
-                Placeholder.parsed("sender", mail.sender().name())).append(Component.newline())
+                Placeholder.parsed("sender", mail.sender().name()));
+        if (canReply) {
+            senderLine = senderLine.appendSpace().append(clicks.actionBadge(
+                    miniMessage().deserialize(msg.replyButton),
+                    NamedTextColor.GREEN,
+                    miniMessage().deserialize(
+                            msg.inlineReplyTooltip,
+                            Placeholder.unparsed("sender", mail.sender().name())),
+                    () -> openReply(mail)));
+        }
+        Component headerDesc = senderLine
+                .append(Component.newline())
                 .append(Component.text(DateUtils.format(sent), NamedTextColor.GRAY));
 
         body.add(DialogBody.item(UiComponents.senderHead(mail.sender()))
-                .description(DialogBody.plainMessage(headerDesc, 260))
+                .description(DialogBody.plainMessage(headerDesc, ITEM_DESC_WIDTH))
                 .showTooltip(true)
                 .build());
 
-        body.add(DialogBody.plainMessage(miniMessage().deserialize(mail.content()), 320));
+        body.add(DialogBody.plainMessage(miniMessage().deserialize(mail.content()), BODY_WIDTH));
 
         if (mail.isCod()) {
-            body.add(DialogBody.plainMessage(UiComponents.codBanner(mail, cfg, msg), 320));
+            Component codComp = UiComponents.codBanner(mail, cfg, msg);
+            if (isOwnerView() && mail.isCodPending()) {
+                String formattedPrice = EconomyUtils.formatSafe(mail.codPrice());
+                codComp = codComp.append(Component.newline())
+                        .append(clicks.actionBadge(
+                                miniMessage().deserialize(
+                                        msg.codPayButton,
+                                        Placeholder.unparsed("price", formattedPrice)),
+                                NamedTextColor.GOLD,
+                                null,
+                                () -> confirmCodPay(mail, formattedPrice, msg)))
+                        .appendSpace()
+                        .append(clicks.actionBadge(
+                                miniMessage().deserialize(msg.codRejectButton),
+                                NamedTextColor.RED,
+                                null,
+                                () -> confirmCodReject(mail, msg)));
+            } else if (canManageOthers() && mail.isCodPending()) {
+                codComp = codComp.append(Component.newline())
+                        .append(clicks.actionBadge(
+                                miniMessage().deserialize(msg.adminCodCancelReturnButton),
+                                NamedTextColor.GOLD,
+                                null,
+                                () -> confirmCodCancel(mail, true, msg)))
+                        .appendSpace()
+                        .append(clicks.actionBadge(
+                                miniMessage().deserialize(msg.adminCodCancelVoidButton),
+                                NamedTextColor.RED,
+                                null,
+                                () -> confirmCodCancel(mail, false, msg)));
+            }
+            body.add(DialogBody.plainMessage(codComp, BODY_WIDTH));
         }
 
         for (MailAttachment<?> attachment : mail.attachments()) {
+            Component desc = UiComponents.attachmentDescription(attachment, cfg, msg, mail.codStatus());
+            if (isOwnerView() && mail.canClaimAttachments() && attachment.canClaim()) {
+                desc = desc.append(Component.newline()).append(clicks.actionBadge(
+                        miniMessage().deserialize(msg.inlineClaimAction),
+                        NamedTextColor.GREEN,
+                        miniMessage().deserialize(
+                                msg.inlineClaimTooltip,
+                                Placeholder.component("attachment", attachment.displayName())),
+                        () -> claimSingleAttachment(mail, attachment)));
+            }
             body.add(DialogBody.item(attachment.icon())
-                    .description(DialogBody.plainMessage(
-                            UiComponents.attachmentDescription(attachment, cfg, msg, mail.codStatus()),
-                            260))
+                    .description(DialogBody.plainMessage(desc, ITEM_DESC_WIDTH))
                     .showDecorations(true)
                     .showTooltip(true)
                     .build());
@@ -158,144 +226,134 @@ public class MailDetailDialogScreen extends DialogScreen {
                 ? baseTitle.appendSpace().append(miniMessage().deserialize(msg.adminModeBadge))
                 : baseTitle;
 
+        ActionButton exitButton = DialogBuilderHelper.button(
+                miniMessage().deserialize(msg.backToInboxButton),
+                (_, _) -> navigator.pop());
+
         return Dialog.create(factory -> factory.empty()
                 .base(DialogBase.builder(dialogTitle)
                         .canCloseWithEscape(true)
                         .body(body)
                         .build())
-                .type(DialogType.multiAction(actions)
-                        .columns(2)
-                        .exitAction(DialogBuilderHelper.button(
-                                miniMessage().deserialize(msg.backToInboxButton),
-                                (_, _) -> navigator.pop()))
-                        .build()));
+                .type(DialogBuilderHelper.multiActionOrNotice(actions, exitButton, 2)));
+    }
+
+    private void openReply(Mail mail) {
+        String replySubject = mail.subject().startsWith("Re: ")
+                ? mail.subject()
+                : mail.subject().isBlank()
+                        ? "Re:"
+                        : "Re: " + mail.subject();
+        navigator.push(ComposeDialogScreen.forReply(
+                viewer,
+                navigator,
+                mailService,
+                MailBox.api().users(),
+                mail.sender().key().asMinimalString(),
+                replySubject,
+                mail.id()));
+    }
+
+    private void claimSingleAttachment(Mail mail, MailAttachment<?> attachment) {
+        mailService.claimAttachment(viewer, mail.id(), attachment.id())
+                .whenComplete((_, err) -> ThreadUtils.runSync(viewer, () -> {
+                    if (err != null) {
+                        this.statusBanner = Component.text(UiManager.describeError(err), NamedTextColor.RED);
+                    } else {
+                        this.statusBanner = null;
+                    }
+                    if (navigator.current().orElse(null) == this) {
+                        refresh();
+                    }
+                }));
+    }
+
+    private void toggleAdminRead(Mail mail) {
+        boolean nextReadState = !mail.read();
+        mailService.adminSetRead(MailServiceImpl.actorLabel(viewer), mail.id(), nextReadState)
+                .whenComplete((_, err) -> ThreadUtils.runSync(viewer, () -> {
+                    if (err != null) {
+                        this.statusBanner = Component.text(UiManager.describeError(err), NamedTextColor.RED);
+                    } else {
+                        this.statusBanner = null;
+                    }
+                    if (navigator.current().orElse(null) == this) {
+                        refresh();
+                    }
+                }));
+    }
+
+    private void confirmCodPay(Mail mail, String formattedPrice, Messages msg) {
+        navigator.push(new ConfirmDialogScreen(
+                viewer,
+                navigator,
+                miniMessage().deserialize(msg.codPayConfirmTitle),
+                miniMessage().deserialize(
+                        msg.codPayConfirmContent,
+                        Placeholder.unparsed("price", formattedPrice),
+                        Placeholder.component("mail_title", mailSubjectComponent(mail, msg))),
+                () -> mailService.payCod(viewer, mail.id())
+                        .whenComplete((_, err) -> ThreadUtils.runSync(viewer, () -> {
+                            if (err != null) {
+                                this.statusBanner = Component.text(UiManager.describeError(err), NamedTextColor.RED);
+                            } else {
+                                this.statusBanner = miniMessage().deserialize(
+                                        msg.codPaySuccess,
+                                        Placeholder.unparsed("price", formattedPrice));
+                            }
+                            navigator.pop();
+                        }))));
+    }
+
+    private void confirmCodReject(Mail mail, Messages msg) {
+        navigator.push(new ConfirmDialogScreen(
+                viewer,
+                navigator,
+                miniMessage().deserialize(msg.codRejectConfirmTitle),
+                miniMessage().deserialize(
+                        msg.codRejectConfirmContent,
+                        Placeholder.component("mail_title", mailSubjectComponent(mail, msg))),
+                () -> mailService.rejectCod(viewer, mail.id())
+                        .whenComplete((_, err) -> ThreadUtils.runSync(viewer, () -> {
+                            if (err != null) {
+                                this.statusBanner = Component.text(UiManager.describeError(err), NamedTextColor.RED);
+                            } else {
+                                this.statusBanner = miniMessage().deserialize(msg.codRejectSuccess);
+                            }
+                            navigator.pop();
+                        }))));
     }
 
     private void addOwnerActions(List<ActionButton> actions, Mail mail, Messages msg) {
-        if (mail.isCodPending()) {
-            String formattedPrice = EconomyUtils.formatSafe(mail.codPrice());
+        if (mail.canClaimAttachments() && mail.hasUnclaimedAttachments()) {
             actions.add(DialogBuilderHelper.button(
-                    miniMessage().deserialize(
-                            msg.codPayButton,
-                            Placeholder.unparsed("price", formattedPrice)),
+                    miniMessage().deserialize(msg.claimAllButton),
                     BUTTON_WIDTH,
-                    (_, _) -> navigator.push(new ConfirmDialogScreen(
-                            viewer,
-                            navigator,
-                            miniMessage().deserialize(msg.codPayConfirmTitle),
-                            miniMessage().deserialize(
-                                    msg.codPayConfirmContent,
-                                    Placeholder.unparsed("price", formattedPrice),
-                                    Placeholder.component("mail_title", mailSubjectComponent(mail, msg))),
-                            () -> mailService.payCod(viewer, mail.id())
-                                    .whenComplete((_, err) -> {
-                                        if (err != null) {
-                                            this.statusBanner = Component.text(UiManager.describeError(err),
-                                                    NamedTextColor.RED);
-                                        } else {
-                                            this.statusBanner = miniMessage().deserialize(
-                                                    msg.codPaySuccess,
-                                                    Placeholder.unparsed("price", formattedPrice));
-                                        }
-                                        navigator.pop();
-                                    })))));
-
-            actions.add(DialogBuilderHelper.button(
-                    miniMessage().deserialize(msg.codRejectButton),
-                    BUTTON_WIDTH,
-                    (_, _) -> navigator.push(new ConfirmDialogScreen(
-                            viewer,
-                            navigator,
-                            miniMessage().deserialize(msg.codRejectConfirmTitle),
-                            miniMessage().deserialize(
-                                    msg.codRejectConfirmContent,
-                                    Placeholder.component("mail_title", mailSubjectComponent(mail, msg))),
-                            () -> mailService.rejectCod(viewer, mail.id())
-                                    .whenComplete((_, err) -> {
-                                        if (err != null) {
-                                            this.statusBanner = Component.text(UiManager.describeError(err),
-                                                    NamedTextColor.RED);
-                                        } else {
-                                            this.statusBanner = miniMessage().deserialize(msg.codRejectSuccess);
-                                        }
-                                        navigator.pop();
-                                    })))));
-        } else if (mail.canClaimAttachments()) {
-            if (mail.hasUnclaimedAttachments()) {
-                actions.add(DialogBuilderHelper.button(
-                        miniMessage().deserialize(msg.claimAllButton),
-                        BUTTON_WIDTH,
-                        (_, _) -> mailService.claimAllAttachments(viewer, List.of(mail.id()))
-                                .whenComplete((result, err) -> {
-                                    if (err != null) {
-                                        this.statusBanner = Component.text(UiManager.describeError(err),
-                                                NamedTextColor.RED);
-                                    } else {
-                                        this.statusBanner = miniMessage().deserialize(
-                                                msg.inboxBulkClaimResult,
-                                                Placeholder.parsed("claimed",
-                                                        String.valueOf(result.attachmentsClaimed())),
-                                                Placeholder.parsed("mails", String.valueOf(result.mailsAffected())),
-                                                Placeholder.parsed("skipped",
-                                                        String.valueOf(result.attachmentsSkipped())));
-                                    }
-                                    if (navigator.current().orElse(null) == this) {
-                                        refresh();
-                                    }
-                                })));
-            }
-
-            for (MailAttachment<?> attachment : mail.attachments()) {
-                if (!attachment.canClaim()) {
-                    continue;
-                }
-                actions.add(DialogBuilderHelper.button(
-                        miniMessage().deserialize(
-                                msg.claimAttachmentButton,
-                                Placeholder.component("attachment", attachment.displayName())),
-                        BUTTON_WIDTH,
-                        (_, _) -> mailService.claimAttachment(viewer, mail.id(), attachment.id())
-                                .whenComplete((_, err) -> {
-                                    if (err != null) {
-                                        this.statusBanner = Component.text(UiManager.describeError(err),
-                                                NamedTextColor.RED);
-                                    } else {
-                                        this.statusBanner = null;
-                                    }
-                                    if (navigator.current().orElse(null) == this) {
-                                        refresh();
-                                    }
-                                })));
-            }
-        }
-
-        boolean canReply = !mail.sender().id().equals(viewer.getUniqueId())
-                && viewer.hasPermission("mailbox.send")
-                && MailUserArgumentType.checkPermission(viewer, mail.sender().key());
-        if (canReply) {
-            String replySubject = mail.subject().startsWith("Re: ")
-                    ? mail.subject()
-                    : mail.subject().isBlank()
-                            ? "Re:"
-                            : "Re: " + mail.subject();
-            actions.add(DialogBuilderHelper.button(
-                    miniMessage().deserialize(msg.replyButton),
-                    BUTTON_WIDTH,
-                    (_, _) -> navigator.push(ComposeDialogScreen.forReply(
-                            viewer,
-                            navigator,
-                            mailService,
-                            MailBox.api().users(),
-                            mail.sender().key().asMinimalString(),
-                            replySubject,
-                            mail.id()))));
+                    (_, _) -> mailService.claimAllAttachments(viewer, List.of(mail.id()))
+                            .whenComplete((result, err) -> ThreadUtils.runSync(viewer, () -> {
+                                if (err != null) {
+                                    this.statusBanner = Component.text(UiManager.describeError(err),
+                                            NamedTextColor.RED);
+                                } else {
+                                    this.statusBanner = miniMessage().deserialize(
+                                            msg.inboxBulkClaimResult,
+                                            Placeholder.parsed("claimed",
+                                                    String.valueOf(result.attachmentsClaimed())),
+                                            Placeholder.parsed("mails", String.valueOf(result.mailsAffected())),
+                                            Placeholder.parsed("skipped",
+                                                    String.valueOf(result.attachmentsSkipped())));
+                                }
+                                if (navigator.current().orElse(null) == this) {
+                                    refresh();
+                                }
+                            }))));
         }
 
         actions.add(DialogBuilderHelper.button(
                 miniMessage().deserialize(msg.markUnreadButton),
                 BUTTON_WIDTH,
                 (_, _) -> mailService.markRead(mail.id(), false)
-                        .whenComplete((_, err) -> {
+                        .whenComplete((_, err) -> ThreadUtils.runSync(viewer, () -> {
                             if (err != null) {
                                 this.statusBanner = Component.text(UiManager.describeError(err),
                                         NamedTextColor.RED);
@@ -303,7 +361,7 @@ public class MailDetailDialogScreen extends DialogScreen {
                             } else {
                                 navigator.pop();
                             }
-                        })));
+                        }))));
 
         actions.add(DialogBuilderHelper.button(
                 miniMessage().deserialize(msg.delete),
@@ -327,7 +385,7 @@ public class MailDetailDialogScreen extends DialogScreen {
                                     msg.deleteMailConfirmContent,
                                     Placeholder.component("mail_title", mailSubjectComponent(mail, msg))),
                             () -> mailService.delete(mail.id(), false)
-                                    .whenComplete((_, err) -> {
+                                    .whenComplete((_, err) -> ThreadUtils.runSync(viewer, () -> {
                                         if (err != null) {
                                             this.statusBanner = Component.text(UiManager.describeError(err),
                                                     NamedTextColor.RED);
@@ -335,17 +393,12 @@ public class MailDetailDialogScreen extends DialogScreen {
                                         } else {
                                             navigator.pop(2);
                                         }
-                                    })));
+                                    }))));
                 }));
     }
 
     private void addOthersInspectionAndAdminActions(List<ActionButton> actions, Mail mail, Messages msg) {
         boolean manage = canManageOthers();
-        actions.add(DialogBuilderHelper.staticButton(
-                miniMessage().deserialize(msg.adminCopyIdButton),
-                miniMessage().deserialize(msg.clickToCopyId),
-                BUTTON_WIDTH,
-                ClickEvent.copyToClipboard(mail.id().toString())));
         actions.add(DialogBuilderHelper.button(
                 miniMessage().deserialize(
                         msg.adminInspectMetadataButton,
@@ -357,21 +410,6 @@ public class MailDetailDialogScreen extends DialogScreen {
         if (!manage) {
             return;
         }
-
-        boolean nextReadState = !mail.read();
-        actions.add(DialogBuilderHelper.button(
-                miniMessage().deserialize(mail.read() ? msg.markUnreadButton : msg.adminMarkReadButton),
-                BUTTON_WIDTH,
-                (_, _) -> mailService.adminSetRead(MailServiceImpl.actorLabel(viewer), mail.id(), nextReadState)
-                        .whenComplete((_, err) -> {
-                            if (err != null) {
-                                this.statusBanner = Component.text(UiManager.describeError(err),
-                                        NamedTextColor.RED);
-                            } else {
-                                this.statusBanner = null;
-                            }
-                            refresh();
-                        })));
 
         actions.add(DialogBuilderHelper.button(
                 miniMessage().deserialize(msg.adminEditMailButton),
@@ -389,17 +427,6 @@ public class MailDetailDialogScreen extends DialogScreen {
                             viewer, navigator, owner, mail.id(), mailService))));
         }
 
-        if (mail.isCodPending()) {
-            actions.add(DialogBuilderHelper.button(
-                    miniMessage().deserialize(msg.adminCodCancelReturnButton),
-                    BUTTON_WIDTH,
-                    (_, _) -> confirmCodCancel(mail, true, msg)));
-            actions.add(DialogBuilderHelper.button(
-                    miniMessage().deserialize(msg.adminCodCancelVoidButton),
-                    BUTTON_WIDTH,
-                    (_, _) -> confirmCodCancel(mail, false, msg)));
-        }
-
         boolean hasProtectedContents = mail.isCodPending() || mail.hasUnclaimedAttachments();
         actions.add(DialogBuilderHelper.button(
                 miniMessage().deserialize(msg.adminForceDeleteButton),
@@ -414,7 +441,7 @@ public class MailDetailDialogScreen extends DialogScreen {
                                         : msg.adminForceDeleteConfirmContent,
                                 Placeholder.component("mail_title", mailSubjectComponent(mail, msg))),
                         () -> mailService.adminDelete(MailServiceImpl.actorLabel(viewer), mail.id(), true)
-                                .whenComplete((_, err) -> {
+                                .whenComplete((_, err) -> ThreadUtils.runSync(viewer, () -> {
                                     if (err != null) {
                                         this.statusBanner = Component.text(UiManager.describeError(err),
                                                 NamedTextColor.RED);
@@ -422,7 +449,7 @@ public class MailDetailDialogScreen extends DialogScreen {
                                     } else {
                                         navigator.pop(2);
                                     }
-                                })))));
+                                }))))));
     }
 
     private void confirmCodCancel(Mail mail, boolean returnToSender, Messages msg) {

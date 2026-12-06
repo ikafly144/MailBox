@@ -4,8 +4,8 @@ import io.papermc.paper.dialog.Dialog;
 import io.papermc.paper.registry.data.dialog.ActionButton;
 import io.papermc.paper.registry.data.dialog.DialogBase;
 import io.papermc.paper.registry.data.dialog.body.DialogBody;
-import io.papermc.paper.registry.data.dialog.type.DialogType;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.JoinConfiguration;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.sabafly.mailBox.MailBox;
@@ -15,6 +15,7 @@ import net.sabafly.mailBox.configuration.type.Duration;
 import net.sabafly.mailBox.mail.IAttachment;
 import net.sabafly.mailBox.mail.attachments.ItemAttachment;
 import net.sabafly.mailBox.mail.attachments.VaultValueAttachment;
+import net.sabafly.mailBox.ui.core.DialogClickScope;
 import net.sabafly.mailBox.ui.core.ScreenNavigator;
 import net.sabafly.mailBox.ui.core.UiComponents;
 import net.sabafly.mailBox.ui.dialog.DialogBuilderHelper;
@@ -43,6 +44,8 @@ import static net.sabafly.mailBox.MailBox.messages;
 public class AttachmentListDialogScreen extends DialogScreen {
 
     private static final int BUTTON_WIDTH = DialogBuilderHelper.DEFAULT_TWO_COL_WIDTH;
+    private static final int BODY_WIDTH = DialogBuilderHelper.DEFAULT_BODY_WIDTH;
+    private static final int ITEM_DESC_WIDTH = DialogBuilderHelper.DEFAULT_ITEM_DESC_WIDTH;
 
     private final List<IAttachment<?, ?>> attachments;
     private final boolean templateMode;
@@ -86,22 +89,47 @@ public class AttachmentListDialogScreen extends DialogScreen {
     }
 
     @Override
-    protected CompletableFuture<Dialog> buildDialog() {
+    protected CompletableFuture<Dialog> buildDialog(DialogClickScope clicks) {
         Messages msg = messages();
         Config cfg = config();
 
         List<DialogBody> body = new ArrayList<>();
         if (errorBanner != null) {
-            body.add(DialogBody.plainMessage(errorBanner, 320));
+            body.add(DialogBody.plainMessage(errorBanner, BODY_WIDTH));
         }
 
-        for (IAttachment<?, ?> attachment : attachments) {
+        for (int i = 0; i < attachments.size(); i++) {
+            int idx = i;
+            IAttachment<?, ?> attachment = attachments.get(i);
             List<Component> lore = UiComponents.draftAttachmentLore(attachment, templateMode, msg);
+            List<Component> inlineBadges = new ArrayList<>();
+            if (templateMode) {
+                inlineBadges.add(clicks.actionBadge(
+                        miniMessage().deserialize(msg.inlineExpirationAction),
+                        NamedTextColor.AQUA,
+                        miniMessage().deserialize(
+                                msg.inlineExpirationTooltip,
+                                Placeholder.component("name", attachment.getName())),
+                        () -> openExpirationEditor(attachment, msg)));
+            }
+            inlineBadges.add(clicks.actionBadge(
+                    miniMessage().deserialize(msg.inlineRemoveAction),
+                    NamedTextColor.RED,
+                    miniMessage().deserialize(
+                            msg.inlineRemoveTooltip,
+                            Placeholder.component("name", attachment.getName())),
+                    () -> {
+                        attachments.remove(idx);
+                        refresh();
+                    }));
+
             Component desc = attachment.getName()
                     .append(Component.newline())
-                    .append(lore.getFirst());
+                    .append(lore.getFirst())
+                    .append(Component.newline())
+                    .append(Component.join(JoinConfiguration.spaces(), inlineBadges));
             body.add(DialogBody.item(attachment.getPreviewItem())
-                    .description(DialogBody.plainMessage(desc, 260))
+                    .description(DialogBody.plainMessage(desc, ITEM_DESC_WIDTH))
                     .showDecorations(true)
                     .showTooltip(true)
                     .build());
@@ -194,61 +222,42 @@ public class AttachmentListDialogScreen extends DialogScreen {
                     }));
         }
 
-        for (int i = 0; i < attachments.size(); i++) {
-            int idx = i;
-            IAttachment<?, ?> att = attachments.get(i);
-            actions.add(DialogBuilderHelper.button(
-                    miniMessage().deserialize(
-                            msg.composeRemoveAttachmentButton,
-                            Placeholder.component("name", att.getName())),
-                    BUTTON_WIDTH,
-                    (_, _) -> {
-                        attachments.remove(idx);
-                        refresh();
-                    }));
-            if (templateMode) {
-                actions.add(DialogBuilderHelper.button(
-                        miniMessage().deserialize(
-                                msg.composeSetExpirationButton,
-                                Placeholder.component("name", att.getName())),
-                        BUTTON_WIDTH,
-                        (_, _) -> navigator.push(new TextInputDialogScreen(
-                                viewer,
-                                navigator,
-                                miniMessage().deserialize(msg.setExpiration),
-                                Optional.ofNullable(att.expireDuration())
-                                        .map(d -> Duration.of("%d%s".formatted(
-                                                d.toMinutes() == 0 ? d.toSeconds()
-                                                        : d.toHours() == 0 ? d.toMinutes() : d.toHours(),
-                                                d.toMinutes() == 0 ? "s" : d.toHours() == 0 ? "m" : "h")).value())
-                                        .orElse(null),
-                                false,
-                                30,
-                                raw -> {
-                                    try {
-                                        long sec = Duration.of(raw).seconds();
-                                        att.setExpireDuration(sec <= 0 ? null : java.time.Duration.ofSeconds(sec));
-                                    } catch (Exception e) {
-                                        errorBanner = Component.text(e.getMessage(), NamedTextColor.RED);
-                                    }
-                                }))));
-            }
-        }
+        ActionButton exitButton = DialogBuilderHelper.button(
+                miniMessage().deserialize(msg.backButton),
+                (_, _) -> {
+                    onSave.accept(List.copyOf(attachments));
+                    navigator.pop();
+                });
 
         Dialog dialog = Dialog.create(factory -> factory.empty()
                 .base(DialogBase.builder(miniMessage().deserialize(msg.attachmentMenuTitle))
                         .canCloseWithEscape(false)
                         .body(body)
                         .build())
-                .type(DialogType.multiAction(actions)
-                        .columns(2)
-                        .exitAction(DialogBuilderHelper.button(
-                                miniMessage().deserialize(msg.backButton),
-                                (_, _) -> {
-                                    onSave.accept(List.copyOf(attachments));
-                                    navigator.pop();
-                                }))
-                        .build()));
+                .type(DialogBuilderHelper.multiActionOrNotice(actions, exitButton, 2)));
         return CompletableFuture.completedFuture(dialog);
+    }
+
+    private void openExpirationEditor(IAttachment<?, ?> att, Messages msg) {
+        navigator.push(new TextInputDialogScreen(
+                viewer,
+                navigator,
+                miniMessage().deserialize(msg.setExpiration),
+                Optional.ofNullable(att.expireDuration())
+                        .map(d -> Duration.of("%d%s".formatted(
+                                d.toMinutes() == 0 ? d.toSeconds()
+                                        : d.toHours() == 0 ? d.toMinutes() : d.toHours(),
+                                d.toMinutes() == 0 ? "s" : d.toHours() == 0 ? "m" : "h")).value())
+                        .orElse(null),
+                false,
+                30,
+                raw -> {
+                    try {
+                        long sec = Duration.of(raw).seconds();
+                        att.setExpireDuration(sec <= 0 ? null : java.time.Duration.ofSeconds(sec));
+                    } catch (Exception e) {
+                        errorBanner = Component.text(e.getMessage(), NamedTextColor.RED);
+                    }
+                }));
     }
 }

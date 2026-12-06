@@ -43,6 +43,31 @@ public record InboxState(
         return new InboxState(owner, newSearchText, newFilter, sort, 1, pageSize, selectionMode, selectedIds, null);
     }
 
+    public InboxState withFilter(InboxFilter newFilter) {
+        return new InboxState(owner, searchText, newFilter, sort, 1, pageSize, selectionMode, selectedIds, null);
+    }
+
+    public InboxState withSort(MailSort newSort) {
+        return new InboxState(owner, searchText, filter, newSort, 1, pageSize, selectionMode, selectedIds, null);
+    }
+
+    public InboxState nextSort() {
+        MailSort next = switch (sort) {
+            case NEWEST_FIRST -> MailSort.OLDEST_FIRST;
+            case OLDEST_FIRST -> MailSort.UNREAD_FIRST;
+            case UNREAD_FIRST -> MailSort.NEWEST_FIRST;
+        };
+        return withSort(next);
+    }
+
+    public InboxState clearSearchAndFilter() {
+        return new InboxState(owner, "", InboxFilter.ALL, sort, 1, pageSize, selectionMode, selectedIds, null);
+    }
+
+    public boolean hasActiveSearchOrFilter() {
+        return !searchText.isBlank() || filter != InboxFilter.ALL;
+    }
+
     public InboxState withPage(int newPage) {
         return new InboxState(owner, searchText, filter, sort, Math.max(1, newPage), pageSize, selectionMode,
                 selectedIds, null);

@@ -293,3 +293,28 @@ admin-cmd-meta-list-header: "<gold><id> のメタデータ (<count>):</gold>"
 admin-cmd-error: "<red>管理コマンドの実行に失敗しました: <error></red>"
 click-to-copy-id: "<gray>クリックしてIDをコピー</gray>"
 admin-copy-id-button: メールIDをコピー
+inbox-sort-label: "並び替え: <sort>"
+inbox-sort-newest: 新しい順
+inbox-sort-oldest: 古い順
+inbox-sort-unread: 未読優先
+inbox-sort-tooltip: "<gray>クリックして並び順を切り替え</gray>"
+inbox-filter-tooltip: "<gray>クリックして絞り込み: <white><filter></white></gray>"
+inbox-clear-filter-action: クリア
+inbox-clear-filter-tooltip: "<gray>クリックして検索・絞り込みを解除</gray>"
+inbox-click-to-open: "<green>クリックしてメールを開く</green>"
+inbox-quick-claim-action: 受取
+inbox-quick-claim-tooltip: "<gray>クリックしてこのメールの添付を一括受取</gray>"
+inline-claim-action: 受取
+inline-claim-tooltip: "<gray>クリックして <white><attachment></white> を受取る</gray>"
+inline-remove-action: 削除
+inline-remove-tooltip: "<gray>クリックして <white><name></white> を削除</gray>"
+inline-expiration-action: 期限設定
+inline-expiration-tooltip: "<gray>クリックして <white><name></white> の有効期限を設定</gray>"
+inline-reply-tooltip: "<gray>クリックして <white><sender></white> に返信</gray>"
+inline-confiscate-action: 回収
+inline-reset-action: リセット
+inline-edit-action: 編集
+inline-edit-metadata-tooltip: "<gray>クリックして <white><key></white> を編集欄に読み込む</gray>"
+inline-toggle-read-tooltip: "<gray>クリックして既読・未読を切り替え</gray>"
+inline-copy-action: コピー
+click-to-copy-value: "<gray>クリックしてコピー</gray>"

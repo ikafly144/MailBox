@@ -1,5 +1,6 @@
 package net.sabafly.mailBox.ui.core;
 
+import net.kyori.adventure.text.event.ClickEvent;
 import net.sabafly.mailBox.ui.inventory.InventoryScreen;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.InventoryView;
@@ -72,5 +73,53 @@ class ScreenNavigatorTest {
         assertSame(parent, navigator.current().orElseThrow());
         verify(picker).onClosedByPlayer(view);
         verify(parent).refresh();
+    }
+
+    @Test
+    void activateAndTransitionsInvalidatePreviousDialogClickScope() {
+        Player player = Mockito.mock(Player.class);
+        ScreenNavigator navigator = new ScreenNavigator(player);
+        Screen root = Mockito.mock(Screen.class);
+        Screen child = Mockito.mock(Screen.class);
+        Screen replacement = Mockito.mock(Screen.class);
+        InventoryScreen inv = Mockito.mock(InventoryScreen.class);
+        InventoryView view = Mockito.mock(InventoryView.class);
+
+        navigator.openRoot(root);
+        DialogClickScope first = new DialogClickScope(_ -> ClickEvent.copyToClipboard("1"));
+        DialogClickScope second = new DialogClickScope(_ -> ClickEvent.copyToClipboard("2"));
+        navigator.activateDialogClicks(first);
+        navigator.activateDialogClicks(second);
+        assertTrue(first.isInvalidated());
+        assertFalse(second.isInvalidated());
+
+        navigator.push(child);
+        assertTrue(second.isInvalidated());
+
+        DialogClickScope third = new DialogClickScope(_ -> ClickEvent.copyToClipboard("3"));
+        navigator.activateDialogClicks(third);
+        navigator.pop();
+        assertTrue(third.isInvalidated());
+
+        DialogClickScope fourth = new DialogClickScope(_ -> ClickEvent.copyToClipboard("4"));
+        navigator.activateDialogClicks(fourth);
+        navigator.replace(replacement);
+        assertTrue(fourth.isInvalidated());
+
+        DialogClickScope fifth = new DialogClickScope(_ -> ClickEvent.copyToClipboard("5"));
+        navigator.activateDialogClicks(fifth);
+        navigator.closeAll();
+        assertTrue(fifth.isInvalidated());
+
+        navigator.openRoot(inv);
+        DialogClickScope sixth = new DialogClickScope(_ -> ClickEvent.copyToClipboard("6"));
+        navigator.activateDialogClicks(sixth);
+        navigator.onInventoryClosedByPlayer(inv, view);
+        assertTrue(sixth.isInvalidated());
+
+        DialogClickScope seventh = new DialogClickScope(_ -> ClickEvent.copyToClipboard("7"));
+        navigator.activateDialogClicks(seventh);
+        navigator.clearWithoutClosing();
+        assertTrue(seventh.isInvalidated());
     }
 }

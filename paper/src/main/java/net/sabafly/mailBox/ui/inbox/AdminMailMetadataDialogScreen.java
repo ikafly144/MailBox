@@ -5,17 +5,19 @@ import io.papermc.paper.registry.data.dialog.ActionButton;
 import io.papermc.paper.registry.data.dialog.DialogBase;
 import io.papermc.paper.registry.data.dialog.body.DialogBody;
 import io.papermc.paper.registry.data.dialog.input.DialogInput;
-import io.papermc.paper.registry.data.dialog.type.DialogType;
 import net.kyori.adventure.key.Key;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.sabafly.mailBox.configuration.Messages;
 import net.sabafly.mailBox.service.MailServiceImpl;
+import net.sabafly.mailBox.ui.core.DialogClickScope;
 import net.sabafly.mailBox.ui.core.ScreenNavigator;
+import net.sabafly.mailBox.ui.core.UiComponents;
 import net.sabafly.mailBox.ui.core.UiManager;
 import net.sabafly.mailBox.ui.dialog.DialogBuilderHelper;
 import net.sabafly.mailBox.ui.dialog.DialogScreen;
+import net.sabafly.mailBox.utils.ThreadUtils;
 import net.sabafly.mailbox.api.exception.MailException;
 import net.sabafly.mailbox.api.model.Mail;
 import net.sabafly.mailbox.api.model.MailMetadataKeys;
@@ -38,6 +40,7 @@ import static net.sabafly.mailBox.MailBox.messages;
 public class AdminMailMetadataDialogScreen extends DialogScreen {
 
     private static final int BUTTON_WIDTH = DialogBuilderHelper.DEFAULT_TWO_COL_WIDTH;
+    private static final int BODY_WIDTH = DialogBuilderHelper.DEFAULT_BODY_WIDTH;
 
     private final UUID mailId;
     private final MailServiceImpl mailService;
@@ -59,34 +62,66 @@ public class AdminMailMetadataDialogScreen extends DialogScreen {
     }
 
     @Override
-    protected CompletableFuture<Dialog> buildDialog() {
+    protected CompletableFuture<Dialog> buildDialog(DialogClickScope clicks) {
         return mailService.findById(mailId)
                 .thenApply(opt -> opt.orElseThrow(() -> MailException.mailNotFound(mailId)))
-                .thenApply(this::createDialog);
+                .thenApply(mail -> createDialog(mail, clicks));
     }
 
     @SuppressWarnings("PatternValidation")
-    private Dialog createDialog(Mail mail) {
+    private Dialog createDialog(Mail mail, DialogClickScope clicks) {
         Messages msg = messages();
 
         List<DialogBody> body = new ArrayList<>();
         if (statusBanner != null) {
-            body.add(DialogBody.plainMessage(statusBanner, 320));
+            body.add(DialogBody.plainMessage(statusBanner, BODY_WIDTH));
         }
 
         if (mail.metadata().isEmpty()) {
-            body.add(DialogBody.plainMessage(miniMessage().deserialize(msg.adminMetadataEmpty), 320));
+            body.add(DialogBody.plainMessage(miniMessage().deserialize(msg.adminMetadataEmpty), BODY_WIDTH));
         } else {
+            Component copyTooltip = miniMessage().deserialize(msg.clickToCopyValue);
             for (Map.Entry<Key, String> entry : mail.metadata().asMap().entrySet()) {
-                boolean reserved = MailMetadataKeys.isReserved(entry.getKey());
-                Component line = Component.text(entry.getKey().asString(),
-                        reserved ? NamedTextColor.GOLD : NamedTextColor.AQUA)
+                Key key = entry.getKey();
+                String keyStr = key.asString();
+                boolean reserved = MailMetadataKeys.isReserved(key);
+                Component keyComp = UiComponents.copyableText(
+                        keyStr,
+                        reserved ? NamedTextColor.GOLD : NamedTextColor.AQUA,
+                        copyTooltip);
+                Component valComp = UiComponents.copyableText(
+                        entry.getValue(),
+                        NamedTextColor.WHITE,
+                        copyTooltip);
+                Component line = keyComp
                         .append(Component.text(" = ", NamedTextColor.GRAY))
-                        .append(Component.text(entry.getValue(), NamedTextColor.WHITE));
+                        .append(valComp);
                 if (reserved) {
                     line = line.append(Component.text(" [readonly]", NamedTextColor.DARK_GRAY));
+                } else if (canManage) {
+                    line = line.appendSpace()
+                            .append(clicks.actionBadge(
+                                    miniMessage().deserialize(msg.inlineEditAction),
+                                    NamedTextColor.YELLOW,
+                                    miniMessage().deserialize(
+                                            msg.inlineEditMetadataTooltip,
+                                            Placeholder.unparsed("key", keyStr)),
+                                    () -> {
+                                        this.keyInput = keyStr;
+                                        this.valueInput = entry.getValue();
+                                        this.statusBanner = null;
+                                        refresh();
+                                    }))
+                            .appendSpace()
+                            .append(clicks.actionBadge(
+                                    miniMessage().deserialize(msg.inlineRemoveAction),
+                                    NamedTextColor.RED,
+                                    miniMessage().deserialize(
+                                            msg.adminMetadataRemoveButton,
+                                            Placeholder.unparsed("key", keyStr)),
+                                    () -> removeMetadata(key, msg)));
                 }
-                body.add(DialogBody.plainMessage(line, 320));
+                body.add(DialogBody.plainMessage(line, BODY_WIDTH));
             }
         }
 
@@ -124,7 +159,7 @@ public class AdminMailMetadataDialogScreen extends DialogScreen {
                         }
                         mailService.adminSetMetadata(
                                 MailServiceImpl.actorLabel(viewer), mailId, parsedKey, this.valueInput)
-                                .whenComplete((_, err) -> {
+                                .whenComplete((_, err) -> ThreadUtils.runSync(viewer, () -> {
                                     if (err != null) {
                                         this.statusBanner = Component.text(UiManager.describeError(err),
                                                 NamedTextColor.RED);
@@ -136,33 +171,13 @@ public class AdminMailMetadataDialogScreen extends DialogScreen {
                                         this.valueInput = "";
                                     }
                                     refresh();
-                                });
+                                }));
                     }));
-
-            for (Key key : mail.metadata().keys()) {
-                if (MailMetadataKeys.isReserved(key)) {
-                    continue;
-                }
-                actions.add(DialogBuilderHelper.button(
-                        miniMessage().deserialize(
-                                msg.adminMetadataRemoveButton,
-                                Placeholder.unparsed("key", key.asString())),
-                        BUTTON_WIDTH,
-                        (_, _) -> mailService.adminRemoveMetadata(
-                                MailServiceImpl.actorLabel(viewer), mailId, key)
-                                .whenComplete((_, err) -> {
-                                    if (err != null) {
-                                        this.statusBanner = Component.text(UiManager.describeError(err),
-                                                NamedTextColor.RED);
-                                    } else {
-                                        this.statusBanner = miniMessage().deserialize(
-                                                msg.adminMetadataRemoved,
-                                                Placeholder.unparsed("key", key.asString()));
-                                    }
-                                    refresh();
-                                })));
-            }
         }
+
+        ActionButton exitButton = DialogBuilderHelper.button(
+                miniMessage().deserialize(msg.backButton),
+                (_, _) -> navigator.pop());
 
         return Dialog.create(factory -> factory.empty()
                 .base(DialogBase.builder(miniMessage().deserialize(msg.adminMetadataTitle))
@@ -170,11 +185,20 @@ public class AdminMailMetadataDialogScreen extends DialogScreen {
                         .body(body)
                         .inputs(inputs)
                         .build())
-                .type(DialogType.multiAction(actions)
-                        .columns(2)
-                        .exitAction(DialogBuilderHelper.button(
-                                miniMessage().deserialize(msg.backButton),
-                                (_, _) -> navigator.pop()))
-                        .build()));
+                .type(DialogBuilderHelper.multiActionOrNotice(actions, exitButton, 2)));
+    }
+
+    private void removeMetadata(Key key, Messages msg) {
+        mailService.adminRemoveMetadata(MailServiceImpl.actorLabel(viewer), mailId, key)
+                .whenComplete((_, err) -> ThreadUtils.runSync(viewer, () -> {
+                    if (err != null) {
+                        this.statusBanner = Component.text(UiManager.describeError(err), NamedTextColor.RED);
+                    } else {
+                        this.statusBanner = miniMessage().deserialize(
+                                msg.adminMetadataRemoved,
+                                Placeholder.unparsed("key", key.asString()));
+                    }
+                    refresh();
+                }));
     }
 }

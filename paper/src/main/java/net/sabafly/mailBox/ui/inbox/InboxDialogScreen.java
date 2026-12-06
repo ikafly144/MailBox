@@ -6,21 +6,23 @@ import io.papermc.paper.registry.data.dialog.ActionButton;
 import io.papermc.paper.registry.data.dialog.DialogBase;
 import io.papermc.paper.registry.data.dialog.body.DialogBody;
 import io.papermc.paper.registry.data.dialog.input.DialogInput;
-import io.papermc.paper.registry.data.dialog.input.SingleOptionDialogInput;
 import io.papermc.paper.registry.data.dialog.type.DialogType;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.JoinConfiguration;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.sabafly.mailBox.MailBox;
 import net.sabafly.mailBox.configuration.Messages;
 import net.sabafly.mailBox.service.MailServiceImpl;
 import net.sabafly.mailBox.ui.compose.ComposeDialogScreen;
+import net.sabafly.mailBox.ui.core.DialogClickScope;
 import net.sabafly.mailBox.ui.core.ScreenNavigator;
 import net.sabafly.mailBox.ui.core.UiComponents;
 import net.sabafly.mailBox.ui.core.UiManager;
 import net.sabafly.mailBox.ui.dialog.ConfirmDialogScreen;
 import net.sabafly.mailBox.ui.dialog.DialogBuilderHelper;
 import net.sabafly.mailBox.ui.dialog.DialogScreen;
+import net.sabafly.mailBox.utils.ThreadUtils;
 import net.sabafly.mailbox.api.model.Mail;
 import net.sabafly.mailbox.api.model.MailUser;
 import net.sabafly.mailbox.api.query.BulkOperationResult;
@@ -46,6 +48,7 @@ import static net.sabafly.mailBox.MailBox.messages;
 public class InboxDialogScreen extends DialogScreen {
 
     private static final int BUTTON_WIDTH = DialogBuilderHelper.DEFAULT_TWO_COL_WIDTH;
+    private static final int BODY_WIDTH = DialogBuilderHelper.DEFAULT_BODY_WIDTH;
 
     private final MailServiceImpl mailService;
     private InboxState state;
@@ -69,14 +72,14 @@ public class InboxDialogScreen extends DialogScreen {
     }
 
     @Override
-    protected CompletableFuture<Dialog> buildDialog() {
+    protected CompletableFuture<Dialog> buildDialog(DialogClickScope clicks) {
         if (isOwnInbox()) {
             mailService.clearNotifications(state.owner());
         }
-        return loadAndBuild(state);
+        return loadAndBuild(state, clicks);
     }
 
-    private CompletableFuture<Dialog> loadAndBuild(InboxState targetState) {
+    private CompletableFuture<Dialog> loadAndBuild(InboxState targetState, DialogClickScope clicks) {
         CompletableFuture<Page<Mail>> pageFuture = mailService.queryInbox(targetState.owner(), targetState.toQuery());
         CompletableFuture<Long> unreadFuture = mailService.count(targetState.owner(), ReadFilter.UNREAD);
 
@@ -86,23 +89,28 @@ public class InboxDialogScreen extends DialogScreen {
                     if (targetState.page() > totalPages) {
                         InboxState clamped = targetState.withPage(totalPages);
                         this.state = clamped;
-                        return loadAndBuild(clamped);
+                        return loadAndBuild(clamped, clicks);
                     }
                     this.state = targetState;
                     return CompletableFuture
-                            .completedFuture(createDialog(targetState, loaded.page(), loaded.unreadCount()));
+                            .completedFuture(createDialog(targetState, loaded.page(), loaded.unreadCount(), clicks));
                 });
     }
 
-    private Dialog createDialog(InboxState currentState, Page<Mail> page, long unreadCount) {
+    private Dialog createDialog(InboxState currentState, Page<Mail> page, long unreadCount, DialogClickScope clicks) {
         Messages msg = messages();
         if (currentState.selectionMode()) {
             return createSelectModeDialog(currentState, page, msg);
         }
-        return createBrowseModeDialog(currentState, page, unreadCount, msg);
+        return createBrowseModeDialog(currentState, page, unreadCount, msg, clicks);
     }
 
-    private Dialog createBrowseModeDialog(InboxState currentState, Page<Mail> page, long unreadCount, Messages msg) {
+    private Dialog createBrowseModeDialog(
+            InboxState currentState,
+            Page<Mail> page,
+            long unreadCount,
+            Messages msg,
+            DialogClickScope clicks) {
         String titlePattern = msg.inboxMenuTitle
                 .replace("{page}", String.valueOf(page.page()))
                 .replace("{total_pages}", String.valueOf(page.totalPages()));
@@ -116,35 +124,120 @@ public class InboxDialogScreen extends DialogScreen {
 
         List<DialogBody> body = new ArrayList<>();
         if (currentState.statusMessage() != null) {
-            body.add(DialogBody.plainMessage(currentState.statusMessage(), 320));
-        }
-        body.add(DialogBody.plainMessage(
-                miniMessage().deserialize(
-                        msg.inboxSummary,
-                        Placeholder.parsed("total", String.valueOf(page.totalItems())),
-                        Placeholder.parsed("unread", String.valueOf(unreadCount)),
-                        Placeholder.parsed("page", String.valueOf(page.page())),
-                        Placeholder.parsed("total_pages", String.valueOf(page.totalPages()))),
-                320));
-        if (page.isEmpty()) {
-            body.add(DialogBody.plainMessage(miniMessage().deserialize(msg.inboxEmpty), 320));
+            body.add(DialogBody.plainMessage(currentState.statusMessage(), BODY_WIDTH));
         }
 
-        List<SingleOptionDialogInput.OptionEntry> filterEntries = new ArrayList<>();
+        Component summaryComp = miniMessage().deserialize(
+                msg.inboxSummary,
+                Placeholder.parsed("total", String.valueOf(page.totalItems())),
+                Placeholder.parsed("unread", String.valueOf(unreadCount)),
+                Placeholder.parsed("page", String.valueOf(page.page())),
+                Placeholder.parsed("total_pages", String.valueOf(page.totalPages())));
+        Component sortLabelComp = miniMessage().deserialize(
+                msg.inboxSortLabel,
+                Placeholder.component("sort", UiComponents.sortLabel(currentState.sort(), msg)));
+        Component sortBadge = clicks.actionBadge(
+                sortLabelComp,
+                NamedTextColor.AQUA,
+                miniMessage().deserialize(msg.inboxSortTooltip),
+                () -> {
+                    this.state = currentState.nextSort();
+                    refresh();
+                });
+        Component refreshBadge = clicks.actionBadge(
+                miniMessage().deserialize(msg.refreshButton),
+                NamedTextColor.GRAY,
+                null,
+                this::refresh);
+        body.add(DialogBody.plainMessage(
+                summaryComp.append(Component.text("  ")).append(sortBadge).appendSpace().append(refreshBadge),
+                BODY_WIDTH));
+
+        List<Component> filterTabs = new ArrayList<>();
         for (InboxFilter filter : InboxFilter.values()) {
-            filterEntries.add(SingleOptionDialogInput.OptionEntry.create(
-                    filter.id(),
-                    miniMessage().deserialize(filter.label(msg)),
-                    filter == currentState.filter()));
+            Component filterLabel = miniMessage().deserialize(filter.label(msg));
+            Component filterTooltip = miniMessage().deserialize(
+                    msg.inboxFilterTooltip,
+                    Placeholder.component("filter", filterLabel));
+            filterTabs.add(clicks.tabBadge(
+                    filterLabel,
+                    filter == currentState.filter(),
+                    filterTooltip,
+                    () -> {
+                        this.state = currentState.withFilter(filter);
+                        refresh();
+                    }));
+        }
+        if (currentState.hasActiveSearchOrFilter()) {
+            filterTabs.add(clicks.actionBadge(
+                    miniMessage().deserialize(msg.inboxClearFilterAction),
+                    NamedTextColor.RED,
+                    miniMessage().deserialize(msg.inboxClearFilterTooltip),
+                    () -> {
+                        this.state = currentState.clearSearchAndFilter();
+                        refresh();
+                    }));
+        }
+        body.add(DialogBody.plainMessage(Component.join(JoinConfiguration.spaces(), filterTabs), BODY_WIDTH));
+
+        if (page.isEmpty()) {
+            body.add(DialogBody.plainMessage(miniMessage().deserialize(msg.inboxEmpty), BODY_WIDTH));
+        } else {
+            for (Mail mail : page.items()) {
+                Component mailLabel = UiComponents.mailButtonLabel(mail, 28, msg)
+                        .append(Component.text(" - " + mail.sender().name(), NamedTextColor.GRAY));
+                Component tooltip = UiComponents.mailTooltip(mail, msg)
+                        .append(Component.newline())
+                        .append(miniMessage().deserialize(msg.inboxClickToOpen));
+                Component row = clicks.link(
+                        mailLabel,
+                        tooltip,
+                        () -> navigator.push(new MailDetailDialogScreen(
+                                viewer,
+                                navigator,
+                                currentState.owner(),
+                                mail,
+                                mailService)));
+                if (isOwnInbox() && mail.canClaimAttachments() && mail.hasUnclaimedAttachments()) {
+                    row = row.appendSpace().append(clicks.actionBadge(
+                            miniMessage().deserialize(msg.inboxQuickClaimAction),
+                            NamedTextColor.GREEN,
+                            miniMessage().deserialize(msg.inboxQuickClaimTooltip),
+                            () -> handleQuickClaim(currentState, mail, msg)));
+                }
+                body.add(DialogBody.plainMessage(row, BODY_WIDTH));
+            }
+        }
+
+        if (page.totalPages() > 1) {
+            Component prev = page.hasPrevious()
+                    ? clicks.actionBadge(
+                            Component.text("◀ " + msg.previousPage),
+                            NamedTextColor.AQUA,
+                            null,
+                            () -> {
+                                this.state = currentState.withPage(page.page() - 1);
+                                refresh();
+                            })
+                    : Component.text("[◀ " + msg.previousPage + "]", NamedTextColor.DARK_GRAY);
+            Component center = Component.text("  " + page.page() + " / " + page.totalPages() + "  ", NamedTextColor.GRAY);
+            Component next = page.hasNext()
+                    ? clicks.actionBadge(
+                            Component.text(msg.nextPage + " ▶"),
+                            NamedTextColor.AQUA,
+                            null,
+                            () -> {
+                                this.state = currentState.withPage(page.page() + 1);
+                                refresh();
+                            })
+                    : Component.text("[" + msg.nextPage + " ▶]", NamedTextColor.DARK_GRAY);
+            body.add(DialogBody.plainMessage(prev.append(center).append(next), BODY_WIDTH));
         }
 
         List<DialogInput> inputs = List.of(
                 DialogInput.text("search", miniMessage().deserialize(msg.inboxSearchLabel))
                         .initial(currentState.searchText())
                         .maxLength(64)
-                        .width(260)
-                        .build(),
-                DialogInput.singleOption("filter", miniMessage().deserialize(msg.inboxFilterLabel), filterEntries)
                         .width(260)
                         .build());
 
@@ -154,8 +247,7 @@ public class InboxDialogScreen extends DialogScreen {
                 BUTTON_WIDTH,
                 (response, _) -> {
                     String query = Objects.requireNonNullElse(response.getText("search"), "");
-                    InboxFilter selectedFilter = InboxFilter.fromId(response.getText("filter"));
-                    this.state = currentState.withSearch(query, selectedFilter);
+                    this.state = currentState.withSearch(query, currentState.filter());
                     refresh();
                 }));
 
@@ -170,11 +262,6 @@ public class InboxDialogScreen extends DialogScreen {
                                 mailService,
                                 MailBox.api().users(),
                                 ""))));
-            } else {
-                actions.add(DialogBuilderHelper.button(
-                        miniMessage().deserialize(msg.refreshButton),
-                        BUTTON_WIDTH,
-                        (_, _) -> refresh()));
             }
             actions.add(DialogBuilderHelper.button(
                     miniMessage().deserialize(msg.inboxBulkSelectButton),
@@ -183,10 +270,6 @@ public class InboxDialogScreen extends DialogScreen {
                         this.state = currentState.enterSelectionMode();
                         refresh();
                     }));
-            actions.add(DialogBuilderHelper.button(
-                    miniMessage().deserialize(msg.refreshButton),
-                    BUTTON_WIDTH,
-                    (_, _) -> refresh()));
         } else if (canManageOthers()) {
             actions.add(DialogBuilderHelper.button(
                     miniMessage().deserialize(msg.adminSendSystemButton),
@@ -204,31 +287,11 @@ public class InboxDialogScreen extends DialogScreen {
                         this.state = currentState.enterSelectionMode();
                         refresh();
                     }));
-            actions.add(DialogBuilderHelper.button(
-                    miniMessage().deserialize(msg.refreshButton),
-                    BUTTON_WIDTH,
-                    (_, _) -> refresh()));
-        } else {
-            actions.add(DialogBuilderHelper.button(
-                    miniMessage().deserialize(msg.refreshButton),
-                    BUTTON_WIDTH,
-                    (_, _) -> refresh()));
         }
 
-        addPaginationButtons(actions, currentState, page, List.of(), msg);
-
-        for (Mail mail : page.items()) {
-            actions.add(DialogBuilderHelper.button(
-                    UiComponents.mailButtonLabel(mail, 22, msg),
-                    UiComponents.mailTooltip(mail, msg),
-                    BUTTON_WIDTH,
-                    (_, _) -> navigator.push(new MailDetailDialogScreen(
-                            viewer,
-                            navigator,
-                            currentState.owner(),
-                            mail,
-                            mailService))));
-        }
+        ActionButton exitButton = DialogBuilderHelper.button(
+                miniMessage().deserialize(msg.closeButton),
+                (_, _) -> navigator.closeAll());
 
         return Dialog.create(factory -> factory.empty()
                 .base(DialogBase.builder(title)
@@ -236,12 +299,27 @@ public class InboxDialogScreen extends DialogScreen {
                         .body(body)
                         .inputs(inputs)
                         .build())
-                .type(DialogType.multiAction(actions)
-                        .columns(2)
-                        .exitAction(DialogBuilderHelper.button(
-                                miniMessage().deserialize(msg.closeButton),
-                                (_, _) -> navigator.closeAll()))
-                        .build()));
+                .type(DialogBuilderHelper.multiActionOrNotice(actions, exitButton, 2)));
+    }
+
+    private void handleQuickClaim(InboxState currentState, Mail mail, Messages msg) {
+        mailService.claimAllAttachments(viewer, List.of(mail.id()))
+                .whenComplete((result, err) -> ThreadUtils.runSync(viewer, () -> {
+                    if (err != null) {
+                        this.state = currentState
+                                .withStatus(Component.text(UiManager.describeError(err), NamedTextColor.RED));
+                    } else {
+                        Component banner = miniMessage().deserialize(
+                                msg.inboxBulkClaimResult,
+                                Placeholder.parsed("claimed", String.valueOf(result.attachmentsClaimed())),
+                                Placeholder.parsed("mails", String.valueOf(result.mailsAffected())),
+                                Placeholder.parsed("skipped", String.valueOf(result.attachmentsSkipped())));
+                        this.state = currentState.withStatus(banner);
+                    }
+                    if (navigator.current().orElse(null) == this) {
+                        refresh();
+                    }
+                }));
     }
 
     private Dialog createSelectModeDialog(InboxState currentState, Page<Mail> page, Messages msg) {

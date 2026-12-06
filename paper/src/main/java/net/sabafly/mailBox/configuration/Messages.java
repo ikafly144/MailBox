@@ -321,4 +321,31 @@ public class Messages {
         public String adminCmdError = "<red>Admin command failed: <error></red>";
         public String clickToCopyId = "<gray>Click to copy ID</gray>";
         public String adminCopyIdButton = "Copy Mail ID";
+
+        // Inline ClickEvent dialog UI messages
+        public String inboxSortLabel = "Sort: <sort>";
+        public String inboxSortNewest = "Newest";
+        public String inboxSortOldest = "Oldest";
+        public String inboxSortUnread = "Unread First";
+        public String inboxSortTooltip = "<gray>Click to switch sort order</gray>";
+        public String inboxFilterTooltip = "<gray>Click to filter: <white><filter></white></gray>";
+        public String inboxClearFilterAction = "Clear";
+        public String inboxClearFilterTooltip = "<gray>Click to clear search and filter</gray>";
+        public String inboxClickToOpen = "<green>Click to open mail</green>";
+        public String inboxQuickClaimAction = "Claim";
+        public String inboxQuickClaimTooltip = "<gray>Click to claim all attachments in this mail</gray>";
+        public String inlineClaimAction = "Claim";
+        public String inlineClaimTooltip = "<gray>Click to claim <white><attachment></white></gray>";
+        public String inlineRemoveAction = "Remove";
+        public String inlineRemoveTooltip = "<gray>Click to remove <white><name></white></gray>";
+        public String inlineExpirationAction = "Expiration";
+        public String inlineExpirationTooltip = "<gray>Click to set expiration for <white><name></white></gray>";
+        public String inlineReplyTooltip = "<gray>Click to reply to <white><sender></white></gray>";
+        public String inlineConfiscateAction = "Confiscate";
+        public String inlineResetAction = "Reset";
+        public String inlineEditAction = "Edit";
+        public String inlineEditMetadataTooltip = "<gray>Click to load <white><key></white> into the editor</gray>";
+        public String inlineToggleReadTooltip = "<gray>Click to toggle read status</gray>";
+        public String inlineCopyAction = "Copy";
+        public String clickToCopyValue = "<gray>Click to copy</gray>";
 }

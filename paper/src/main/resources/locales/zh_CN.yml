@@ -294,3 +294,28 @@ admin-cmd-meta-list-header: "<gold><id> 的元数据 (<count>):</gold>"
 admin-cmd-error: "<red>管理命令执行失败: <error></red>"
 click-to-copy-id: "<gray>点击复制 ID</gray>"
 admin-copy-id-button: 复制邮件 ID
+inbox-sort-label: "排序: <sort>"
+inbox-sort-newest: 最新优先
+inbox-sort-oldest: 最早优先
+inbox-sort-unread: 未读优先
+inbox-sort-tooltip: "<gray>点击切换排序方式</gray>"
+inbox-filter-tooltip: "<gray>点击筛选: <white><filter></white></gray>"
+inbox-clear-filter-action: 清除
+inbox-clear-filter-tooltip: "<gray>点击清除搜索和筛选</gray>"
+inbox-click-to-open: "<green>点击打开邮件</green>"
+inbox-quick-claim-action: 领取
+inbox-quick-claim-tooltip: "<gray>点击领取此邮件中的所有附件</gray>"
+inline-claim-action: 领取
+inline-claim-tooltip: "<gray>点击领取 <white><attachment></white></gray>"
+inline-remove-action: 移除
+inline-remove-tooltip: "<gray>点击移除 <white><name></white></gray>"
+inline-expiration-action: 期限
+inline-expiration-tooltip: "<gray>点击设置 <white><name></white> 的过期时间</gray>"
+inline-reply-tooltip: "<gray>点击回复 <white><sender></white></gray>"
+inline-confiscate-action: 没收
+inline-reset-action: 重置
+inline-edit-action: 编辑
+inline-edit-metadata-tooltip: "<gray>点击将 <white><key></white> 载入编辑框</gray>"
+inline-toggle-read-tooltip: "<gray>点击切换已读/未读状态</gray>"
+inline-copy-action: 复制
+click-to-copy-value: "<gray>点击复制</gray>"

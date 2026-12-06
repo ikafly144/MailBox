@@ -293,3 +293,28 @@ admin-cmd-meta-list-header: "<gold>Metadata for <id> (<count>):</gold>"
 admin-cmd-error: "<red>Admin command failed: <error></red>"
 click-to-copy-id: "<gray>Click to copy ID</gray>"
 admin-copy-id-button: Copy Mail ID
+inbox-sort-label: "Sort: <sort>"
+inbox-sort-newest: Newest
+inbox-sort-oldest: Oldest
+inbox-sort-unread: Unread First
+inbox-sort-tooltip: "<gray>Click to switch sort order</gray>"
+inbox-filter-tooltip: "<gray>Click to filter: <white><filter></white></gray>"
+inbox-clear-filter-action: Clear
+inbox-clear-filter-tooltip: "<gray>Click to clear search and filter</gray>"
+inbox-click-to-open: "<green>Click to open mail</green>"
+inbox-quick-claim-action: Claim
+inbox-quick-claim-tooltip: "<gray>Click to claim all attachments in this mail</gray>"
+inline-claim-action: Claim
+inline-claim-tooltip: "<gray>Click to claim <white><attachment></white></gray>"
+inline-remove-action: Remove
+inline-remove-tooltip: "<gray>Click to remove <white><name></white></gray>"
+inline-expiration-action: Expiration
+inline-expiration-tooltip: "<gray>Click to set expiration for <white><name></white></gray>"
+inline-reply-tooltip: "<gray>Click to reply to <white><sender></white></gray>"
+inline-confiscate-action: Confiscate
+inline-reset-action: Reset
+inline-edit-action: Edit
+inline-edit-metadata-tooltip: "<gray>Click to load <white><key></white> into the editor</gray>"
+inline-toggle-read-tooltip: "<gray>Click to toggle read status</gray>"
+inline-copy-action: Copy
+click-to-copy-value: "<gray>Click to copy</gray>"

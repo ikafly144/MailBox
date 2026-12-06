@@ -4,19 +4,21 @@ import io.papermc.paper.dialog.Dialog;
 import io.papermc.paper.registry.data.dialog.ActionButton;
 import io.papermc.paper.registry.data.dialog.DialogBase;
 import io.papermc.paper.registry.data.dialog.body.DialogBody;
-import io.papermc.paper.registry.data.dialog.type.DialogType;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.JoinConfiguration;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.sabafly.mailBox.configuration.Config;
 import net.sabafly.mailBox.configuration.Messages;
 import net.sabafly.mailBox.service.MailServiceImpl;
+import net.sabafly.mailBox.ui.core.DialogClickScope;
 import net.sabafly.mailBox.ui.core.ScreenNavigator;
 import net.sabafly.mailBox.ui.core.UiComponents;
 import net.sabafly.mailBox.ui.core.UiManager;
 import net.sabafly.mailBox.ui.dialog.ConfirmDialogScreen;
 import net.sabafly.mailBox.ui.dialog.DialogBuilderHelper;
 import net.sabafly.mailBox.ui.dialog.DialogScreen;
+import net.sabafly.mailBox.utils.ThreadUtils;
 import net.sabafly.mailbox.api.attachment.MailAttachment;
 import net.sabafly.mailbox.api.exception.MailException;
 import net.sabafly.mailbox.api.model.Mail;
@@ -40,6 +42,8 @@ import static net.sabafly.mailBox.MailBox.messages;
 public class AdminAttachmentManageDialogScreen extends DialogScreen {
 
     private static final int BUTTON_WIDTH = DialogBuilderHelper.DEFAULT_TWO_COL_WIDTH;
+    private static final int BODY_WIDTH = DialogBuilderHelper.DEFAULT_BODY_WIDTH;
+    private static final int ITEM_DESC_WIDTH = DialogBuilderHelper.DEFAULT_ITEM_DESC_WIDTH;
 
     private final MailUser owner;
     private final UUID mailId;
@@ -59,32 +63,61 @@ public class AdminAttachmentManageDialogScreen extends DialogScreen {
     }
 
     @Override
-    protected CompletableFuture<Dialog> buildDialog() {
+    protected CompletableFuture<Dialog> buildDialog(DialogClickScope clicks) {
         return mailService.findById(mailId)
                 .thenApply(opt -> opt.orElseThrow(() -> MailException.mailNotFound(mailId)))
-                .thenApply(this::createDialog);
+                .thenApply(mail -> createDialog(mail, clicks));
     }
 
-    private Dialog createDialog(Mail mail) {
+    private Dialog createDialog(Mail mail, DialogClickScope clicks) {
         Messages msg = messages();
         Config cfg = config();
 
         List<DialogBody> body = new ArrayList<>();
         if (statusBanner != null) {
-            body.add(DialogBody.plainMessage(statusBanner, 320));
+            body.add(DialogBody.plainMessage(statusBanner, BODY_WIDTH));
         }
 
         if (mail.isCodPending()) {
-            body.add(DialogBody.plainMessage(UiComponents.codBanner(mail, cfg, msg), 320));
+            body.add(DialogBody.plainMessage(UiComponents.codBanner(mail, cfg, msg), BODY_WIDTH));
         }
 
         for (MailAttachment<?> attachment : mail.attachments()) {
+            List<Component> inlineBadges = new ArrayList<>();
+            if (mail.canClaimAttachments() && attachment.canClaim()) {
+                inlineBadges.add(clicks.actionBadge(
+                        miniMessage().deserialize(msg.inlineConfiscateAction),
+                        NamedTextColor.GOLD,
+                        miniMessage().deserialize(
+                                msg.adminClaimAttachmentButton,
+                                Placeholder.component("attachment", attachment.displayName())),
+                        () -> confiscateAttachment(mail, attachment)));
+            }
+            if (attachment.claimed() || attachment.expired()) {
+                inlineBadges.add(clicks.actionBadge(
+                        miniMessage().deserialize(msg.inlineResetAction),
+                        NamedTextColor.AQUA,
+                        miniMessage().deserialize(
+                                msg.adminResetAttachmentButton,
+                                Placeholder.component("attachment", attachment.displayName())),
+                        () -> resetAttachment(mail, attachment, msg)));
+            }
+            inlineBadges.add(clicks.actionBadge(
+                    miniMessage().deserialize(msg.inlineRemoveAction),
+                    NamedTextColor.RED,
+                    miniMessage().deserialize(
+                            msg.adminRemoveAttachmentButton,
+                            Placeholder.component("attachment", attachment.displayName())),
+                    () -> confirmRemoveAttachment(mail, attachment, msg)));
+
             Component desc = UiComponents.attachmentDescription(attachment, cfg, msg, mail.codStatus())
                     .append(Component.newline())
                     .append(Component.text("ID: ", NamedTextColor.GRAY))
-                    .append(UiComponents.copyableId(attachment.id(), msg));
+                    .append(UiComponents.copyableId(attachment.id(), msg))
+                    .append(Component.newline())
+                    .append(Component.join(JoinConfiguration.spaces(), inlineBadges));
             body.add(DialogBody.item(attachment.icon())
-                    .description(DialogBody.plainMessage(desc, 260))
+                    .description(DialogBody.plainMessage(desc, ITEM_DESC_WIDTH))
                     .showDecorations(true)
                     .showTooltip(true)
                     .build());
@@ -96,7 +129,7 @@ public class AdminAttachmentManageDialogScreen extends DialogScreen {
                     miniMessage().deserialize(msg.adminResetAllAttachmentsButton),
                     BUTTON_WIDTH,
                     (_, _) -> mailService.adminResetAllAttachments(MailServiceImpl.actorLabel(viewer), mail.id())
-                            .whenComplete((_, err) -> {
+                            .whenComplete((_, err) -> ThreadUtils.runSync(viewer, () -> {
                                 if (err != null) {
                                     this.statusBanner = Component.text(UiManager.describeError(err),
                                             NamedTextColor.RED);
@@ -104,7 +137,7 @@ public class AdminAttachmentManageDialogScreen extends DialogScreen {
                                     this.statusBanner = miniMessage().deserialize(msg.adminResetAllAttachmentsSuccess);
                                 }
                                 refresh();
-                            })));
+                            }))));
 
             if (mail.canClaimAttachments() && mail.hasUnclaimedAttachments()) {
                 actions.add(DialogBuilderHelper.button(
@@ -116,7 +149,7 @@ public class AdminAttachmentManageDialogScreen extends DialogScreen {
                                 miniMessage().deserialize(msg.adminClaimAllAttachmentsConfirmTitle),
                                 miniMessage().deserialize(msg.adminClaimAllAttachmentsConfirmContent),
                                 () -> mailService.adminClaimAllAttachments(viewer, owner, List.of(mail.id()))
-                                        .whenComplete((result, err) -> {
+                                        .whenComplete((result, err) -> ThreadUtils.runSync(viewer, () -> {
                                             if (err != null) {
                                                 this.statusBanner = Component.text(UiManager.describeError(err),
                                                         NamedTextColor.RED);
@@ -131,89 +164,70 @@ public class AdminAttachmentManageDialogScreen extends DialogScreen {
                                                                 String.valueOf(result.attachmentsSkipped())));
                                             }
                                             navigator.pop();
-                                        })))));
+                                        }))))));
             }
         }
 
-        for (MailAttachment<?> attachment : mail.attachments()) {
-            if (mail.canClaimAttachments() && attachment.canClaim()) {
-                actions.add(DialogBuilderHelper.button(
-                        miniMessage().deserialize(
-                                msg.adminClaimAttachmentButton,
-                                Placeholder.component("attachment", attachment.displayName())),
-                        BUTTON_WIDTH,
-                        (_, _) -> mailService.adminClaimAttachment(viewer, mail.id(), attachment.id())
-                                .whenComplete((_, err) -> {
-                                    if (err != null) {
-                                        this.statusBanner = Component.text(UiManager.describeError(err),
-                                                NamedTextColor.RED);
-                                    } else {
-                                        this.statusBanner = null;
-                                    }
-                                    if (navigator.current().orElse(null) == this) {
-                                        refresh();
-                                    }
-                                })));
-            }
-
-            if (attachment.claimed() || attachment.expired()) {
-                actions.add(DialogBuilderHelper.button(
-                        miniMessage().deserialize(
-                                msg.adminResetAttachmentButton,
-                                Placeholder.component("attachment", attachment.displayName())),
-                        BUTTON_WIDTH,
-                        (_, _) -> mailService.adminResetAttachment(
-                                MailServiceImpl.actorLabel(viewer), mail.id(), attachment.id(), null)
-                                .whenComplete((_, err) -> {
-                                    if (err != null) {
-                                        this.statusBanner = Component.text(UiManager.describeError(err),
-                                                NamedTextColor.RED);
-                                    } else {
-                                        this.statusBanner = miniMessage().deserialize(
-                                                msg.adminResetAttachmentSuccess,
-                                                Placeholder.component("attachment", attachment.displayName()));
-                                    }
-                                    refresh();
-                                })));
-            }
-
-            actions.add(DialogBuilderHelper.button(
-                    miniMessage().deserialize(
-                            msg.adminRemoveAttachmentButton,
-                            Placeholder.component("attachment", attachment.displayName())),
-                    BUTTON_WIDTH,
-                    (_, _) -> navigator.push(new ConfirmDialogScreen(
-                            viewer,
-                            navigator,
-                            miniMessage().deserialize(msg.adminRemoveAttachmentConfirmTitle),
-                            miniMessage().deserialize(
-                                    msg.adminRemoveAttachmentConfirmContent,
-                                    Placeholder.component("attachment", attachment.displayName())),
-                            () -> mailService.adminRemoveAttachment(
-                                    MailServiceImpl.actorLabel(viewer), mail.id(), attachment.id())
-                                    .whenComplete((_, err) -> {
-                                        if (err != null) {
-                                            this.statusBanner = Component.text(UiManager.describeError(err),
-                                                    NamedTextColor.RED);
-                                        } else {
-                                            this.statusBanner = miniMessage().deserialize(
-                                                    msg.adminRemoveAttachmentSuccess,
-                                                    Placeholder.component("attachment", attachment.displayName()));
-                                        }
-                                        navigator.pop();
-                                    })))));
-        }
+        ActionButton exitButton = DialogBuilderHelper.button(
+                miniMessage().deserialize(msg.backButton),
+                (_, _) -> navigator.pop());
 
         return Dialog.create(factory -> factory.empty()
                 .base(DialogBase.builder(miniMessage().deserialize(msg.adminManageAttachmentsTitle))
                         .canCloseWithEscape(true)
                         .body(body)
                         .build())
-                .type(DialogType.multiAction(actions)
-                        .columns(2)
-                        .exitAction(DialogBuilderHelper.button(
-                                miniMessage().deserialize(msg.backButton),
-                                (_, _) -> navigator.pop()))
-                        .build()));
+                .type(DialogBuilderHelper.multiActionOrNotice(actions, exitButton, 2)));
+    }
+
+    private void confiscateAttachment(Mail mail, MailAttachment<?> attachment) {
+        mailService.adminClaimAttachment(viewer, mail.id(), attachment.id())
+                .whenComplete((_, err) -> ThreadUtils.runSync(viewer, () -> {
+                    if (err != null) {
+                        this.statusBanner = Component.text(UiManager.describeError(err), NamedTextColor.RED);
+                    } else {
+                        this.statusBanner = null;
+                    }
+                    if (navigator.current().orElse(null) == this) {
+                        refresh();
+                    }
+                }));
+    }
+
+    private void resetAttachment(Mail mail, MailAttachment<?> attachment, Messages msg) {
+        mailService.adminResetAttachment(
+                MailServiceImpl.actorLabel(viewer), mail.id(), attachment.id(), null)
+                .whenComplete((_, err) -> ThreadUtils.runSync(viewer, () -> {
+                    if (err != null) {
+                        this.statusBanner = Component.text(UiManager.describeError(err), NamedTextColor.RED);
+                    } else {
+                        this.statusBanner = miniMessage().deserialize(
+                                msg.adminResetAttachmentSuccess,
+                                Placeholder.component("attachment", attachment.displayName()));
+                    }
+                    refresh();
+                }));
+    }
+
+    private void confirmRemoveAttachment(Mail mail, MailAttachment<?> attachment, Messages msg) {
+        navigator.push(new ConfirmDialogScreen(
+                viewer,
+                navigator,
+                miniMessage().deserialize(msg.adminRemoveAttachmentConfirmTitle),
+                miniMessage().deserialize(
+                        msg.adminRemoveAttachmentConfirmContent,
+                        Placeholder.component("attachment", attachment.displayName())),
+                () -> mailService.adminRemoveAttachment(
+                        MailServiceImpl.actorLabel(viewer), mail.id(), attachment.id())
+                        .whenComplete((_, err) -> ThreadUtils.runSync(viewer, () -> {
+                            if (err != null) {
+                                this.statusBanner = Component.text(UiManager.describeError(err), NamedTextColor.RED);
+                            } else {
+                                this.statusBanner = miniMessage().deserialize(
+                                        msg.adminRemoveAttachmentSuccess,
+                                        Placeholder.component("attachment", attachment.displayName()));
+                            }
+                            navigator.pop();
+                        }))));
     }
 }
