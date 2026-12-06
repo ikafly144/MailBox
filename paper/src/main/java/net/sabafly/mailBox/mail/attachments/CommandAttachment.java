@@ -1,6 +1,7 @@
 package net.sabafly.mailBox.mail.attachments;
 
 import net.kyori.adventure.text.Component;
+import net.sabafly.mailBox.utils.ThreadUtils;
 import net.sabafly.mailbox.api.attachment.Attachment;
 import net.sabafly.mailbox.api.attachment.AttachmentType;
 import net.sabafly.mailbox.api.attachment.CommandContent;
@@ -47,9 +48,16 @@ public class CommandAttachment extends BaseAttachment<CommandAttachment, Command
 
     @Override
     public void apply(Player player) {
-        Bukkit.dispatchCommand(
-                Bukkit.getConsoleSender(),
-                content().value().replaceAll("\\{player}", Matcher.quoteReplacement(player.getName())));
+        ThreadUtils.runSync(() -> executeCommand(player));
+    }
+
+    private void executeCommand(Player player) {
+        String command = content().value();
+        Matcher matcher = CommandContent.PLAYER_PLACEHOLDER_PATTERN.matcher(command);
+        if (matcher.find()) {
+            command = matcher.replaceAll(player.getName());
+        }
+        Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "execute as " + player.getName() + " run " + command);
     }
 
     @Override
