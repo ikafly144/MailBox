@@ -44,8 +44,7 @@ public class TemplateServiceImpl implements TemplateService {
         MailTemplateDraft draft = builder.build();
 
         return executor.supplyAsync(() -> {
-            boolean duplicate = database.getAllMailTemplates().stream()
-                    .anyMatch(t -> t.subject().equals(draft.subject()));
+            boolean duplicate = database.existsMailTemplateBySubject(draft.subject());
             if (duplicate) {
                 throw MailException.templateAlreadyExists(draft.subject());
             }
@@ -97,10 +96,8 @@ public class TemplateServiceImpl implements TemplateService {
     @Override
     public CompletableFuture<Optional<MailTemplate>> findBySubject(String subject) {
         Objects.requireNonNull(subject, "subject");
-        return executor.supplyAsync(() -> database.getAllMailTemplates().stream()
-                .filter(t -> t.subject().equals(subject))
-                .map(t -> (MailTemplate) t)
-                .findFirst());
+        return executor.supplyAsync(() -> database.getMailTemplateBySubject(subject, false)
+                .map(t -> (MailTemplate) t));
     }
 
     @Override

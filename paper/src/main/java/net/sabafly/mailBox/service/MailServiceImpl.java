@@ -940,7 +940,10 @@ public class MailServiceImpl implements MailService {
         Placeholder.unparsed("net", economyOperations.format(netAmount))));
     IAttachment<?, ?> payoutAttachment = payoutAttachmentFactory.create(
         netAmount, cfg.cod.getReturnExpirationDuration());
-    MailUser systemSender = database.getOrCreateUser(SystemMailUser.SYSTEM_USER);
+    MailUser existingSystem = database.getUser(SystemMailUser.SYSTEM_UUID);
+    MailUser systemSender = existingSystem != null
+        ? existingSystem
+        : database.getOrCreateUser(SystemMailUser.SYSTEM_USER);
     MailMetadata payoutMetadata = MailMetadata.builder()
         .put(MailMetadataKeys.SOURCE, MailMetadataKeys.SOURCE_COD_PAYOUT)
         .put(MailMetadataKeys.RELATED_MAIL_ID, original.id())
@@ -980,7 +983,10 @@ public class MailServiceImpl implements MailService {
           return cloned;
         })
         .collect(Collectors.toCollection(ArrayList::new));
-    MailUser systemSender = database.getOrCreateUser(SystemMailUser.SYSTEM_USER);
+    MailUser existingSystem = database.getUser(SystemMailUser.SYSTEM_UUID);
+    MailUser systemSender = existingSystem != null
+        ? existingSystem
+        : database.getOrCreateUser(SystemMailUser.SYSTEM_USER);
     MailMetadata returnMetadata = MailMetadata.builder()
         .put(MailMetadataKeys.SOURCE, MailMetadataKeys.SOURCE_COD_RETURN)
         .put(MailMetadataKeys.RELATED_MAIL_ID, original.id())

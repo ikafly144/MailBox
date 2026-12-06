@@ -12,6 +12,7 @@ import io.papermc.paper.command.brigadier.argument.ArgumentTypes;
 import io.papermc.paper.command.brigadier.argument.CustomArgumentType;
 import net.kyori.adventure.key.Key;
 import net.kyori.adventure.util.TriState;
+import net.sabafly.mailBox.MailBox;
 import net.sabafly.mailbox.api.model.MailUser;
 import org.bukkit.permissions.Permissible;
 import org.jspecify.annotations.NonNull;
@@ -68,13 +69,14 @@ public class MailUserArgumentType implements CustomArgumentType<MailUser, Key> {
     @Override
     public <S> @NonNull CompletableFuture<Suggestions> listSuggestions(@NonNull CommandContext<S> context,
             SuggestionsBuilder builder) {
-        database().getAllUsers().stream()
-                .map(MailUser::key)
-                .filter(key -> !perm || (context.getSource() instanceof CommandSourceStack source
-                        && checkPermission(source.getSender(), key)))
-                .map(Key::asMinimalString)
-                .forEach(builder::suggest);
-        return builder.buildFuture();
+        final var sender = context.getSource() instanceof CommandSourceStack source ? source.getSender() : null;
+        return MailBox.executor().supplyAsync(() -> {
+            database().getAllUserAddresses().stream()
+                    .filter(key -> !perm || (sender != null && checkPermission(sender, key)))
+                    .map(Key::asMinimalString)
+                    .forEach(builder::suggest);
+            return builder.build();
+        });
     }
 
     public static boolean checkPermission(@NonNull Permissible subject, @NonNull Key key) {

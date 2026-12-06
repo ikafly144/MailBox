@@ -33,6 +33,18 @@ public class Config extends BaseConfig {
         public String database = "mailBox";
         public String username = "root";
         public String password = "password";
+        public boolean useSsl = false;
+        public PoolConfig pool = new PoolConfig();
+
+        @ConfigSerializable
+        public static class PoolConfig extends BaseConfig {
+            public int maximumPoolSize = 10;
+            public int minimumIdle = 10;
+            public long connectionTimeoutMs = 5000L;
+            public long maxLifetimeMs = 1_800_000L;
+            public long keepaliveTimeMs = 60_000L;
+            public long leakDetectionThresholdMs = 0L;
+        }
 
         public Database loadDatabase() {
             return switch (type) {

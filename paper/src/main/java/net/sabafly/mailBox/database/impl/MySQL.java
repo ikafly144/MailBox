@@ -3,6 +3,7 @@ package net.sabafly.mailBox.database.impl;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import net.sabafly.mailBox.MailBox;
+import net.sabafly.mailBox.configuration.Config;
 import net.sabafly.mailBox.database.Database;
 import net.sabafly.mailbox.api.exception.MailException;
 import org.jspecify.annotations.NullMarked;
@@ -14,8 +15,7 @@ import java.sql.SQLException;
 @NullMarked
 public class MySQL extends Base implements Database {
 
-    private final HikariConfig config = new HikariConfig();
-    private @Nullable HikariDataSource dataSource;
+    private volatile @Nullable HikariDataSource dataSource;
 
     @Override
     public Connection getConnection() {
@@ -32,21 +32,34 @@ public class MySQL extends Base implements Database {
 
     @Override
     public void setup() {
-        config.setPoolName("MailBox-Pool");
+        Config.DatabaseConfig dbConfig = MailBox.config().database;
+        Config.DatabaseConfig.PoolConfig pool = dbConfig.pool != null
+                ? dbConfig.pool
+                : new Config.DatabaseConfig.PoolConfig();
 
-        config.setMaximumPoolSize(10);
-        config.setMinimumIdle(5);
-        config.setMaxLifetime(1800000);
-        config.setKeepaliveTime(60000);
-        config.setConnectionTimeout(5000);
+        HikariConfig config = new HikariConfig();
+        config.setPoolName("MailBox-Pool");
+        applyPoolConfig(config, pool);
 
         config.setDriverClassName("com.mysql.cj.jdbc.Driver");
-        config.setJdbcUrl("jdbc:mysql://" + MailBox.config().database.host + ":" + MailBox.config().database.port + "/"
-                + MailBox.config().database.database + "?useSSL=false");
-        config.addDataSourceProperty("user", MailBox.config().database.username);
-        config.addDataSourceProperty("password", MailBox.config().database.password);
+        config.setJdbcUrl("jdbc:mysql://" + dbConfig.host + ":" + dbConfig.port + "/" + dbConfig.database);
+        config.addDataSourceProperty("user", dbConfig.username);
+        config.addDataSourceProperty("password", dbConfig.password);
+        config.addDataSourceProperty("useSSL", String.valueOf(dbConfig.useSsl));
 
-        dataSource = new HikariDataSource(config);
+        // HikariCP recommended MySQL Connector/J optimizations
+        config.addDataSourceProperty("cachePrepStmts", "true");
+        config.addDataSourceProperty("prepStmtCacheSize", "250");
+        config.addDataSourceProperty("prepStmtCacheSqlLimit", "2048");
+        config.addDataSourceProperty("useServerPrepStmts", "true");
+        config.addDataSourceProperty("useLocalSessionState", "true");
+        config.addDataSourceProperty("rewriteBatchedStatements", "true");
+        config.addDataSourceProperty("cacheResultSetMetadata", "true");
+        config.addDataSourceProperty("cacheServerConfiguration", "true");
+        config.addDataSourceProperty("elideSetAutoCommits", "true");
+        config.addDataSourceProperty("maintainTimeStats", "false");
+
+        this.dataSource = new HikariDataSource(config);
 
         super.setup();
     }
@@ -54,9 +67,9 @@ public class MySQL extends Base implements Database {
     @Override
     public void close() {
         HikariDataSource ds = this.dataSource;
+        this.dataSource = null;
         if (ds != null) {
             ds.close();
-            this.dataSource = null;
         }
     }
 }

@@ -169,10 +169,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                                                         String subject = context
                                                                                                                         .getArgument("subject",
                                                                                                                                         String.class);
-                                                                                                        if (database().getAllMailTemplates()
-                                                                                                                        .stream()
-                                                                                                                        .anyMatch(t -> t.subject()
-                                                                                                                                        .equals(subject))) {
+                                                                                                        if (database().existsMailTemplateBySubject(subject)) {
                                                                                                                 context.getSource()
                                                                                                                                 .getSender()
                                                                                                                                 .sendMessage(miniMessage()
@@ -254,10 +251,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                                                                                         String newSubject = context
                                                                                                                                                         .getArgument("new_subject",
                                                                                                                                                                         String.class);
-                                                                                                                                        if (database().getAllMailTemplates()
-                                                                                                                                                        .stream()
-                                                                                                                                                        .anyMatch(t -> t.subject()
-                                                                                                                                                                        .equals(newSubject))) {
+                                                                                                                                        if (database().existsMailTemplateBySubject(newSubject)) {
                                                                                                                                                 context.getSource()
                                                                                                                                                                 .getSender()
                                                                                                                                                                 .sendMessage(miniMessage()

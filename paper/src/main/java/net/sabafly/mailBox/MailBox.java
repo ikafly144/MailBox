@@ -121,11 +121,11 @@ public final class MailBox extends JavaPlugin {
         if (getServer() != null) {
             getServer().getServicesManager().unregisterAll(this);
         }
-        if (database != null) {
-            database.close();
-        }
         if (asyncExecutor != null) {
             asyncExecutor.shutdown();
+        }
+        if (database != null) {
+            database.close();
         }
         instance = null;
     }
@@ -138,7 +138,8 @@ public final class MailBox extends JavaPlugin {
     }
 
     public SystemUser getSystemUser() {
-        return database().getOrCreateUser(SystemMailUser.SYSTEM_USER);
+        SystemUser existing = database().getUser(SystemMailUser.SYSTEM_UUID);
+        return existing != null ? existing : database().getOrCreateUser(SystemMailUser.SYSTEM_USER);
     }
 
     public static Optional<Config> tryConfig() {

@@ -48,6 +48,10 @@ public interface Database {
 
     List<MailUser> getAllUsers();
 
+    Map<UUID, MailUser> getUsersByIds(Collection<UUID> ids);
+
+    List<Key> getAllUserAddresses();
+
     default SortedSet<MailImpl> getMails(MailUser user, TriState read, int page) {
         return getMails(user, read, PAGE_SIZE, (page - 1) * PAGE_SIZE);
     }
@@ -170,4 +174,27 @@ public interface Database {
     List<MailImpl> queryMailsByMetadata(List<MetadataFilter> filters, MailSort sort, int page, int pageSize);
 
     long countMailsByMetadata(List<MetadataFilter> filters);
+
+    List<String> getAllTemplateSubjects();
+
+    Optional<MailTemplateImpl> getMailTemplateBySubject(String subject, boolean ignoreCase);
+
+    boolean existsMailTemplateBySubject(String subject);
+
+    List<MailTemplateImpl> getActiveAutoSendTemplates(LocalDateTime now);
+
+    record UserTemplateKey(UUID userId, UUID templateId, int interval) {
+    }
+
+    record LoginNotificationSummary(int unreadMails, long unclaimedAttachments, long pendingCodMails) {
+    }
+
+    Map<UserTemplateKey, LocalDateTime> getUserTemplateTimesBatch(Collection<UUID> userIds,
+            Collection<UUID> templateIds);
+
+    LoginNotificationSummary getLoginNotificationSummary(MailUser user);
+
+    Map<UUID, Integer> consumeUnreadNotificationCounts(Collection<UUID> userIds);
+
+    boolean tryDeliverAutoSendMail(MailUser user, MailTemplateImpl template, int interval, MailImpl mail);
 }

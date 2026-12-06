@@ -9,6 +9,7 @@ import com.mojang.brigadier.exceptions.DynamicCommandExceptionType;
 import com.mojang.brigadier.suggestion.Suggestions;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
 import io.papermc.paper.command.brigadier.argument.CustomArgumentType;
+import net.sabafly.mailBox.MailBox;
 import net.sabafly.mailBox.mail.MailTemplateImpl;
 import org.jspecify.annotations.NonNull;
 
@@ -32,10 +33,7 @@ public class MailTemplateArgumentType implements CustomArgumentType<MailTemplate
                 return template;
         } catch (IllegalArgumentException ignored) {
         }
-        var result = database().getAllMailTemplates().stream()
-                .filter(t -> t.subject().equalsIgnoreCase(input))
-                .findFirst()
-                .orElse(null);
+        var result = database().getMailTemplateBySubject(input, true).orElse(null);
         if (result == null) {
             throw NO_SUCH_TEMPLATE_EXCEPTION.create(input);
         }
@@ -46,12 +44,13 @@ public class MailTemplateArgumentType implements CustomArgumentType<MailTemplate
     public <S> @NonNull CompletableFuture<Suggestions> listSuggestions(@NonNull CommandContext<S> context,
             SuggestionsBuilder builder) {
         var input = builder.getRemainingLowerCase();
-        database().getAllMailTemplates().stream()
-                .map(MailTemplateImpl::subject)
-                .filter(title -> title.toLowerCase().startsWith(input))
-                .map(StringArgumentType::escapeIfRequired)
-                .forEach(builder::suggest);
-        return builder.buildFuture();
+        return MailBox.executor().supplyAsync(() -> {
+            database().getAllTemplateSubjects().stream()
+                    .filter(title -> title.toLowerCase().startsWith(input))
+                    .map(StringArgumentType::escapeIfRequired)
+                    .forEach(builder::suggest);
+            return builder.build();
+        });
     }
 
     @Override

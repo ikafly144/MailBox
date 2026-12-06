@@ -37,9 +37,13 @@ import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
 
 import java.nio.charset.StandardCharsets;
+import java.sql.Connection;
+import java.sql.SQLException;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -509,6 +513,24 @@ class MailServiceCodTest {
                 return found;
             }
             return super.getUser(uuid);
+        }
+
+        @Override
+        protected Map<UUID, MailUser> loadUsersByIds(Connection conn, Collection<UUID> ids) throws SQLException {
+            Map<UUID, MailUser> result = new HashMap<>();
+            List<UUID> missing = new ArrayList<>();
+            for (UUID id : ids) {
+                MailUser cached = registered.get(id);
+                if (cached != null) {
+                    result.put(id, cached);
+                } else {
+                    missing.add(id);
+                }
+            }
+            if (!missing.isEmpty()) {
+                result.putAll(super.loadUsersByIds(conn, missing));
+            }
+            return result;
         }
     }
 }
