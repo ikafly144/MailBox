@@ -97,7 +97,7 @@ public final class MailBox extends JavaPlugin {
         this.scheduleManager.start();
 
         new PlayerListener().register(this);
-        new MailCommands(this).registerCommands();
+        new MailCommands(this, mailService).registerCommands();
 
         if (!currentVersion().isStable()) {
             logger().warn("===============================");

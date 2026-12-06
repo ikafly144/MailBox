@@ -31,6 +31,7 @@ public final class MailMetadataKeys {
     public static final String SOURCE_TEMPLATE_AUTO = "template_auto";
     public static final String SOURCE_COD_PAYOUT = "cod_payout";
     public static final String SOURCE_COD_RETURN = "cod_return";
+    public static final String SOURCE_ADMIN = "admin";
 
     /**
      * UUID of the template used to generate this mail, when applicable.

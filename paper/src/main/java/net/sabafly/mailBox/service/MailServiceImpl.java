@@ -66,14 +66,19 @@ import net.sabafly.mailbox.api.query.ReadFilter;
 import net.sabafly.mailbox.api.service.MailService;
 import org.bukkit.Bukkit;
 import org.bukkit.World;
+import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 import org.bukkit.event.Cancellable;
 import org.bukkit.event.Event;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 @NullMarked
 public class MailServiceImpl implements MailService {
+
+  private static final Logger AUDIT_LOGGER = LoggerFactory.getLogger(MailServiceImpl.class);
 
   public interface EconomyOperations {
     boolean has(Player player, double amount);
@@ -1101,6 +1106,346 @@ public class MailServiceImpl implements MailService {
   public CompletableFuture<Void> clearNotifications(MailUser owner) {
     Objects.requireNonNull(owner, "owner");
     return executor.runAsync(() -> database.deleteAllUserNotification(owner));
+  }
+
+  public static String actorLabel(CommandSender sender) {
+    Objects.requireNonNull(sender, "sender");
+    if (sender instanceof Player player) {
+      return player.getName() + "(" + player.getUniqueId() + ")";
+    }
+    return sender.getName();
+  }
+
+  private void audit(
+      String actor,
+      String action,
+      @Nullable MailUser target,
+      @Nullable UUID mailId,
+      String details) {
+    String targetStr = target != null
+        ? target.key().asMinimalString() + "(" + target.id() + ")"
+        : "unknown";
+    AUDIT_LOGGER.info(
+        "[AdminAudit] actor={} action={} target={} mail={} details={}",
+        actor,
+        action,
+        targetStr,
+        mailId != null ? mailId : "-",
+        details);
+  }
+
+  public CompletableFuture<Boolean> adminDelete(String actor, UUID mailId, boolean force) {
+    Objects.requireNonNull(actor, "actor");
+    Objects.requireNonNull(mailId, "mailId");
+    return findById(mailId).thenCompose(optMail -> delete(mailId, force).thenApply(deleted -> {
+      if (deleted) {
+        audit(actor, force ? "FORCE_DELETE" : "DELETE",
+            optMail.map(Mail::receiver).orElse(null),
+            mailId,
+            optMail.map(m -> "subject=" + m.subject()).orElse(""));
+      }
+      return deleted;
+    }));
+  }
+
+  public CompletableFuture<BulkOperationResult> adminDeleteBulk(
+      String actor,
+      MailUser owner,
+      Collection<UUID> mailIds,
+      boolean force) {
+    Objects.requireNonNull(actor, "actor");
+    Objects.requireNonNull(owner, "owner");
+    Objects.requireNonNull(mailIds, "mailIds");
+    return deleteBulk(mailIds, !force).thenApply(result -> {
+      if (result.succeeded() > 0) {
+        audit(actor, force ? "BULK_FORCE_DELETE" : "BULK_DELETE",
+            owner,
+            null,
+            "deleted=" + result.succeeded() + ", skipped=" + result.skipped());
+      }
+      return result;
+    });
+  }
+
+  public CompletableFuture<Mail> adminSetRead(String actor, UUID mailId, boolean read) {
+    Objects.requireNonNull(actor, "actor");
+    Objects.requireNonNull(mailId, "mailId");
+    return markRead(mailId, read).thenApply(mail -> {
+      audit(actor, "SET_READ", mail.receiver(), mailId, "read=" + read);
+      return mail;
+    });
+  }
+
+  public CompletableFuture<BulkOperationResult> adminSetReadBulk(
+      String actor,
+      MailUser owner,
+      Collection<UUID> mailIds,
+      boolean read) {
+    Objects.requireNonNull(actor, "actor");
+    Objects.requireNonNull(owner, "owner");
+    Objects.requireNonNull(mailIds, "mailIds");
+    return markReadBulk(mailIds, read).thenApply(result -> {
+      if (result.succeeded() > 0) {
+        audit(actor, "BULK_SET_READ", owner, null, "read=" + read + ", count=" + result.succeeded());
+      }
+      return result;
+    });
+  }
+
+  public CompletableFuture<Boolean> adminClaimAttachment(Player admin, UUID mailId, UUID attachmentId) {
+    Objects.requireNonNull(admin, "admin");
+    Objects.requireNonNull(mailId, "mailId");
+    Objects.requireNonNull(attachmentId, "attachmentId");
+    return findById(mailId).thenCompose(optMail -> claimAttachment(admin, mailId, attachmentId)
+        .thenApply(claimed -> {
+          if (claimed) {
+            audit(actorLabel(admin), "CLAIM_ATTACHMENT",
+                optMail.map(Mail::receiver).orElse(null),
+                mailId,
+                "attachmentId=" + attachmentId);
+          }
+          return claimed;
+        }));
+  }
+
+  public CompletableFuture<BulkClaimResult> adminClaimAllAttachments(
+      Player admin,
+      MailUser owner,
+      Collection<UUID> mailIds) {
+    Objects.requireNonNull(admin, "admin");
+    Objects.requireNonNull(owner, "owner");
+    Objects.requireNonNull(mailIds, "mailIds");
+    return claimAllAttachments(admin, mailIds).thenApply(result -> {
+      if (result.attachmentsClaimed() > 0) {
+        audit(actorLabel(admin), "BULK_CLAIM_ATTACHMENTS",
+            owner,
+            null,
+            "claimed=" + result.attachmentsClaimed()
+                + ", mails=" + result.mailsAffected()
+                + ", skipped=" + result.attachmentsSkipped());
+      }
+      return result;
+    });
+  }
+
+  public CompletableFuture<Mail> adminResetAttachment(
+      String actor,
+      UUID mailId,
+      UUID attachmentId,
+      @Nullable Duration newExpireDuration) {
+    Objects.requireNonNull(actor, "actor");
+    Objects.requireNonNull(mailId, "mailId");
+    Objects.requireNonNull(attachmentId, "attachmentId");
+    return executor.supplyAsync(() -> {
+      MailImpl mail = database.getMail(mailId).orElseThrow(() -> MailException.mailNotFound(mailId));
+      IAttachment<?, ?> attachment = mail.attachmentsInternal().stream()
+          .filter(a -> a.getId().equals(attachmentId))
+          .findFirst()
+          .orElseThrow(() -> MailException.attachmentNotFound(attachmentId));
+      if (!database.resetMailAttachment(mailId, attachmentId, false, LocalDateTime.now(), newExpireDuration)) {
+        throw MailException.attachmentNotFound(attachmentId);
+      }
+      MailImpl updated = database.getMail(mailId).orElseThrow(() -> MailException.mailNotFound(mailId));
+      audit(actor, "RESET_ATTACHMENT", updated.receiver(), mailId,
+          "attachmentId=" + attachmentId + ", name=" + attachment.getPlainName()
+              + ", expireDuration=" + newExpireDuration);
+      return updated;
+    });
+  }
+
+  public CompletableFuture<Mail> adminResetAllAttachments(String actor, UUID mailId) {
+    Objects.requireNonNull(actor, "actor");
+    Objects.requireNonNull(mailId, "mailId");
+    return executor.supplyAsync(() -> {
+      MailImpl mail = database.getMail(mailId).orElseThrow(() -> MailException.mailNotFound(mailId));
+      int count = database.resetAllMailAttachments(mailId, LocalDateTime.now());
+      MailImpl updated = database.getMail(mailId).orElseThrow(() -> MailException.mailNotFound(mailId));
+      audit(actor, "RESET_ALL_ATTACHMENTS", mail.receiver(), mailId, "count=" + count);
+      return updated;
+    });
+  }
+
+  public CompletableFuture<Mail> adminRemoveAttachment(String actor, UUID mailId, UUID attachmentId) {
+    Objects.requireNonNull(actor, "actor");
+    Objects.requireNonNull(mailId, "mailId");
+    Objects.requireNonNull(attachmentId, "attachmentId");
+    return executor.supplyAsync(() -> {
+      MailImpl mail = database.getMail(mailId).orElseThrow(() -> MailException.mailNotFound(mailId));
+      IAttachment<?, ?> attachment = mail.attachmentsInternal().stream()
+          .filter(a -> a.getId().equals(attachmentId))
+          .findFirst()
+          .orElseThrow(() -> MailException.attachmentNotFound(attachmentId));
+      if (!database.deleteMailAttachmentById(mailId, attachmentId)) {
+        throw MailException.attachmentNotFound(attachmentId);
+      }
+      MailImpl updated = database.getMail(mailId).orElseThrow(() -> MailException.mailNotFound(mailId));
+      audit(actor, "REMOVE_ATTACHMENT", updated.receiver(), mailId,
+          "attachmentId=" + attachmentId + ", name=" + attachment.getPlainName());
+      return updated;
+    });
+  }
+
+  public CompletableFuture<Mail> adminForceCancelCod(String actor, UUID mailId, boolean returnToSender) {
+    Objects.requireNonNull(actor, "actor");
+    Objects.requireNonNull(mailId, "mailId");
+    return executor.supplyAsync(() -> {
+      MailImpl mail = database.getMail(mailId).orElseThrow(() -> MailException.mailNotFound(mailId));
+      if (mail.codStatus() != CodStatus.PENDING) {
+        throw MailException.codStateInvalid("COD status is " + mail.codStatus());
+      }
+      boolean transitioned = database.transitionCodStatus(
+          mailId, CodStatus.PENDING, CodStatus.REJECTED, null, null);
+      if (!transitioned) {
+        throw MailException.codStateInvalid("COD mail is no longer pending");
+      }
+      if (returnToSender && mail.sender() instanceof PlayerUser) {
+        sendCodReturnMail(mail, false, configSupplier.get());
+      }
+      MailImpl updated = database.getMail(mailId).orElseThrow(() -> MailException.mailNotFound(mailId));
+      audit(actor, "FORCE_CANCEL_COD", updated.receiver(), mailId, "returnToSender=" + returnToSender);
+      return updated;
+    });
+  }
+
+  public CompletableFuture<Mail> adminEditMail(
+      String actor,
+      UUID mailId,
+      String newSubject,
+      String newContent) {
+    Objects.requireNonNull(actor, "actor");
+    Objects.requireNonNull(mailId, "mailId");
+    Objects.requireNonNull(newSubject, "newSubject");
+    Objects.requireNonNull(newContent, "newContent");
+    Preconditions.checkArgument(!newContent.isBlank(), "Content cannot be blank");
+    return executor.supplyAsync(() -> {
+      MailImpl mail = database.getMail(mailId).orElseThrow(() -> MailException.mailNotFound(mailId));
+      database.updateMailContent(mailId, newSubject, newContent);
+      MailImpl updated = mail.withSubjectAndContent(newSubject, newContent);
+      audit(actor, "EDIT_MAIL", updated.receiver(), mailId, "subject=" + newSubject);
+      return updated;
+    });
+  }
+
+  public CompletableFuture<Mail> adminSendMail(
+      String actor,
+      MailUser sender,
+      MailUser receiver,
+      String subject,
+      String content,
+      List<IAttachment<?, ?>> attachments,
+      double codPrice) {
+    Objects.requireNonNull(actor, "actor");
+    Objects.requireNonNull(sender, "sender");
+    Objects.requireNonNull(receiver, "receiver");
+    Objects.requireNonNull(subject, "subject");
+    Objects.requireNonNull(content, "content");
+    Objects.requireNonNull(attachments, "attachments");
+    Preconditions.checkArgument(!content.isBlank(), "Content cannot be blank");
+
+    if (!Double.isFinite(codPrice) || codPrice < 0.0) {
+      return CompletableFuture.failedFuture(
+          MailException.codInvalidAmount("COD price must be >= 0"));
+    }
+
+    Config cfg = configSupplier.get();
+    boolean isCod = codPrice > 0.0;
+    if (isCod) {
+      if (!cfg.cod.enabled || !vaultEnabledSupplier.getAsBoolean()) {
+        return CompletableFuture.failedFuture(
+            MailException.codDisabled("Cash on Delivery requires Vault economy and cod.enabled=true"));
+      }
+      if (attachments.isEmpty()) {
+        return CompletableFuture.failedFuture(
+            MailException.missingRequirements("COD mail requires at least one attachment"));
+      }
+      if (attachments.stream().anyMatch(a -> a.getType() == AttachmentType.VAULT_VALUE)) {
+        return CompletableFuture.failedFuture(
+            MailException.codInvalidAmount("COD mail cannot include currency attachments"));
+      }
+    }
+
+    return executor.supplyAsync(() -> {
+      MailMetadata metadata = MailMetadata.of(MailMetadataKeys.SOURCE, MailMetadataKeys.SOURCE_ADMIN);
+      MailDraft draft = MailDraft.builder()
+          .sender(sender)
+          .receiver(receiver)
+          .subject(subject)
+          .content(content)
+          .attachments(attachments)
+          .codPrice(codPrice)
+          .build();
+      MailSendEvent event = new MailSendEvent(draft, metadata);
+      eventDispatcher.accept(event);
+      if (event.isCancelled()) {
+        throw MailException.cancelled("MailSendEvent was cancelled");
+      }
+
+      MailUser resolvedSender;
+      if (sender.id().equals(SystemMailUser.SYSTEM_UUID)) {
+        MailUser existingSystem = database.getUser(SystemMailUser.SYSTEM_UUID);
+        resolvedSender = existingSystem != null
+            ? existingSystem
+            : database.getOrCreateUser(SystemMailUser.SYSTEM_USER);
+      } else {
+        resolvedSender = database.getOrCreateUser(sender);
+      }
+      MailUser resolvedReceiver = database.getOrCreateUser(receiver);
+
+      List<IAttachment<?, ?>> internalAttachments = attachments.stream()
+          .map(IAttachment::fromApi)
+          .collect(Collectors.toCollection(ArrayList::new));
+
+      LocalDateTime now = LocalDateTime.now();
+      CodStatus codStatus = isCod ? CodStatus.PENDING : CodStatus.NONE;
+      @Nullable
+      LocalDateTime codExpiresAt = null;
+      if (isCod) {
+        Duration expireDuration = cfg.cod.getExpirationDuration();
+        if (expireDuration != null) {
+          codExpiresAt = now.plus(expireDuration);
+        }
+      }
+
+      MailImpl mail = new MailImpl(
+          UUID.randomUUID(),
+          resolvedSender,
+          resolvedReceiver,
+          subject,
+          content,
+          internalAttachments,
+          false,
+          now,
+          codPrice,
+          codStatus,
+          codExpiresAt,
+          null,
+          metadata);
+      database.createMail(mail);
+      audit(actor, "ADMIN_SEND", resolvedReceiver, mail.id(),
+          "sender=" + resolvedSender.key().asMinimalString()
+              + ", subject=" + subject
+              + ", codPrice=" + codPrice
+              + ", attachments=" + internalAttachments.size());
+      return mail;
+    });
+  }
+
+  public CompletableFuture<Mail> adminSetMetadata(String actor, UUID mailId, Key key, String value) {
+    Objects.requireNonNull(actor, "actor");
+    return setMetadata(mailId, key, value).thenApply(mail -> {
+      audit(actor, "SET_METADATA", mail.receiver(), mailId,
+          "key=" + MailMetadata.normalizeKey(key).asString() + ", value=" + value);
+      return mail;
+    });
+  }
+
+  public CompletableFuture<Mail> adminRemoveMetadata(String actor, UUID mailId, Key key) {
+    Objects.requireNonNull(actor, "actor");
+    return removeMetadata(mailId, key).thenApply(mail -> {
+      audit(actor, "REMOVE_METADATA", mail.receiver(), mailId,
+          "key=" + MailMetadata.normalizeKey(key).asString());
+      return mail;
+    });
   }
 
   private record ConsumedSendResources(double chargedAmount,

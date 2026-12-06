@@ -2103,6 +2103,69 @@ public abstract class Base implements Database {
     }
 
     @Override
+    public void updateMailContent(UUID mailId, String subject, String content) {
+        try (Connection conn = getConnection()) {
+            runner.execute(conn,
+                    "UPDATE mailbox_mails SET title = ?, content = ? WHERE id = ?",
+                    subject, content, mailId.toString());
+        } catch (SQLException e) {
+            LOGGER.error("Failed to update mail content for mail: {}", mailId, e);
+            throw MailException.databaseError("Failed to update mail content", e);
+        }
+    }
+
+    @Override
+    public boolean resetMailAttachment(
+            UUID mailId,
+            UUID attachmentId,
+            boolean received,
+            LocalDateTime receiveTime,
+            @Nullable Duration expireDuration) {
+        try (Connection conn = getConnection()) {
+            int updated;
+            if (expireDuration != null) {
+                updated = runner.execute(conn,
+                        "UPDATE mailbox_mail_attachments SET received = ?, receive_time = ?, expire_duration = ? WHERE id = ? AND mail_id = ?",
+                        received, Timestamp.valueOf(receiveTime), expireDuration.getSeconds(),
+                        attachmentId.toString(), mailId.toString());
+            } else {
+                updated = runner.execute(conn,
+                        "UPDATE mailbox_mail_attachments SET received = ?, receive_time = ? WHERE id = ? AND mail_id = ?",
+                        received, Timestamp.valueOf(receiveTime),
+                        attachmentId.toString(), mailId.toString());
+            }
+            return updated > 0;
+        } catch (SQLException e) {
+            LOGGER.error("Failed to reset mail attachment {} on mail {}", attachmentId, mailId, e);
+            throw MailException.databaseError("Failed to reset mail attachment", e);
+        }
+    }
+
+    @Override
+    public int resetAllMailAttachments(UUID mailId, LocalDateTime receiveTime) {
+        try (Connection conn = getConnection()) {
+            return runner.execute(conn,
+                    "UPDATE mailbox_mail_attachments SET received = FALSE, receive_time = ? WHERE mail_id = ?",
+                    Timestamp.valueOf(receiveTime), mailId.toString());
+        } catch (SQLException e) {
+            LOGGER.error("Failed to reset all mail attachments for mail: {}", mailId, e);
+            throw MailException.databaseError("Failed to reset all mail attachments", e);
+        }
+    }
+
+    @Override
+    public boolean deleteMailAttachmentById(UUID mailId, UUID attachmentId) {
+        try (Connection conn = getConnection()) {
+            return runner.execute(conn,
+                    "DELETE FROM mailbox_mail_attachments WHERE id = ? AND mail_id = ?",
+                    attachmentId.toString(), mailId.toString()) > 0;
+        } catch (SQLException e) {
+            LOGGER.error("Failed to delete mail attachment {} on mail {}", attachmentId, mailId, e);
+            throw MailException.databaseError("Failed to delete mail attachment", e);
+        }
+    }
+
+    @Override
     public List<MailImpl> getExpiredPendingCodMails(LocalDateTime now) {
         try (Connection conn = getConnection()) {
             return loadMails(conn,

@@ -23,6 +23,7 @@ import net.sabafly.mailBox.ui.dialog.DialogBuilderHelper;
 import net.sabafly.mailBox.ui.dialog.DialogScreen;
 import net.sabafly.mailbox.api.model.Mail;
 import net.sabafly.mailbox.api.model.MailUser;
+import net.sabafly.mailbox.api.query.BulkOperationResult;
 import net.sabafly.mailbox.api.query.Page;
 import net.sabafly.mailbox.api.query.ReadFilter;
 import org.bukkit.entity.Player;
@@ -61,6 +62,10 @@ public class InboxDialogScreen extends DialogScreen {
 
     private boolean isOwnInbox() {
         return state.owner().id().equals(viewer.getUniqueId());
+    }
+
+    private boolean canManageOthers() {
+        return !isOwnInbox() && viewer.hasPermission("mailbox.inbox.others.manage");
     }
 
     @Override
@@ -103,6 +108,9 @@ public class InboxDialogScreen extends DialogScreen {
                 .replace("{total_pages}", String.valueOf(page.totalPages()));
         if (!isOwnInbox()) {
             titlePattern += " " + msg.inboxOwner.replace("{owner}", currentState.owner().name());
+            if (canManageOthers()) {
+                titlePattern += " " + msg.adminModeBadge;
+            }
         }
         Component title = miniMessage().deserialize(titlePattern);
 
@@ -179,6 +187,27 @@ public class InboxDialogScreen extends DialogScreen {
                     miniMessage().deserialize(msg.refreshButton),
                     BUTTON_WIDTH,
                     (_, _) -> refresh()));
+        } else if (canManageOthers()) {
+            actions.add(DialogBuilderHelper.button(
+                    miniMessage().deserialize(msg.adminSendSystemButton),
+                    BUTTON_WIDTH,
+                    (_, _) -> navigator.push(ComposeDialogScreen.forAdminSystem(
+                            viewer,
+                            navigator,
+                            mailService,
+                            MailBox.api().users(),
+                            currentState.owner().key().asMinimalString()))));
+            actions.add(DialogBuilderHelper.button(
+                    miniMessage().deserialize(msg.inboxBulkSelectButton),
+                    BUTTON_WIDTH,
+                    (_, _) -> {
+                        this.state = currentState.enterSelectionMode();
+                        refresh();
+                    }));
+            actions.add(DialogBuilderHelper.button(
+                    miniMessage().deserialize(msg.refreshButton),
+                    BUTTON_WIDTH,
+                    (_, _) -> refresh()));
         } else {
             actions.add(DialogBuilderHelper.button(
                     miniMessage().deserialize(msg.refreshButton),
@@ -219,6 +248,12 @@ public class InboxDialogScreen extends DialogScreen {
         String titlePattern = msg.inboxSelectModeTitle
                 .replace("{page}", String.valueOf(page.page()))
                 .replace("{total_pages}", String.valueOf(page.totalPages()));
+        if (!isOwnInbox()) {
+            titlePattern += " " + msg.inboxOwner.replace("{owner}", currentState.owner().name());
+            if (canManageOthers()) {
+                titlePattern += " " + msg.adminModeBadge;
+            }
+        }
         Component title = miniMessage().deserialize(
                 titlePattern,
                 Placeholder.parsed("count", String.valueOf(currentState.selectedIds().size())));
@@ -263,19 +298,38 @@ public class InboxDialogScreen extends DialogScreen {
                     refresh();
                 }));
 
+        boolean adminMode = canManageOthers();
         actions.add(DialogBuilderHelper.button(
                 miniMessage().deserialize(msg.inboxBulkMarkReadButton),
                 BUTTON_WIDTH,
-                (response, _) -> handleBulkMarkRead(mergeSelection(currentState, pageIds, response), msg)));
-        actions.add(DialogBuilderHelper.button(
-                miniMessage().deserialize(msg.inboxBulkClaimButton),
-                BUTTON_WIDTH,
-                (response, _) -> handleBulkClaim(mergeSelection(currentState, pageIds, response), msg)));
+                (response, _) -> handleBulkMarkRead(mergeSelection(currentState, pageIds, response), msg, true,
+                        adminMode)));
 
-        actions.add(DialogBuilderHelper.button(
-                miniMessage().deserialize(msg.inboxBulkDeleteButton),
-                BUTTON_WIDTH,
-                (response, _) -> handleBulkDelete(mergeSelection(currentState, pageIds, response), msg)));
+        if (adminMode) {
+            actions.add(DialogBuilderHelper.button(
+                    miniMessage().deserialize(msg.adminBulkMarkUnreadButton),
+                    BUTTON_WIDTH,
+                    (response, _) -> handleBulkMarkRead(mergeSelection(currentState, pageIds, response), msg, false,
+                            true)));
+            actions.add(DialogBuilderHelper.button(
+                    miniMessage().deserialize(msg.adminBulkClaimButton),
+                    BUTTON_WIDTH,
+                    (response, _) -> handleAdminBulkClaim(mergeSelection(currentState, pageIds, response), msg)));
+            actions.add(DialogBuilderHelper.button(
+                    miniMessage().deserialize(msg.adminBulkForceDeleteButton),
+                    BUTTON_WIDTH,
+                    (response, _) -> handleBulkDelete(mergeSelection(currentState, pageIds, response), msg, true)));
+        } else {
+            actions.add(DialogBuilderHelper.button(
+                    miniMessage().deserialize(msg.inboxBulkClaimButton),
+                    BUTTON_WIDTH,
+                    (response, _) -> handleBulkClaim(mergeSelection(currentState, pageIds, response), msg)));
+            actions.add(DialogBuilderHelper.button(
+                    miniMessage().deserialize(msg.inboxBulkDeleteButton),
+                    BUTTON_WIDTH,
+                    (response, _) -> handleBulkDelete(mergeSelection(currentState, pageIds, response), msg, false)));
+        }
+
         actions.add(DialogBuilderHelper.button(
                 miniMessage().deserialize(msg.inboxBackToBrowseButton),
                 BUTTON_WIDTH,
@@ -363,25 +417,29 @@ public class InboxDialogScreen extends DialogScreen {
         return currentState.mergePageSelection(pageIds, checked);
     }
 
-    private void handleBulkMarkRead(InboxState merged, Messages msg) {
+    private void handleBulkMarkRead(InboxState merged, Messages msg, boolean read, boolean adminMode) {
         if (merged.selectedIds().isEmpty()) {
             this.state = merged.withStatus(miniMessage().deserialize(msg.inboxBulkNoneSelected));
             refresh();
             return;
         }
-        mailService.markReadBulk(merged.selectedIds(), true)
-                .whenComplete((result, err) -> {
-                    if (err != null) {
-                        this.state = merged
-                                .withStatus(Component.text(UiManager.describeError(err), NamedTextColor.RED));
-                    } else {
-                        Component banner = miniMessage().deserialize(
-                                msg.inboxBulkMarkReadResult,
-                                Placeholder.parsed("count", String.valueOf(result.succeeded())));
-                        this.state = merged.clearSelection().withStatus(banner);
-                    }
-                    refresh();
-                });
+        CompletableFuture<BulkOperationResult> future = adminMode
+                ? mailService.adminSetReadBulk(
+                        MailServiceImpl.actorLabel(viewer), merged.owner(), merged.selectedIds(), read)
+                : mailService.markReadBulk(merged.selectedIds(), read);
+        future.whenComplete((result, err) -> {
+            if (err != null) {
+                this.state = merged
+                        .withStatus(Component.text(UiManager.describeError(err), NamedTextColor.RED));
+            } else {
+                String template = read ? msg.inboxBulkMarkReadResult : msg.adminBulkMarkUnreadResult;
+                Component banner = miniMessage().deserialize(
+                        template,
+                        Placeholder.parsed("count", String.valueOf(result.succeeded())));
+                this.state = merged.clearSelection().withStatus(banner);
+            }
+            refresh();
+        });
     }
 
     private void handleBulkClaim(InboxState merged, Messages msg) {
@@ -409,35 +467,73 @@ public class InboxDialogScreen extends DialogScreen {
                 });
     }
 
-    private void handleBulkDelete(InboxState merged, Messages msg) {
+    private void handleAdminBulkClaim(InboxState merged, Messages msg) {
         if (merged.selectedIds().isEmpty()) {
             this.state = merged.withStatus(miniMessage().deserialize(msg.inboxBulkNoneSelected));
             refresh();
             return;
         }
         this.state = merged;
-        Component confirmContent = miniMessage().deserialize(
-                msg.inboxBulkDeleteConfirmContent,
-                Placeholder.parsed("count", String.valueOf(merged.selectedIds().size())));
         navigator.push(new ConfirmDialogScreen(
                 viewer,
                 navigator,
-                miniMessage().deserialize(msg.inboxBulkDeleteConfirmTitle),
-                confirmContent,
-                () -> mailService.deleteBulk(merged.selectedIds(), true)
+                miniMessage().deserialize(msg.adminBulkClaimConfirmTitle),
+                miniMessage().deserialize(
+                        msg.adminBulkClaimConfirmContent,
+                        Placeholder.parsed("count", String.valueOf(merged.selectedIds().size()))),
+                () -> mailService.adminClaimAllAttachments(viewer, merged.owner(), merged.selectedIds())
                         .whenComplete((result, err) -> {
                             if (err != null) {
                                 this.state = merged
                                         .withStatus(Component.text(UiManager.describeError(err), NamedTextColor.RED));
                             } else {
                                 Component banner = miniMessage().deserialize(
-                                        msg.inboxBulkDeleteResult,
-                                        Placeholder.parsed("deleted", String.valueOf(result.succeeded())),
-                                        Placeholder.parsed("skipped", String.valueOf(result.skipped())));
+                                        msg.inboxBulkClaimResult,
+                                        Placeholder.parsed("claimed", String.valueOf(result.attachmentsClaimed())),
+                                        Placeholder.parsed("mails", String.valueOf(result.mailsAffected())),
+                                        Placeholder.parsed("skipped", String.valueOf(result.attachmentsSkipped())));
                                 this.state = merged.clearSelection().withStatus(banner);
                             }
                             navigator.pop();
                         })));
+    }
+
+    private void handleBulkDelete(InboxState merged, Messages msg, boolean force) {
+        if (merged.selectedIds().isEmpty()) {
+            this.state = merged.withStatus(miniMessage().deserialize(msg.inboxBulkNoneSelected));
+            refresh();
+            return;
+        }
+        this.state = merged;
+        Component confirmTitle = miniMessage().deserialize(
+                force ? msg.adminBulkForceDeleteConfirmTitle : msg.inboxBulkDeleteConfirmTitle);
+        Component confirmContent = miniMessage().deserialize(
+                force ? msg.adminBulkForceDeleteConfirmContent : msg.inboxBulkDeleteConfirmContent,
+                Placeholder.parsed("count", String.valueOf(merged.selectedIds().size())));
+        navigator.push(new ConfirmDialogScreen(
+                viewer,
+                navigator,
+                confirmTitle,
+                confirmContent,
+                () -> {
+                    CompletableFuture<BulkOperationResult> future = force
+                            ? mailService.adminDeleteBulk(
+                                    MailServiceImpl.actorLabel(viewer), merged.owner(), merged.selectedIds(), true)
+                            : mailService.deleteBulk(merged.selectedIds(), true);
+                    future.whenComplete((result, err) -> {
+                        if (err != null) {
+                            this.state = merged
+                                    .withStatus(Component.text(UiManager.describeError(err), NamedTextColor.RED));
+                        } else {
+                            Component banner = miniMessage().deserialize(
+                                    msg.inboxBulkDeleteResult,
+                                    Placeholder.parsed("deleted", String.valueOf(result.succeeded())),
+                                    Placeholder.parsed("skipped", String.valueOf(result.skipped())));
+                            this.state = merged.clearSelection().withStatus(banner);
+                        }
+                        navigator.pop();
+                    });
+                }));
     }
 
     private record LoadedInbox(Page<Mail> page, long unreadCount) {

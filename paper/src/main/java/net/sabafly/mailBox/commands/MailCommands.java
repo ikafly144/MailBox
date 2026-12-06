@@ -29,6 +29,7 @@ import net.sabafly.mailBox.mail.MailTemplateImpl;
 import net.sabafly.mailBox.mail.PlayerMailUser;
 import net.sabafly.mailBox.mail.SystemMailUser;
 import net.sabafly.mailBox.mail.attachments.AttachmentFactoryImpl;
+import net.sabafly.mailBox.service.MailServiceImpl;
 import net.sabafly.mailBox.utils.EconomyUtils;
 import net.sabafly.mailbox.api.attachment.Attachment;
 import net.sabafly.mailbox.api.attachment.AttachmentType;
@@ -56,9 +57,11 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                         () -> "You can't send mail to yourself");
 
         private final MailBox plugin;
+        private final MailServiceImpl mailService;
 
-        public MailCommands(MailBox plugin) {
+        public MailCommands(MailBox plugin, MailServiceImpl mailService) {
                 this.plugin = Objects.requireNonNull(plugin, "plugin");
+                this.mailService = Objects.requireNonNull(mailService, "mailService");
         }
 
         public void registerCommands() {
@@ -501,6 +504,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                                                                                                                                                                         attachment.format())));
                                                                                                                                                         return Command.SINGLE_SUCCESS;
                                                                                                                                                 })))))))
+                                                .then(AdminMailCommands.buildNode(mailService))
                                                 .then(buildInboxNode())
                                                 .build(),
                                 List.of("mailbox"));

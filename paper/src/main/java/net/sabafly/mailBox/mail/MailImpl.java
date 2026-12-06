@@ -238,6 +238,11 @@ public class MailImpl implements Comparable<MailImpl>, Mail {
                 codExpiresAt, codPaidAt, metadata);
     }
 
+    public MailImpl withSubjectAndContent(String newSubject, String newContent) {
+        return new MailImpl(id, sender, receiver, newSubject, newContent, attachments, read, sentTime, codPrice,
+                codStatus, codExpiresAt, codPaidAt, metadata);
+    }
+
     @Override
     public MailMetadata metadata() {
         return metadata;

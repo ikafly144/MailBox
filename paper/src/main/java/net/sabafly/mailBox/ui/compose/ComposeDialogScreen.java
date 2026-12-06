@@ -17,6 +17,7 @@ import net.sabafly.mailBox.commands.arguments.MailUserArgumentType;
 import net.sabafly.mailBox.configuration.Config;
 import net.sabafly.mailBox.configuration.Messages;
 import net.sabafly.mailBox.mail.IAttachment;
+import net.sabafly.mailBox.mail.SystemMailUser;
 import net.sabafly.mailBox.service.MailServiceImpl;
 import net.sabafly.mailBox.ui.core.ScreenNavigator;
 import net.sabafly.mailBox.ui.core.UiComponents;
@@ -124,13 +125,33 @@ public class ComposeDialogScreen extends DialogScreen {
                 new ComposeState("", "", "", List.of(), true));
     }
 
+    public static ComposeDialogScreen forAdminSystem(
+            Player viewer,
+            ScreenNavigator navigator,
+            MailServiceImpl mailService,
+            UserService userService,
+            String recipientAddress) {
+        return new ComposeDialogScreen(
+                viewer,
+                navigator,
+                Objects.requireNonNull(mailService, "mailService"),
+                Objects.requireNonNull(userService, "userService"),
+                null,
+                new ComposeState(recipientAddress, "", "", List.of(), false, null, true));
+    }
+
     @Override
     protected CompletableFuture<Dialog> buildDialog() {
         Messages msg = messages();
         Config cfg = config();
 
-        Component title = miniMessage()
-                .deserialize(state.templateMode() ? msg.createMailTemplate : msg.createMailMenuTitle);
+        Component title = state.templateMode()
+                ? miniMessage().deserialize(msg.createMailTemplate)
+                : state.adminSystemMode()
+                        ? miniMessage().deserialize(
+                                msg.adminSendSystemTitle,
+                                Placeholder.unparsed("target", state.recipientInput()))
+                        : miniMessage().deserialize(msg.createMailMenuTitle);
 
         List<DialogBody> body = new ArrayList<>();
         if (state.errorMessage() != null) {
@@ -141,7 +162,7 @@ public class ComposeDialogScreen extends DialogScreen {
         OptionalDouble parsedCod = parseCodPrice(state.codPriceInput());
         double currentCodPrice = parsedCod.isPresent() ? parsedCod.getAsDouble() : 0.0;
 
-        if (!state.templateMode() && MailBox.isVaultEnabled()
+        if (!state.templateMode() && !state.adminSystemMode() && MailBox.isVaultEnabled()
                 && (cfg.mail.mailPrice > 0 || cfg.mail.attachmentPrice > 0
                         || (currentCodPrice > 0.0 && cfg.cod.sendFee > 0.0))) {
             double sendFee = (currentCodPrice > 0.0 && !viewer.hasPermission("mailbox.cod.fee.bypass"))
@@ -158,7 +179,8 @@ public class ComposeDialogScreen extends DialogScreen {
         }
 
         if (codInputAvailable) {
-            if (!state.templateMode() && cfg.cod.sendFee > 0.0 && !viewer.hasPermission("mailbox.cod.fee.bypass")) {
+            if (!state.templateMode() && !state.adminSystemMode()
+                    && cfg.cod.sendFee > 0.0 && !viewer.hasPermission("mailbox.cod.fee.bypass")) {
                 body.add(DialogBody.plainMessage(
                         miniMessage().deserialize(
                                 msg.composeCodFeeInfo,
@@ -267,7 +289,13 @@ public class ComposeDialogScreen extends DialogScreen {
         if (!MailBox.isVaultEnabled()) {
             return false;
         }
-        return state.templateMode() || (cfg.cod.enabled && viewer.hasPermission("mailbox.cod.send"));
+        if (state.templateMode()) {
+            return true;
+        }
+        if (state.adminSystemMode()) {
+            return cfg.cod.enabled;
+        }
+        return cfg.cod.enabled && viewer.hasPermission("mailbox.cod.send");
     }
 
     private static OptionalDouble parseCodPrice(String raw) {
@@ -402,6 +430,19 @@ public class ComposeDialogScreen extends DialogScreen {
                         return CompletableFuture.completedFuture(null);
                     }
                     var target = optTarget.get();
+                    if (state.adminSystemMode()) {
+                        return Objects.requireNonNull(mailService).adminSendMail(
+                                MailServiceImpl.actorLabel(viewer),
+                                SystemMailUser.SYSTEM_USER,
+                                target,
+                                state.subject(),
+                                state.content(),
+                                List.copyOf(state.attachments()),
+                                codPrice).thenAccept(_ -> ThreadUtils.runSync(viewer, () -> {
+                                    viewer.sendMessage(miniMessage().deserialize(msg.createMailSuccess));
+                                    closeOrPop();
+                                }));
+                    }
                     if (viewer.getUniqueId().equals(target.id()) && !viewer.hasPermission("mailbox.admin")) {
                         state.setErrorMessage(miniMessage().deserialize(msg.composeSendSelfError));
                         refresh();

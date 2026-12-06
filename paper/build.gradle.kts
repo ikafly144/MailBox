@@ -92,6 +92,7 @@ paper {
                 "mailbox.attachment.message" to true,
                 "mailbox.inbox.other" to true,
                 "mailbox.inbox.others" to true,
+                "mailbox.inbox.others.manage" to true,
                 "mailbox.cod.fee.bypass" to true,
                 "mailbox.mailto.namespace.*" to true
             )

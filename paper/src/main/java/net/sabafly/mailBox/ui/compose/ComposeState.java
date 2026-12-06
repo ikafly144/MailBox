@@ -19,6 +19,7 @@ public final class ComposeState {
     private String codPriceInput;
     private final List<IAttachment<?, ?>> attachments;
     private final boolean templateMode;
+    private final boolean adminSystemMode;
     private final @Nullable UUID replyToMailId;
     private @Nullable Component errorMessage;
 
@@ -28,7 +29,7 @@ public final class ComposeState {
             String content,
             List<IAttachment<?, ?>> attachments,
             boolean templateMode) {
-        this(recipientInput, subject, content, attachments, templateMode, null);
+        this(recipientInput, subject, content, attachments, templateMode, null, false);
     }
 
     public ComposeState(
@@ -38,6 +39,17 @@ public final class ComposeState {
             List<IAttachment<?, ?>> attachments,
             boolean templateMode,
             @Nullable UUID replyToMailId) {
+        this(recipientInput, subject, content, attachments, templateMode, replyToMailId, false);
+    }
+
+    public ComposeState(
+            String recipientInput,
+            String subject,
+            String content,
+            List<IAttachment<?, ?>> attachments,
+            boolean templateMode,
+            @Nullable UUID replyToMailId,
+            boolean adminSystemMode) {
         this.recipientInput = Objects.requireNonNullElse(recipientInput, "");
         this.subject = Objects.requireNonNullElse(subject, "");
         this.content = Objects.requireNonNullElse(content, "");
@@ -45,6 +57,7 @@ public final class ComposeState {
         this.attachments = new ArrayList<>(Objects.requireNonNull(attachments, "attachments"));
         this.templateMode = templateMode;
         this.replyToMailId = replyToMailId;
+        this.adminSystemMode = adminSystemMode;
     }
 
     public String recipientInput() {
@@ -85,6 +98,10 @@ public final class ComposeState {
 
     public boolean templateMode() {
         return templateMode;
+    }
+
+    public boolean adminSystemMode() {
+        return adminSystemMode;
     }
 
     public @Nullable UUID replyToMailId() {

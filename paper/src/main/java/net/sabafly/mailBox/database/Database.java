@@ -15,6 +15,7 @@ import org.apache.commons.lang3.tuple.Pair;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
@@ -197,4 +198,13 @@ public interface Database {
     Map<UUID, Integer> consumeUnreadNotificationCounts(Collection<UUID> userIds);
 
     boolean tryDeliverAutoSendMail(MailUser user, MailTemplateImpl template, int interval, MailImpl mail);
+
+    void updateMailContent(UUID mailId, String subject, String content);
+
+    boolean resetMailAttachment(UUID mailId, UUID attachmentId, boolean received, LocalDateTime receiveTime,
+            @Nullable Duration expireDuration);
+
+    int resetAllMailAttachments(UUID mailId, LocalDateTime receiveTime);
+
+    boolean deleteMailAttachmentById(UUID mailId, UUID attachmentId);
 }
