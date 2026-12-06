@@ -79,10 +79,12 @@ public class AdminAttachmentManageDialogScreen extends DialogScreen {
         }
 
         for (MailAttachment<?> attachment : mail.attachments()) {
+            Component desc = UiComponents.attachmentDescription(attachment, cfg, msg, mail.codStatus())
+                    .append(Component.newline())
+                    .append(Component.text("ID: ", NamedTextColor.GRAY))
+                    .append(UiComponents.copyableId(attachment.id(), msg));
             body.add(DialogBody.item(attachment.icon())
-                    .description(DialogBody.plainMessage(
-                            UiComponents.attachmentDescription(attachment, cfg, msg, mail.codStatus()),
-                            260))
+                    .description(DialogBody.plainMessage(desc, 260))
                     .showDecorations(true)
                     .showTooltip(true)
                     .build());

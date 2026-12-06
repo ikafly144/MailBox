@@ -292,3 +292,5 @@ admin-cmd-attachment-claim-success: "<green>已从邮件 <id> 没收 <count> 个
 admin-cmd-send-success: "<green>已从 <sender> 向 <target> 发送管理邮件 <id>。</green>"
 admin-cmd-meta-list-header: "<gold><id> 的元数据 (<count>):</gold>"
 admin-cmd-error: "<red>管理命令执行失败: <error></red>"
+click-to-copy-id: "<gray>点击复制 ID</gray>"
+admin-copy-id-button: 复制邮件 ID

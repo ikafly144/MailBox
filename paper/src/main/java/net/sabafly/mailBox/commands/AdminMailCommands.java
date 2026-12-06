@@ -20,6 +20,7 @@ import net.sabafly.mailBox.configuration.Messages;
 import net.sabafly.mailBox.mail.MailImpl;
 import net.sabafly.mailBox.mail.SystemMailUser;
 import net.sabafly.mailBox.service.MailServiceImpl;
+import net.sabafly.mailBox.ui.core.UiComponents;
 import net.sabafly.mailBox.ui.core.UiManager;
 import net.sabafly.mailBox.utils.DateUtils;
 import net.sabafly.mailBox.utils.EconomyUtils;
@@ -147,7 +148,9 @@ public final class AdminMailCommands {
                         + (!mail.attachments().isEmpty()
                                 ? ", att=" + mail.unclaimedAttachmentCount() + "/" + mail.attachments().size()
                                 : "");
-                reply(sender, Component.text("  " + mail.id() + " ", NamedTextColor.GRAY)
+                reply(sender, Component.text("  ", NamedTextColor.GRAY)
+                        .append(UiComponents.copyableId(mail.id(), msg))
+                        .appendSpace()
                         .append(Component.text(subject, NamedTextColor.WHITE))
                         .append(Component.text(" | from " + mail.sender().name() + " | " + flags,
                                 NamedTextColor.AQUA)));
@@ -174,9 +177,11 @@ public final class AdminMailCommands {
                                     return;
                                 }
                                 Mail mail = opt.get();
+                                Messages msg = messages();
                                 LocalDateTime sent = LocalDateTime.ofInstant(mail.sentAt(), ZoneId.systemDefault());
-                                reply(sender, miniMessage().deserialize(messages().adminCmdHeader)
-                                        .append(Component.text("Mail " + mail.id(), NamedTextColor.GOLD)));
+                                reply(sender, miniMessage().deserialize(msg.adminCmdHeader)
+                                        .append(Component.text("Mail ", NamedTextColor.GOLD))
+                                        .append(UiComponents.copyableId(mail.id(), msg)));
                                 reply(sender, Component.text("  Subject: " + mail.subject(), NamedTextColor.WHITE));
                                 reply(sender, Component.text(
                                         "  From: " + mail.sender().key().asMinimalString()
@@ -193,10 +198,13 @@ public final class AdminMailCommands {
                                 reply(sender, Component.text(
                                         "  Attachments (" + mail.attachments().size() + "):", NamedTextColor.AQUA));
                                 for (MailAttachment<?> att : mail.attachments()) {
-                                    reply(sender, Component.text(
-                                            "    - " + att.id() + " [" + att.type() + "] " + att.name()
-                                                    + " | claimed=" + att.claimed() + " expired=" + att.expired(),
-                                            NamedTextColor.GRAY));
+                                    reply(sender, Component.text("    - ", NamedTextColor.GRAY)
+                                            .append(UiComponents.copyableId(att.id(), msg))
+                                            .append(Component.text(
+                                                    " [" + att.type() + "] " + att.name()
+                                                            + " | claimed=" + att.claimed()
+                                                            + " expired=" + att.expired(),
+                                                    NamedTextColor.GRAY)));
                                 }
                                 reply(sender, Component.text(
                                         "  Metadata (" + mail.metadata().size() + "): " + mail.metadata().asMap(),

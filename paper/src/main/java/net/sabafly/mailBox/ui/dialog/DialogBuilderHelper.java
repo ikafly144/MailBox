@@ -5,6 +5,7 @@ import io.papermc.paper.registry.data.dialog.action.DialogAction;
 import io.papermc.paper.registry.data.dialog.action.DialogActionCallback;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.event.ClickCallback;
+import net.kyori.adventure.text.event.ClickEvent;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 
@@ -40,5 +41,19 @@ public final class DialogBuilderHelper {
 
     public static ActionButton button(Component label, DialogActionCallback callback) {
         return button(label, null, DEFAULT_SINGLE_BUTTON_WIDTH, callback);
+    }
+
+    public static ActionButton staticButton(
+            Component label,
+            @Nullable Component tooltip,
+            int width,
+            ClickEvent clickEvent) {
+        ActionButton.Builder builder = ActionButton.builder(label)
+                .width(width)
+                .action(DialogAction.staticAction(clickEvent));
+        if (tooltip != null) {
+            builder.tooltip(tooltip);
+        }
+        return builder.build();
     }
 }

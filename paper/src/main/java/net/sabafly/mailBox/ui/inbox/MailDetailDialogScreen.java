@@ -6,6 +6,7 @@ import io.papermc.paper.registry.data.dialog.DialogBase;
 import io.papermc.paper.registry.data.dialog.body.DialogBody;
 import io.papermc.paper.registry.data.dialog.type.DialogType;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.event.ClickEvent;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.sabafly.mailBox.MailBox;
@@ -109,7 +110,7 @@ public class MailDetailDialogScreen extends DialogScreen {
             body.add(DialogBody.plainMessage(
                     miniMessage().deserialize(
                             msg.adminDetailInfoLine,
-                            Placeholder.unparsed("id", mail.id().toString()),
+                            Placeholder.component("id", UiComponents.copyableId(mail.id(), msg)),
                             Placeholder.unparsed("receiver", owner.name()),
                             Placeholder.component("status",
                                     miniMessage().deserialize(mail.read() ? msg.read : msg.unread))),
@@ -340,6 +341,11 @@ public class MailDetailDialogScreen extends DialogScreen {
 
     private void addOthersInspectionAndAdminActions(List<ActionButton> actions, Mail mail, Messages msg) {
         boolean manage = canManageOthers();
+        actions.add(DialogBuilderHelper.staticButton(
+                miniMessage().deserialize(msg.adminCopyIdButton),
+                miniMessage().deserialize(msg.clickToCopyId),
+                BUTTON_WIDTH,
+                ClickEvent.copyToClipboard(mail.id().toString())));
         actions.add(DialogBuilderHelper.button(
                 miniMessage().deserialize(
                         msg.adminInspectMetadataButton,

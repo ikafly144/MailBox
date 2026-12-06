@@ -319,4 +319,6 @@ public class Messages {
         public String adminCmdSendSuccess = "<green>Sent admin mail <id> from <sender> to <target>.</green>";
         public String adminCmdMetaListHeader = "<gold>Metadata for <id> (<count>):</gold>";
         public String adminCmdError = "<red>Admin command failed: <error></red>";
+        public String clickToCopyId = "<gray>Click to copy ID</gray>";
+        public String adminCopyIdButton = "Copy Mail ID";
 }

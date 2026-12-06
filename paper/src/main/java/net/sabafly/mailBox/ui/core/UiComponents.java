@@ -1,6 +1,8 @@
 package net.sabafly.mailBox.ui.core;
 
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.event.ClickEvent;
+import net.kyori.adventure.text.event.HoverEvent;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextDecoration;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
@@ -32,6 +34,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.stream.Stream;
 
 import static net.kyori.adventure.text.minimessage.MiniMessage.miniMessage;
@@ -214,6 +217,13 @@ public final class UiComponents {
         }
         lore.add(miniMessage().deserialize(messages.rightClickTo.replace("{action}", messages.clickActionDelete)));
         return lore;
+    }
+
+    public static Component copyableId(UUID id, Messages messages) {
+        String raw = id.toString();
+        return Component.text(raw, NamedTextColor.WHITE, TextDecoration.UNDERLINED)
+                .clickEvent(ClickEvent.copyToClipboard(raw))
+                .hoverEvent(HoverEvent.showText(miniMessage().deserialize(messages.clickToCopyId)));
     }
 
     public static List<Component> splitMultilineMiniMessage(String raw) {

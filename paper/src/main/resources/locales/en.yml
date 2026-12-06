@@ -291,3 +291,5 @@ admin-cmd-attachment-claim-success: "<green>Confiscated <count> attachment(s) fr
 admin-cmd-send-success: "<green>Sent admin mail <id> from <sender> to <target>.</green>"
 admin-cmd-meta-list-header: "<gold>Metadata for <id> (<count>):</gold>"
 admin-cmd-error: "<red>Admin command failed: <error></red>"
+click-to-copy-id: "<gray>Click to copy ID</gray>"
+admin-copy-id-button: Copy Mail ID

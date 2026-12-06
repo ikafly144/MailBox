@@ -291,3 +291,5 @@ admin-cmd-attachment-claim-success: "<green>メール <id> から <count> 件の
 admin-cmd-send-success: "<green><sender> から <target> へ管理メール <id> を送信しました。</green>"
 admin-cmd-meta-list-header: "<gold><id> のメタデータ (<count>):</gold>"
 admin-cmd-error: "<red>管理コマンドの実行に失敗しました: <error></red>"
+click-to-copy-id: "<gray>クリックしてIDをコピー</gray>"
+admin-copy-id-button: メールIDをコピー
