@@ -354,5 +354,65 @@ class DatabaseOptimizationTest {
         assertEquals(1_800_000L, config.database.pool.maxLifetimeMs);
         assertEquals(60_000L, config.database.pool.keepaliveTimeMs);
         assertEquals(0L, config.database.pool.leakDetectionThresholdMs);
+
+        assertNotNull(config.notification);
+        assertEquals(Config.NotificationConfig.Mode.BOTH, config.notification.mode);
+        assertNotNull(config.notification.toast);
+        assertTrue(config.notification.toast.enabled);
+        assertEquals(20, config.notification.toast.loginDelayTicks);
+        assertTrue(config.notification.toast.newMail.enabled);
+        assertEquals("writable_book", config.notification.toast.newMail.icon);
+        assertNotNull(config.placeholder);
+        assertEquals(10, config.placeholder.cacheTtlSeconds);
+        assertEquals("∞", config.placeholder.unlimitedSymbol);
+    }
+
+    @Test
+    void playerMailStatsCountsAndLatestMailAccurately() throws Exception {
+        assertEquals(Database.PlayerMailStats.EMPTY, database.getPlayerMailStats(alice.id()));
+
+        LocalDateTime now = LocalDateTime.now();
+        IAttachment<?, ?> unclaimedActive = new ItemAttachment(
+                UUID.randomUUID(), "Gem", false, dummyIcon, now, Duration.ofDays(1), dummyIcon);
+        IAttachment<?, ?> claimed = new CommandAttachment(
+                UUID.randomUUID(), "Claimed", true, dummyIcon, now, Duration.ofDays(1), "say 1");
+        IAttachment<?, ?> expired = new CommandAttachment(
+                UUID.randomUUID(), "Expired", false, dummyIcon, now.minusHours(2), Duration.ofHours(1), "say 2");
+        IAttachment<?, ?> pendingCodAtt = new ItemAttachment(
+                UUID.randomUUID(), "Locked", false, dummyIcon, now, Duration.ofDays(1), dummyIcon);
+        IAttachment<?, ?> paidCodAtt = new ItemAttachment(
+                UUID.randomUUID(), "Unlocked", false, dummyIcon, now, Duration.ofDays(1), dummyIcon);
+
+        database.createMail(new MailImpl(UUID.randomUUID(), bob, alice, "Old Mail", "c",
+                List.of(unclaimedActive, claimed, expired), false, now.minusMinutes(10)));
+        database.createMail(new MailImpl(UUID.randomUUID(), bob, alice, "Pending COD", "c",
+                List.of(pendingCodAtt), false, now.minusMinutes(5), 100.0, CodStatus.PENDING, now.plusDays(1), null));
+        database.createMail(new MailImpl(UUID.randomUUID(), bob, alice, "<gold>Latest Mail</gold>", "c",
+                List.of(paidCodAtt), true, now, 50.0, CodStatus.PAID, now.plusDays(1), now));
+
+        Database.PlayerMailStats stats = database.getPlayerMailStats(alice.id());
+        assertEquals(3, stats.totalMails());
+        assertEquals(2, stats.unreadMails());
+        assertEquals(1, stats.readMails());
+        assertEquals(2L, stats.unclaimedAttachments());
+        assertEquals(1, stats.pendingCodMails());
+        assertEquals("<gold>Latest Mail</gold>", stats.latestSubject());
+        assertEquals("ShopBot", stats.latestSenderName());
+
+        // Verify ON DELETE SET NULL sender fallback
+        MailUser tempSender = SystemMailUser.createUser(UUID.randomUUID(), "TempSender", "temp_sender", null);
+        database.getOrCreateUser(tempSender);
+        database.createMail(new MailImpl(UUID.randomUUID(), tempSender, alice, "Orphaned", "c",
+                List.of(), false, now.plusMinutes(1)));
+        try (Connection conn = database.getConnection();
+                var stmt = conn.prepareStatement("DELETE FROM mailbox_users WHERE uuid = ?")) {
+            stmt.setString(1, tempSender.id().toString());
+            stmt.executeUpdate();
+        }
+
+        Database.PlayerMailStats afterDelete = database.getPlayerMailStats(alice.id());
+        assertEquals(4, afterDelete.totalMails());
+        assertEquals("Orphaned", afterDelete.latestSubject());
+        assertEquals(SystemMailUser.SYSTEM_USER.name(), afterDelete.latestSenderName());
     }
 }

@@ -9,6 +9,7 @@ commons-dbutils = "1.8.1"
 commons-lang3 = "3.22.0"
 vault-api = "1.7.1"
 placeholderapi = "2.12.3"
+packetevents = "2.14.0"
 lombok = "1.18.48"
 semver4j = "3.1.0"
 jspecify = "1.0.1"
@@ -32,6 +33,7 @@ commons-dbutils = { module = "commons-dbutils:commons-dbutils", version.ref = "c
 commons-lang3 = { module = "org.apache.commons:commons-lang3", version.ref = "commons-lang3" }
 vault-api = { module = "com.github.MilkBowl:VaultAPI", version.ref = "vault-api" }
 placeholderapi = { module = "me.clip:placeholderapi", version.ref = "placeholderapi" }
+packetevents-spigot = { module = "com.github.retrooper:packetevents-spigot", version.ref = "packetevents" }
 lombok = { module = "org.projectlombok:lombok", version.ref = "lombok" }
 semver4j = { module = "com.vdurmont:semver4j", version.ref = "semver4j" }
 

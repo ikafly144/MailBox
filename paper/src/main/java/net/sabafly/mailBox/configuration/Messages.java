@@ -348,4 +348,10 @@ public class Messages {
         public String inlineToggleReadTooltip = "<gray>Click to toggle read status</gray>";
         public String inlineCopyAction = "Copy";
         public String clickToCopyValue = "<gray>Click to copy</gray>";
+
+        // Toast notification messages
+        public String toastNewMail = "<green>New Mail (<count>)</green>";
+        public String toastUnreadMail = "<green>Unread Mail (<count>)</green>";
+        public String toastUnreceivedAttachment = "<yellow>Unclaimed Attachments (<count>)</yellow>";
+        public String toastPendingCodMail = "<gold>Unpaid COD Mail (<count>)</gold>";
 }

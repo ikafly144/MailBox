@@ -190,10 +190,27 @@ public interface Database {
     record LoginNotificationSummary(int unreadMails, long unclaimedAttachments, long pendingCodMails) {
     }
 
+    record PlayerMailStats(
+            int totalMails,
+            int unreadMails,
+            long unclaimedAttachments,
+            int pendingCodMails,
+            @Nullable String latestSubject,
+            @Nullable String latestSenderName) {
+
+        public static final PlayerMailStats EMPTY = new PlayerMailStats(0, 0, 0L, 0, null, null);
+
+        public int readMails() {
+            return Math.max(0, totalMails - unreadMails);
+        }
+    }
+
     Map<UserTemplateKey, LocalDateTime> getUserTemplateTimesBatch(Collection<UUID> userIds,
             Collection<UUID> templateIds);
 
     LoginNotificationSummary getLoginNotificationSummary(MailUser user);
+
+    PlayerMailStats getPlayerMailStats(UUID userId);
 
     Map<UUID, Integer> consumeUnreadNotificationCounts(Collection<UUID> userIds);
 

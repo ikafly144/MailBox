@@ -5,6 +5,7 @@ import net.sabafly.mailBox.configuration.type.DurationOrDisabled;
 import net.sabafly.mailBox.database.Database;
 import net.sabafly.mailBox.database.impl.H2;
 import net.sabafly.mailBox.database.impl.MySQL;
+import net.sabafly.mailBox.notification.ToastFrame;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.Range;
 import org.spongepowered.configurate.objectmapping.ConfigSerializable;
@@ -101,5 +102,56 @@ public class Config extends BaseConfig {
         public @Nullable java.time.Duration getReturnExpirationDuration() {
             return returnExpirationTime.value().map(Duration::seconds).map(java.time.Duration::ofSeconds).orElse(null);
         }
+    }
+
+    public NotificationConfig notification = new NotificationConfig();
+
+    @ConfigSerializable
+    public static class NotificationConfig extends BaseConfig {
+        public Mode mode = Mode.BOTH;
+
+        public enum Mode {
+            CHAT,
+            TOAST,
+            BOTH
+        }
+
+        public ToastConfig toast = new ToastConfig();
+    }
+
+    @ConfigSerializable
+    public static class ToastConfig extends BaseConfig {
+        public boolean enabled = true;
+        @Range(from = 0, to = 200)
+        public int loginDelayTicks = 20;
+        public ToastEntryConfig newMail = new ToastEntryConfig(true, "writable_book", ToastFrame.TASK);
+        public ToastEntryConfig unreadMail = new ToastEntryConfig(true, "book", ToastFrame.TASK);
+        public ToastEntryConfig unreceivedAttachment = new ToastEntryConfig(true, "chest", ToastFrame.GOAL);
+        public ToastEntryConfig pendingCodMail = new ToastEntryConfig(true, "gold_ingot", ToastFrame.GOAL);
+    }
+
+    @ConfigSerializable
+    public static class ToastEntryConfig extends BaseConfig {
+        public boolean enabled = true;
+        public String icon = "writable_book";
+        public ToastFrame frame = ToastFrame.TASK;
+
+        public ToastEntryConfig() {
+        }
+
+        public ToastEntryConfig(boolean enabled, String icon, ToastFrame frame) {
+            this.enabled = enabled;
+            this.icon = icon;
+            this.frame = frame;
+        }
+    }
+
+    public PlaceholderConfig placeholder = new PlaceholderConfig();
+
+    @ConfigSerializable
+    public static class PlaceholderConfig extends BaseConfig {
+        @Range(from = 1, to = 3600)
+        public int cacheTtlSeconds = 10;
+        public String unlimitedSymbol = "∞";
     }
 }

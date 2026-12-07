@@ -1,18 +1,14 @@
 package net.sabafly.mailBox.schedule;
 
 import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
-import net.kyori.adventure.sound.Sound;
-import net.kyori.adventure.text.Component;
-import net.kyori.adventure.text.minimessage.tag.Tag;
-import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;
 import net.kyori.adventure.util.TriState;
 import net.sabafly.mailBox.MailBox;
 import net.sabafly.mailBox.database.Database;
 import net.sabafly.mailBox.mail.MailImpl;
 import net.sabafly.mailBox.mail.MailTemplateImpl;
 import net.sabafly.mailBox.mail.PlayerMailUser;
+import net.sabafly.mailBox.notification.NotificationService;
 import net.sabafly.mailBox.service.MailServiceImpl;
-import net.sabafly.mailBox.utils.PlaceholderUtils;
 import net.sabafly.mailBox.utils.ThreadUtils;
 import net.sabafly.mailbox.api.attachment.AttachmentType;
 import net.sabafly.mailbox.api.model.MailUser;
@@ -27,19 +23,22 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 
 import static net.sabafly.mailBox.MailBox.database;
-import static net.sabafly.mailBox.MailBox.messages;
 
 @NullMarked
 public class ScheduleManager {
 
     private final MailBox plugin;
     private final MailServiceImpl mailService;
+    private final NotificationService notificationService;
+    private final Consumer<UUID> statsInvalidator;
     private @Nullable ScheduledTask task;
     private @Nullable ScheduledTask codExpireTask;
     private final AtomicBoolean processingSchedule = new AtomicBoolean(false);
@@ -48,9 +47,15 @@ public class ScheduleManager {
     private record DueTemplate(MailTemplateImpl template, long intervalCount) {
     }
 
-    public ScheduleManager(MailBox plugin, MailServiceImpl mailService) {
-        this.plugin = plugin;
-        this.mailService = mailService;
+    public ScheduleManager(
+            MailBox plugin,
+            MailServiceImpl mailService,
+            NotificationService notificationService,
+            Consumer<UUID> statsInvalidator) {
+        this.plugin = Objects.requireNonNull(plugin, "plugin");
+        this.mailService = Objects.requireNonNull(mailService, "mailService");
+        this.notificationService = Objects.requireNonNull(notificationService, "notificationService");
+        this.statsInvalidator = Objects.requireNonNull(statsInvalidator, "statsInvalidator");
     }
 
     public void start() {
@@ -103,7 +108,7 @@ public class ScheduleManager {
             }
             Player player = playersById.get(entry.getKey());
             if (player != null) {
-                sendNewMailNotification(player, count);
+                notificationService.notifyNewMail(player, count);
             }
         }
 
@@ -156,8 +161,10 @@ public class ScheduleManager {
                 Bukkit.getAsyncScheduler().runNow(plugin, _ -> {
                     for (DueTemplate due : permitted) {
                         MailImpl mail = due.template().createAutoSendMail(playerMailUser, due.intervalCount());
-                        database().tryDeliverAutoSendMail(
-                                playerMailUser, due.template(), (int) due.intervalCount(), mail);
+                        if (database().tryDeliverAutoSendMail(
+                                playerMailUser, due.template(), (int) due.intervalCount(), mail)) {
+                            statsInvalidator.accept(playerMailUser.id());
+                        }
                     }
                 });
             });
@@ -174,68 +181,14 @@ public class ScheduleManager {
                 && MailBox.isVaultEnabled();
     }
 
-    private static void sendNewMailNotification(Player player, int count) {
-        ThreadUtils.runSync(player, () -> {
-            player.sendMessage(PlaceholderUtils.deserialize(player, messages().newMail,
-                    TagResolver.builder().tag("count", Tag.inserting(Component.text(count))).build()));
-            player.playSound(Sound.sound().type(org.bukkit.Sound.UI_TOAST_IN).build());
-            player.sendMessage(PlaceholderUtils.deserialize(player, messages().howToOpenMail,
-                    TagResolver.builder().tag("command", Tag.inserting(Component.text("/mail"))).build()));
-        });
-    }
-
-    public static void checkNotify(Player player, PlayerMailUser user, boolean login) {
-        boolean notified = false;
-        try {
-            if (login) {
-                Database.LoginNotificationSummary summary = database().getLoginNotificationSummary(user);
-                if (summary.unreadMails() > 0) {
-                    ThreadUtils.runSync(player, () -> {
-                        player.sendMessage(PlaceholderUtils.deserialize(player, messages().unreadMail, TagResolver
-                                .builder().tag("count", Tag.inserting(Component.text(summary.unreadMails()))).build()));
-                        player.playSound(Sound.sound().type(org.bukkit.Sound.UI_BUTTON_CLICK).pitch(2).build());
-                    });
-                    notified = true;
-                }
-                if (summary.unclaimedAttachments() > 0) {
-                    ThreadUtils.runSync(player, () -> {
-                        player.sendMessage(PlaceholderUtils.deserialize(player, messages().unreceivedAttachment,
-                                TagResolver.builder()
-                                        .tag("count", Tag.inserting(Component.text(summary.unclaimedAttachments())))
-                                        .build()));
-                        player.playSound(Sound.sound().type(org.bukkit.Sound.UI_BUTTON_CLICK).pitch(2).build());
-                    });
-                    notified = true;
-                }
-                if (summary.pendingCodMails() > 0) {
-                    ThreadUtils.runSync(player, () -> {
-                        player.sendMessage(PlaceholderUtils.deserialize(player, messages().pendingCodMail,
-                                TagResolver.builder()
-                                        .tag("count", Tag.inserting(Component.text(summary.pendingCodMails()))).build()));
-                        player.playSound(Sound.sound().type(org.bukkit.Sound.UI_BUTTON_CLICK).pitch(2).build());
-                    });
-                    notified = true;
-                }
-            }
-            int unreadNotifications = Optional.ofNullable(
-                    database().consumeUnreadNotificationCounts(List.of(user.id())).get(user.id()))
-                    .orElse(0);
-            if (unreadNotifications > 0) {
-                ThreadUtils.runSync(player, () -> {
-                    player.sendMessage(PlaceholderUtils.deserialize(player, messages().newMail,
-                            TagResolver.builder().tag("count", Tag.inserting(Component.text(unreadNotifications)))
-                                    .build()));
-                    player.playSound(Sound.sound().type(org.bukkit.Sound.UI_TOAST_IN).build());
-                });
-                notified = true;
-            }
-        } finally {
-            if (notified) {
-                ThreadUtils.runSync(player,
-                        () -> player.sendMessage(PlaceholderUtils.deserialize(player, messages().howToOpenMail,
-                                TagResolver.builder().tag("command", Tag.inserting(Component.text("/mail"))).build())));
-            }
-        }
+    public void checkNotify(Player player, PlayerMailUser user, boolean login) {
+        Database.LoginNotificationSummary summary = login
+                ? database().getLoginNotificationSummary(user)
+                : new Database.LoginNotificationSummary(0, 0, 0);
+        int unreadNotifications = Optional.ofNullable(
+                database().consumeUnreadNotificationCounts(List.of(user.id())).get(user.id()))
+                .orElse(0);
+        notificationService.notifyLogin(player, summary, unreadNotifications);
     }
 
     public void stop() {

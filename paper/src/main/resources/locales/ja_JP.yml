@@ -318,3 +318,7 @@ inline-edit-metadata-tooltip: "<gray>クリックして <white><key></white> を
 inline-toggle-read-tooltip: "<gray>クリックして既読・未読を切り替え</gray>"
 inline-copy-action: コピー
 click-to-copy-value: "<gray>クリックしてコピー</gray>"
+toast-new-mail: "<green>新着メール (<count>件)</green>"
+toast-unread-mail: "<green>未読メール (<count>件)</green>"
+toast-unreceived-attachment: "<yellow>未受取の添付 (<count>件)</yellow>"
+toast-pending-cod-mail: "<gold>未払いの代引き (<count>件)</gold>"

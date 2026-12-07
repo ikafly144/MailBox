@@ -140,6 +140,7 @@ public class MailServiceImpl implements MailService {
   private final Supplier<Messages> messagesSupplier;
   private final EconomyOperations economyOperations;
   private final PayoutAttachmentFactory payoutAttachmentFactory;
+  private final Consumer<UUID> statsInvalidator;
   private final Object[] metadataLocks = createMetadataLocks();
 
   private static Object[] createMetadataLocks() {
@@ -185,6 +186,20 @@ public class MailServiceImpl implements MailService {
       Supplier<Messages> messagesSupplier,
       EconomyOperations economyOperations,
       PayoutAttachmentFactory payoutAttachmentFactory) {
+    this(database, executor, configSupplier, vaultEnabledSupplier,
+        eventDispatcher, playerSyncRunner, messagesSupplier,
+        economyOperations, payoutAttachmentFactory, _ -> {});
+  }
+
+  public MailServiceImpl(Database database, AsyncExecutor executor,
+      Supplier<Config> configSupplier,
+      BooleanSupplier vaultEnabledSupplier,
+      Consumer<Event> eventDispatcher,
+      BiConsumer<Player, Runnable> playerSyncRunner,
+      Supplier<Messages> messagesSupplier,
+      EconomyOperations economyOperations,
+      PayoutAttachmentFactory payoutAttachmentFactory,
+      Consumer<UUID> statsInvalidator) {
     this.database = Objects.requireNonNull(database, "database");
     this.executor = Objects.requireNonNull(executor, "executor");
     this.configSupplier = Objects.requireNonNull(configSupplier, "configSupplier");
@@ -195,6 +210,22 @@ public class MailServiceImpl implements MailService {
     this.economyOperations = Objects.requireNonNull(economyOperations, "economyOperations");
     this.payoutAttachmentFactory = Objects.requireNonNull(
         payoutAttachmentFactory, "payoutAttachmentFactory");
+    this.statsInvalidator = Objects.requireNonNull(statsInvalidator, "statsInvalidator");
+  }
+
+  public MailServiceImpl(Database database, AsyncExecutor executor,
+      Supplier<Config> configSupplier,
+      BooleanSupplier vaultEnabledSupplier,
+      Consumer<UUID> statsInvalidator) {
+    this(database, executor, configSupplier, vaultEnabledSupplier, event -> {
+      if (Bukkit.getServer() != null) {
+        Bukkit.getPluginManager().callEvent(event);
+      }
+    }, ThreadUtils::runSync,
+        () -> net.sabafly.mailBox.MailBox.tryMessages().orElseGet(Messages::new),
+        EconomyOperations.vaultDefault(),
+        PayoutAttachmentFactory.vaultDefault(),
+        statsInvalidator);
   }
 
   @Override
@@ -274,6 +305,7 @@ public class MailServiceImpl implements MailService {
           internalAttachments, false, now, draft.codPrice(),
           codStatus, codExpiresAt, null, mergedMetadata);
       database.createMail(mail);
+      statsInvalidator.accept(mail.receiver().id());
       return mail;
     });
   }
@@ -513,6 +545,7 @@ public class MailServiceImpl implements MailService {
       if (mail.read() != read) {
         database.markMailsRead(List.of(mailId), read);
         mail.setRead(read);
+        statsInvalidator.accept(mail.receiver().id());
         eventDispatcher.accept(new MailReadEvent(mail, read));
       }
       return mail;
@@ -541,10 +574,13 @@ public class MailServiceImpl implements MailService {
       }
       if (!changedIds.isEmpty()) {
         database.markMailsRead(changedIds, read);
+        Set<UUID> affectedReceivers = new LinkedHashSet<>();
         for (MailImpl mail : changedMails) {
           mail.setRead(read);
+          affectedReceivers.add(mail.receiver().id());
           eventDispatcher.accept(new MailReadEvent(mail, read));
         }
+        affectedReceivers.forEach(statsInvalidator);
       }
       return new BulkOperationResult(changedIds.size(), skippedIds.size(),
           changedIds, skippedIds);
@@ -606,6 +642,7 @@ public class MailServiceImpl implements MailService {
             }
             return executor.supplyAsync(() -> {
               database.updateMailAttachment(pair.mail(), pair.attachment());
+              statsInvalidator.accept(pair.mail().receiver().id());
               return true;
             });
           });
@@ -687,9 +724,12 @@ public class MailServiceImpl implements MailService {
                   new BulkClaimResult(0, 0, executed.skipped()));
             }
             return executor.supplyAsync(() -> {
+              Set<UUID> affectedReceivers = new LinkedHashSet<>();
               for (MailAttachmentPair pair : executed.claimedPairs()) {
                 database.updateMailAttachment(pair.mail(), pair.attachment());
+                affectedReceivers.add(pair.mail().receiver().id());
               }
+              affectedReceivers.forEach(statsInvalidator);
               return new BulkClaimResult(executed.mailsAffected(),
                   executed.claimedPairs().size(),
                   executed.skipped());
@@ -717,6 +757,7 @@ public class MailServiceImpl implements MailService {
         return false;
       }
       database.deleteMails(List.of(mailId));
+      statsInvalidator.accept(mail.receiver().id());
       return true;
     });
   }
@@ -732,6 +773,7 @@ public class MailServiceImpl implements MailService {
       List<MailImpl> mails = database.getMailsByIds(mailIds);
       List<UUID> deletableIds = new ArrayList<>();
       List<UUID> skippedIds = new ArrayList<>();
+      Set<UUID> affectedReceivers = new LinkedHashSet<>();
 
       for (MailImpl mail : mails) {
         if (skipWithUnclaimedAttachments &&
@@ -746,10 +788,12 @@ public class MailServiceImpl implements MailService {
           continue;
         }
         deletableIds.add(mail.id());
+        affectedReceivers.add(mail.receiver().id());
       }
 
       if (!deletableIds.isEmpty()) {
         database.deleteMails(deletableIds);
+        affectedReceivers.forEach(statsInvalidator);
       }
       return new BulkOperationResult(deletableIds.size(), skippedIds.size(),
           deletableIds, skippedIds);
@@ -833,6 +877,7 @@ public class MailServiceImpl implements MailService {
                       prepared.tax(), prepared.netAmount(),
                       prepared.cfg());
                 }
+                statsInvalidator.accept(payer.getUniqueId());
                 return Optional.<Mail>of(database.getMail(mailId).orElseThrow(
                     () -> MailException.mailNotFound(mailId)));
               }))
@@ -902,6 +947,7 @@ public class MailServiceImpl implements MailService {
             if (mail.sender() instanceof PlayerUser) {
               sendCodReturnMail(mail, false, configSupplier.get());
             }
+            statsInvalidator.accept(receiver.getUniqueId());
             return (Mail) database.getMail(mailId).orElseThrow(
                 () -> MailException.mailNotFound(mailId));
           }));
@@ -925,6 +971,7 @@ public class MailServiceImpl implements MailService {
       if (mail.sender() instanceof PlayerUser) {
         sendCodReturnMail(mail, true, cfg);
       }
+      statsInvalidator.accept(mail.receiver().id());
       processed++;
     }
     return processed;
@@ -962,6 +1009,7 @@ public class MailServiceImpl implements MailService {
         List.of(payoutAttachment), false, LocalDateTime.now(),
         0.0, CodStatus.NONE, null, null, payoutMetadata);
     database.createMail(payoutMail);
+    statsInvalidator.accept(original.sender().id());
   }
 
   private void sendCodReturnMail(MailImpl original, boolean expired,
@@ -1004,6 +1052,7 @@ public class MailServiceImpl implements MailService {
         returnedAttachments, false, LocalDateTime.now(),
         0.0, CodStatus.NONE, null, null, returnMetadata);
     database.createMail(returnMail);
+    statsInvalidator.accept(original.sender().id());
   }
 
   @Override
@@ -1246,6 +1295,7 @@ public class MailServiceImpl implements MailService {
         throw MailException.attachmentNotFound(attachmentId);
       }
       MailImpl updated = database.getMail(mailId).orElseThrow(() -> MailException.mailNotFound(mailId));
+      statsInvalidator.accept(updated.receiver().id());
       audit(actor, "RESET_ATTACHMENT", updated.receiver(), mailId,
           "attachmentId=" + attachmentId + ", name=" + attachment.getPlainName()
               + ", expireDuration=" + newExpireDuration);
@@ -1260,6 +1310,7 @@ public class MailServiceImpl implements MailService {
       MailImpl mail = database.getMail(mailId).orElseThrow(() -> MailException.mailNotFound(mailId));
       int count = database.resetAllMailAttachments(mailId, LocalDateTime.now());
       MailImpl updated = database.getMail(mailId).orElseThrow(() -> MailException.mailNotFound(mailId));
+      statsInvalidator.accept(updated.receiver().id());
       audit(actor, "RESET_ALL_ATTACHMENTS", mail.receiver(), mailId, "count=" + count);
       return updated;
     });
@@ -1279,6 +1330,7 @@ public class MailServiceImpl implements MailService {
         throw MailException.attachmentNotFound(attachmentId);
       }
       MailImpl updated = database.getMail(mailId).orElseThrow(() -> MailException.mailNotFound(mailId));
+      statsInvalidator.accept(updated.receiver().id());
       audit(actor, "REMOVE_ATTACHMENT", updated.receiver(), mailId,
           "attachmentId=" + attachmentId + ", name=" + attachment.getPlainName());
       return updated;
@@ -1302,6 +1354,7 @@ public class MailServiceImpl implements MailService {
         sendCodReturnMail(mail, false, configSupplier.get());
       }
       MailImpl updated = database.getMail(mailId).orElseThrow(() -> MailException.mailNotFound(mailId));
+      statsInvalidator.accept(updated.receiver().id());
       audit(actor, "FORCE_CANCEL_COD", updated.receiver(), mailId, "returnToSender=" + returnToSender);
       return updated;
     });
@@ -1321,6 +1374,7 @@ public class MailServiceImpl implements MailService {
       MailImpl mail = database.getMail(mailId).orElseThrow(() -> MailException.mailNotFound(mailId));
       database.updateMailContent(mailId, newSubject, newContent);
       MailImpl updated = mail.withSubjectAndContent(newSubject, newContent);
+      statsInvalidator.accept(updated.receiver().id());
       audit(actor, "EDIT_MAIL", updated.receiver(), mailId, "subject=" + newSubject);
       return updated;
     });
@@ -1421,6 +1475,7 @@ public class MailServiceImpl implements MailService {
           null,
           metadata);
       database.createMail(mail);
+      statsInvalidator.accept(mail.receiver().id());
       audit(actor, "ADMIN_SEND", resolvedReceiver, mail.id(),
           "sender=" + resolvedSender.key().asMinimalString()
               + ", subject=" + subject

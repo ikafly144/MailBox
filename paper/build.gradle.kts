@@ -43,6 +43,7 @@ dependencies {
     compileOnly(libs.commons.lang3)
     implementation(libs.semver4j)
     compileOnly(libs.placeholderapi)
+    compileOnly(libs.packetevents.spigot)
     compileOnly(libs.paper.api)
 
     testImplementation(platform(libs.junit.bom))
@@ -50,6 +51,8 @@ dependencies {
     testRuntimeOnly(libs.junit.platform.launcher)
     testImplementation(libs.mockito.core)
     testImplementation(libs.paper.api)
+    testImplementation(libs.packetevents.spigot)
+    testImplementation(libs.placeholderapi)
     testImplementation(libs.h2)
     testImplementation(libs.commons.lang3)
 }
@@ -72,6 +75,11 @@ paper {
             joinClasspath = true
         }
         register("PlaceholderAPI") {
+            required = false
+            load = PaperPluginDescription.RelativeLoadOrder.BEFORE
+            joinClasspath = true
+        }
+        register("packetevents") {
             required = false
             load = PaperPluginDescription.RelativeLoadOrder.BEFORE
             joinClasspath = true
@@ -182,6 +190,7 @@ runPaper.folia.registerTask {
         modrinth("luckperms", "v5.5.71-bukkit")
         modrinth("placeholderapi", "2.12.3")
         modrinth("emeraldbank", "1.2.5")
+        modrinth("packetevents", "2.14.0+spigot")
     }
     minecraftVersion(minecraftVersion)
 }
@@ -192,6 +201,7 @@ tasks.named<RunServer>("runServer") {
         modrinth("luckperms", "v5.5.71-bukkit")
         modrinth("placeholderapi", "2.12.3")
         modrinth("emeraldbank", "1.2.5")
+        modrinth("packetevents", "2.14.0+spigot")
     }
     minecraftVersion(minecraftVersion)
 }

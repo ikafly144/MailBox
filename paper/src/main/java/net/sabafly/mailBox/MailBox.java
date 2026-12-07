@@ -10,10 +10,13 @@ import net.sabafly.mailBox.configuration.Messages;
 import net.sabafly.mailBox.database.Database;
 import net.sabafly.mailBox.listener.PlayerListener;
 import net.sabafly.mailBox.mail.SystemMailUser;
+import net.sabafly.mailBox.notification.NotificationService;
+import net.sabafly.mailBox.notification.ToastNotifier;
 import net.sabafly.mailBox.schedule.ScheduleManager;
 import net.sabafly.mailBox.service.AsyncExecutor;
 import net.sabafly.mailBox.service.MailBoxApiImpl;
 import net.sabafly.mailBox.service.MailServiceImpl;
+import net.sabafly.mailBox.service.PlayerMailStatsCache;
 import net.sabafly.mailBox.service.TemplateServiceImpl;
 import net.sabafly.mailBox.service.UserServiceImpl;
 import net.sabafly.mailBox.ui.core.UiManager;
@@ -22,6 +25,7 @@ import net.sabafly.mailBox.utils.ThreadUtils;
 import net.sabafly.mailbox.api.MailBoxAPI;
 import net.sabafly.mailbox.api.model.SystemUser;
 import org.bukkit.Bukkit;
+import org.bukkit.entity.Player;
 import org.bukkit.plugin.ServicePriority;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.jspecify.annotations.NullMarked;
@@ -39,6 +43,7 @@ import java.time.Duration;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 @NullMarked
 public final class MailBox extends JavaPlugin {
@@ -54,8 +59,13 @@ public final class MailBox extends JavaPlugin {
     private @Nullable UiManager uiManager;
     private @Nullable MailBoxAPI api;
     private @Nullable ScheduleManager scheduleManager;
+    private @Nullable PlayerMailStatsCache statsCache;
+    private @Nullable NotificationService notificationService;
+    private final AtomicReference<ToastNotifier> toastNotifier = new AtomicReference<>(ToastNotifier.NO_OP);
+    private @Nullable Runnable placeholderUnregisterAction;
     private boolean vaultEnabled;
     private boolean placeholderApiEnabled;
+    private boolean packetEventsEnabled;
 
     public MailBox(ConfigLoader config) {
         this.config = Objects.requireNonNull(config, "config");
@@ -80,12 +90,20 @@ public final class MailBox extends JavaPlugin {
         this.database = config.config().database.loadDatabase();
         this.database.setup();
 
+        this.statsCache = new PlayerMailStatsCache(this.database, this.asyncExecutor, MailBox::config);
+        this.notificationService = new NotificationService(
+                this,
+                MailBox::config,
+                MailBox::messages,
+                this.toastNotifier::get);
+
         var userService = new UserServiceImpl(this.database, this.asyncExecutor);
         var mailService = new MailServiceImpl(
                 this.database,
                 this.asyncExecutor,
                 MailBox::config,
-                MailBox::isVaultEnabled);
+                MailBox::isVaultEnabled,
+                this.statsCache::invalidateAndRefresh);
         var templateService = new TemplateServiceImpl(this.database, this.asyncExecutor, mailService);
         this.uiManager = new UiManager(this, userService, mailService, templateService);
         this.uiManager.register();
@@ -93,10 +111,11 @@ public final class MailBox extends JavaPlugin {
         this.api = new MailBoxApiImpl(userService, mailService, templateService, this.uiManager);
         getServer().getServicesManager().register(MailBoxAPI.class, this.api, this, ServicePriority.Normal);
 
-        this.scheduleManager = new ScheduleManager(this, mailService);
+        this.scheduleManager = new ScheduleManager(
+                this, mailService, this.notificationService, this.statsCache::invalidateAndRefresh);
         this.scheduleManager.start();
 
-        new PlayerListener().register(this);
+        new PlayerListener(this.scheduleManager, this.statsCache).register(this);
         new MailCommands(this, mailService).registerCommands();
 
         if (!currentVersion().isStable()) {
@@ -110,6 +129,7 @@ public final class MailBox extends JavaPlugin {
 
         ThreadUtils.runSync(this::loadVault);
         ThreadUtils.runSync(this::loadPlaceholderAPI);
+        ThreadUtils.runSync(this::loadPacketEvents);
         Bukkit.getAsyncScheduler().runAtFixedRate(this, _ -> updateCheck(), 1, 6L * 60 * 60, TimeUnit.SECONDS);
     }
 
@@ -117,6 +137,20 @@ public final class MailBox extends JavaPlugin {
     public void onDisable() {
         if (scheduleManager != null) {
             scheduleManager.stop();
+        }
+        if (placeholderUnregisterAction != null) {
+            try {
+                placeholderUnregisterAction.run();
+            } catch (Throwable t) {
+                logger().warn("Failed to unregister PlaceholderAPI expansion", t);
+            }
+            placeholderUnregisterAction = null;
+        }
+        toastNotifier.set(ToastNotifier.NO_OP);
+        packetEventsEnabled = false;
+        placeholderApiEnabled = false;
+        if (statsCache != null) {
+            statsCache.clear();
         }
         if (getServer() != null) {
             getServer().getServicesManager().unregisterAll(this);
@@ -177,7 +211,16 @@ public final class MailBox extends JavaPlugin {
     }
 
     public static void reload() {
-        getInstance().config.reload();
+        MailBox plugin = getInstance();
+        plugin.config.reload();
+        if (plugin.statsCache != null) {
+            plugin.statsCache.clear();
+            if (Bukkit.getServer() != null) {
+                for (Player online : Bukkit.getOnlinePlayers()) {
+                    plugin.statsCache.warmUp(online.getUniqueId());
+                }
+            }
+        }
     }
 
     public static boolean isVaultEnabled() {
@@ -204,10 +247,54 @@ public final class MailBox extends JavaPlugin {
         return plugin != null && plugin.placeholderApiEnabled;
     }
 
+    public static boolean isPacketEventsEnabled() {
+        MailBox plugin = instance;
+        return plugin != null && plugin.packetEventsEnabled;
+    }
+
     private void loadPlaceholderAPI() {
-        if (getServer().getPluginManager().getPlugin("PlaceholderAPI") != null) {
+        if (getServer().getPluginManager().isPluginEnabled("PlaceholderAPI")) {
             logger().info("PlaceholderAPI found! Enabling support for it.");
             placeholderApiEnabled = true;
+            try {
+                if (this.statsCache != null) {
+                    String authors = String.join(", ", getPluginMeta().getAuthors());
+                    String version = getPluginMeta().getVersion();
+                    var expansion = new net.sabafly.mailBox.hook.MailBoxPlaceholderExpansion(
+                            authors, version, this.statsCache, MailBox::config, MailBox::messages);
+                    if (expansion.register()) {
+                        this.placeholderUnregisterAction = expansion::unregister;
+                        logger().info("Registered MailBox PlaceholderAPI expansion (%mailbox_*%).");
+                        for (Player online : Bukkit.getOnlinePlayers()) {
+                            this.statsCache.warmUp(online.getUniqueId());
+                        }
+                    } else {
+                        logger().warn("Failed to register MailBox PlaceholderAPI expansion.");
+                    }
+                }
+            } catch (Throwable t) {
+                logger().error("Failed to register PlaceholderAPI expansion", t);
+            }
+        }
+    }
+
+    private void loadPacketEvents() {
+        if (getServer().getPluginManager().isPluginEnabled("packetevents")) {
+            try {
+                ToastNotifier notifier = new net.sabafly.mailBox.notification.PacketEventsToastNotifier();
+                if (notifier.isAvailable()) {
+                    this.toastNotifier.set(notifier);
+                    this.packetEventsEnabled = true;
+                    logger().info("PacketEvents found! Toast notifications enabled.");
+                } else {
+                    logger().warn(
+                            "PacketEvents plugin is present but not initialized. Falling back to chat notifications.");
+                }
+            } catch (Throwable t) {
+                logger().error(
+                        "Failed to initialize PacketEvents toast notifications. Falling back to chat notifications.",
+                        t);
+            }
         }
     }
 

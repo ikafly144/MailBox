@@ -318,3 +318,7 @@ inline-edit-metadata-tooltip: "<gray>Click to load <white><key></white> into the
 inline-toggle-read-tooltip: "<gray>Click to toggle read status</gray>"
 inline-copy-action: Copy
 click-to-copy-value: "<gray>Click to copy</gray>"
+toast-new-mail: "<green>New Mail (<count>)</green>"
+toast-unread-mail: "<green>Unread Mail (<count>)</green>"
+toast-unreceived-attachment: "<yellow>Unclaimed Attachments (<count>)</yellow>"
+toast-pending-cod-mail: "<gold>Unpaid COD Mail (<count>)</gold>"

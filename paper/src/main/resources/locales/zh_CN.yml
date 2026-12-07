@@ -319,3 +319,7 @@ inline-edit-metadata-tooltip: "<gray>点击将 <white><key></white> 载入编辑
 inline-toggle-read-tooltip: "<gray>点击切换已读/未读状态</gray>"
 inline-copy-action: 复制
 click-to-copy-value: "<gray>点击复制</gray>"
+toast-new-mail: "<green>新邮件 (<count>)</green>"
+toast-unread-mail: "<green>未读邮件 (<count>)</green>"
+toast-unreceived-attachment: "<yellow>未领取附件 (<count>)</yellow>"
+toast-pending-cod-mail: "<gold>待付货到付款 (<count>)</gold>"

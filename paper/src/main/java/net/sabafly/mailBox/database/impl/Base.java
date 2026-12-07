@@ -2041,25 +2041,94 @@ public abstract class Base implements Database {
                         return new int[] { 0, 0 };
                     },
                     userIdStr);
-            Long unclaimed = runner.query(conn,
-                    "SELECT COUNT(*) FROM mailbox_mail_attachments a "
-                            + "JOIN mailbox_mails m ON a.mail_id = m.id "
-                            + "WHERE m.receiver = ? "
-                            + "AND m.cod_status IN ('NONE', 'PAID') "
-                            + "AND a.received = FALSE "
-                            + "AND (a.expire_duration IS NULL OR a.expire_duration <= 0 OR a.receive_time IS NULL "
-                            + "OR TIMESTAMPADD(SECOND, a.expire_duration, a.receive_time) > ?)",
-                    rs -> rs.next() ? rs.getLong(1) : 0L,
-                    userIdStr,
-                    Timestamp.valueOf(LocalDateTime.now()));
+            long unclaimedAttachments = queryUnclaimedAttachmentCount(conn, userIdStr);
             int unreadMails = mailCounts != null ? mailCounts[0] : 0;
             int pendingCodMails = mailCounts != null ? mailCounts[1] : 0;
-            long unclaimedAttachments = unclaimed != null ? unclaimed : 0L;
             return new LoginNotificationSummary(unreadMails, unclaimedAttachments, pendingCodMails);
         } catch (SQLException e) {
             LOGGER.error("Failed to load login notification summary for user: {}", user.id(), e);
             throw MailException.databaseError("Failed to load login notification summary", e);
         }
+    }
+
+    @Override
+    public PlayerMailStats getPlayerMailStats(UUID userId) {
+        String userIdStr = userId.toString();
+        try (Connection conn = getConnection()) {
+            int[] counts = runner.query(conn,
+                    "SELECT COUNT(*), "
+                            + "COALESCE(SUM(CASE WHEN is_read = FALSE THEN 1 ELSE 0 END), 0), "
+                            + "COALESCE(SUM(CASE WHEN cod_status = 'PENDING' THEN 1 ELSE 0 END), 0) "
+                            + "FROM mailbox_mails WHERE receiver = ?",
+                    rs -> {
+                        if (rs.next()) {
+                            return new int[] { rs.getInt(1), rs.getInt(2), rs.getInt(3) };
+                        }
+                        return new int[] { 0, 0, 0 };
+                    },
+                    userIdStr);
+            int totalMails = counts != null ? counts[0] : 0;
+            if (totalMails <= 0) {
+                return PlayerMailStats.EMPTY;
+            }
+            int unreadMails = counts[1];
+            int pendingCodMails = counts[2];
+            long unclaimedAttachments = queryUnclaimedAttachmentCount(conn, userIdStr);
+
+            record LatestMailInfo(@Nullable String subject, @Nullable String senderName) {
+            }
+
+            LatestMailInfo latest = runner.query(conn,
+                    "SELECT m.title, u.uuid, u.user_data, u.address "
+                            + "FROM mailbox_mails m "
+                            + "LEFT JOIN mailbox_users u ON m.sender = u.uuid "
+                            + "WHERE m.receiver = ? "
+                            + "ORDER BY m.sentTime DESC, m.id ASC LIMIT 1",
+                    rs -> {
+                        if (!rs.next()) {
+                            return new LatestMailInfo(null, null);
+                        }
+                        String subject = rs.getString("title");
+                        String senderName = null;
+                        if (rs.getString("uuid") != null) {
+                            MailUser sender = readUser(rs);
+                            if (sender != null) {
+                                senderName = sender.name();
+                            }
+                        }
+                        if (senderName == null) {
+                            senderName = SystemMailUser.SYSTEM_USER.name();
+                        }
+                        return new LatestMailInfo(subject, senderName);
+                    },
+                    userIdStr);
+
+            return new PlayerMailStats(
+                    totalMails,
+                    unreadMails,
+                    unclaimedAttachments,
+                    pendingCodMails,
+                    latest != null ? latest.subject() : null,
+                    latest != null ? latest.senderName() : null);
+        } catch (SQLException e) {
+            LOGGER.error("Failed to load player mail stats for user: {}", userId, e);
+            throw MailException.databaseError("Failed to load player mail stats", e);
+        }
+    }
+
+    private long queryUnclaimedAttachmentCount(Connection conn, String userIdStr) throws SQLException {
+        Long unclaimed = runner.query(conn,
+                "SELECT COUNT(*) FROM mailbox_mail_attachments a "
+                        + "JOIN mailbox_mails m ON a.mail_id = m.id "
+                        + "WHERE m.receiver = ? "
+                        + "AND m.cod_status IN ('NONE', 'PAID') "
+                        + "AND a.received = FALSE "
+                        + "AND (a.expire_duration IS NULL OR a.expire_duration <= 0 OR a.receive_time IS NULL "
+                        + "OR TIMESTAMPADD(SECOND, a.expire_duration, a.receive_time) > ?)",
+                rs -> rs.next() ? rs.getLong(1) : 0L,
+                userIdStr,
+                Timestamp.valueOf(LocalDateTime.now()));
+        return unclaimed != null ? unclaimed : 0L;
     }
 
     @Override
