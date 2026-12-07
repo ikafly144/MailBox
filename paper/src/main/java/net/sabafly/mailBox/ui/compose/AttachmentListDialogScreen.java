@@ -2,7 +2,6 @@ package net.sabafly.mailBox.ui.compose;
 
 import io.papermc.paper.dialog.Dialog;
 import io.papermc.paper.registry.data.dialog.ActionButton;
-import io.papermc.paper.registry.data.dialog.DialogBase;
 import io.papermc.paper.registry.data.dialog.body.DialogBody;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.JoinConfiguration;
@@ -230,8 +229,7 @@ public class AttachmentListDialogScreen extends DialogScreen {
                 });
 
         Dialog dialog = Dialog.create(factory -> factory.empty()
-                .base(DialogBase.builder(miniMessage().deserialize(msg.attachmentMenuTitle))
-                        .canCloseWithEscape(false)
+                .base(DialogBuilderHelper.base(miniMessage().deserialize(msg.attachmentMenuTitle), false)
                         .body(body)
                         .build())
                 .type(DialogBuilderHelper.multiActionOrNotice(actions, exitButton, 2)));

@@ -1,5 +1,6 @@
 package net.sabafly.mailBox.ui.core;
 
+import net.sabafly.mailBox.ui.dialog.DialogScreen;
 import net.sabafly.mailBox.ui.inventory.InventoryScreen;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.InventoryView;
@@ -28,7 +29,8 @@ public final class ScreenNavigator {
 
     public void openRoot(Screen screen) {
         Objects.requireNonNull(screen, "screen");
-        closeAll();
+        clearDialogClicks();
+        closeStack(false);
         stack.push(screen);
         screen.open();
     }
@@ -53,17 +55,29 @@ public final class ScreenNavigator {
         }
         clearDialogClicks();
         int popped = 0;
+        DialogScreen topDialogToDismiss = null;
+        boolean isTop = true;
         while (popped < count && !stack.isEmpty()) {
             Screen top = stack.pop();
             if (top instanceof InventoryScreen inv) {
                 inv.markNavigating();
             }
-            top.close();
+            if (isTop && top instanceof DialogScreen dialog) {
+                topDialogToDismiss = dialog;
+            } else {
+                top.close();
+            }
+            isTop = false;
             popped++;
         }
         Screen previous = stack.peek();
         if (previous != null) {
+            if (topDialogToDismiss != null) {
+                topDialogToDismiss.close();
+            }
             previous.refresh();
+        } else if (topDialogToDismiss != null) {
+            topDialogToDismiss.dismiss();
         }
         return popped > 0;
     }
@@ -84,12 +98,22 @@ public final class ScreenNavigator {
 
     public void closeAll() {
         clearDialogClicks();
+        closeStack(true);
+    }
+
+    private void closeStack(boolean dismissTopDialog) {
+        boolean isTop = true;
         while (!stack.isEmpty()) {
             Screen top = stack.pop();
             if (top instanceof InventoryScreen inv) {
                 inv.markNavigating();
             }
-            top.close();
+            if (isTop && dismissTopDialog && top instanceof DialogScreen dialog) {
+                dialog.dismiss();
+            } else {
+                top.close();
+            }
+            isTop = false;
         }
     }
 

@@ -1,6 +1,7 @@
 package net.sabafly.mailBox.ui.dialog;
 
 import io.papermc.paper.registry.data.dialog.ActionButton;
+import io.papermc.paper.registry.data.dialog.DialogBase;
 import io.papermc.paper.registry.data.dialog.action.DialogAction;
 import io.papermc.paper.registry.data.dialog.action.DialogActionCallback;
 import io.papermc.paper.registry.data.dialog.type.DialogType;
@@ -22,6 +23,13 @@ public final class DialogBuilderHelper {
     public static final int DEFAULT_ITEM_DESC_WIDTH = 280;
 
     private DialogBuilderHelper() {
+    }
+
+    public static DialogBase.Builder base(Component title, boolean canCloseWithEscape) {
+        return DialogBase.builder(title)
+                .canCloseWithEscape(canCloseWithEscape)
+                .pause(false)
+                .afterAction(DialogBase.DialogAfterAction.NONE);
     }
 
     public static ActionButton button(
@@ -52,7 +60,7 @@ public final class DialogBuilderHelper {
             Component label,
             @Nullable Component tooltip,
             int width,
-            ClickEvent clickEvent) {
+            ClickEvent<?> clickEvent) {
         ActionButton.Builder builder = ActionButton.builder(label)
                 .width(width)
                 .action(DialogAction.staticAction(clickEvent));

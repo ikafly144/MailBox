@@ -3,7 +3,6 @@ package net.sabafly.mailBox.ui.compose;
 import io.papermc.paper.dialog.Dialog;
 import io.papermc.paper.dialog.DialogResponseView;
 import io.papermc.paper.registry.data.dialog.ActionButton;
-import io.papermc.paper.registry.data.dialog.DialogBase;
 import io.papermc.paper.registry.data.dialog.body.DialogBody;
 import io.papermc.paper.registry.data.dialog.input.DialogInput;
 import io.papermc.paper.registry.data.dialog.input.TextDialogInput;
@@ -271,8 +270,7 @@ public class ComposeDialogScreen extends DialogScreen {
                 }));
 
         Dialog dialog = Dialog.create(factory -> factory.empty()
-                .base(DialogBase.builder(title)
-                        .canCloseWithEscape(true)
+                .base(DialogBuilderHelper.base(title, true)
                         .body(body)
                         .inputs(inputs)
                         .build())

@@ -1,7 +1,6 @@
 package net.sabafly.mailBox.ui.dialog;
 
 import io.papermc.paper.dialog.Dialog;
-import io.papermc.paper.registry.data.dialog.DialogBase;
 import io.papermc.paper.registry.data.dialog.input.DialogInput;
 import io.papermc.paper.registry.data.dialog.input.TextDialogInput;
 import io.papermc.paper.registry.data.dialog.type.DialogType;
@@ -64,8 +63,7 @@ public class TextInputDialogScreen extends DialogScreen {
             inputBuilder.multiline(TextDialogInput.MultilineOptions.create(null, 80));
         }
         Dialog dialog = Dialog.create(factory -> factory.empty()
-                .base(DialogBase.builder(title)
-                        .canCloseWithEscape(false)
+                .base(DialogBuilderHelper.base(title, false)
                         .inputs(List.of(inputBuilder.build()))
                         .build())
                 .type(DialogType.multiAction(

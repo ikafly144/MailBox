@@ -1,7 +1,6 @@
 package net.sabafly.mailBox.ui.compose;
 
 import io.papermc.paper.dialog.Dialog;
-import io.papermc.paper.registry.data.dialog.DialogBase;
 import io.papermc.paper.registry.data.dialog.body.DialogBody;
 import io.papermc.paper.registry.data.dialog.input.DialogInput;
 import io.papermc.paper.registry.data.dialog.input.TextDialogInput;
@@ -113,8 +112,7 @@ public class MessageAttachmentDialogScreen extends DialogScreen {
                                                 }));
 
                 Dialog dialog = Dialog.create(factory -> factory.empty()
-                                .base(DialogBase.builder(miniMessage().deserialize(msg.attachmentAppendMessage))
-                                                .canCloseWithEscape(false)
+                                .base(DialogBuilderHelper.base(miniMessage().deserialize(msg.attachmentAppendMessage), false)
                                                 .body(body)
                                                 .inputs(inputs)
                                                 .build())

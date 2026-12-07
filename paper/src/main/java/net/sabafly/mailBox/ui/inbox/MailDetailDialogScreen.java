@@ -2,7 +2,6 @@ package net.sabafly.mailBox.ui.inbox;
 
 import io.papermc.paper.dialog.Dialog;
 import io.papermc.paper.registry.data.dialog.ActionButton;
-import io.papermc.paper.registry.data.dialog.DialogBase;
 import io.papermc.paper.registry.data.dialog.body.DialogBody;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
@@ -231,8 +230,7 @@ public class MailDetailDialogScreen extends DialogScreen {
                 (_, _) -> navigator.pop());
 
         return Dialog.create(factory -> factory.empty()
-                .base(DialogBase.builder(dialogTitle)
-                        .canCloseWithEscape(true)
+                .base(DialogBuilderHelper.base(dialogTitle, true)
                         .body(body)
                         .build())
                 .type(DialogBuilderHelper.multiActionOrNotice(actions, exitButton, 2)));

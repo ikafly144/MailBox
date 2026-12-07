@@ -49,8 +49,13 @@ public abstract class DialogScreen implements Screen {
             if (error != null) {
                 clicks.invalidate();
                 MailBox.logger().error("Failed to build dialog {}", getClass().getSimpleName(), error);
-                ThreadUtils.runSync(viewer, () -> MailBox.tryMessages()
-                        .ifPresent(m -> viewer.sendMessage(miniMessage().deserialize(m.uiErrorGeneric))));
+                ThreadUtils.runSync(viewer, () -> {
+                    if (navigator.current().orElse(null) == this) {
+                        navigator.closeAll();
+                    }
+                    MailBox.tryMessages()
+                            .ifPresent(m -> viewer.sendMessage(miniMessage().deserialize(m.uiErrorGeneric)));
+                });
                 return;
             }
             ThreadUtils.runSync(viewer, () -> {
@@ -69,5 +74,14 @@ public abstract class DialogScreen implements Screen {
     @Override
     public void close() {
         renderSequence.incrementAndGet();
+    }
+
+    public void dismiss() {
+        close();
+        ThreadUtils.runSync(viewer, () -> {
+            if (viewer.isOnline()) {
+                viewer.closeDialog();
+            }
+        });
     }
 }

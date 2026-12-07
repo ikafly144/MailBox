@@ -1,7 +1,6 @@
 package net.sabafly.mailBox.ui.dialog;
 
 import io.papermc.paper.dialog.Dialog;
-import io.papermc.paper.registry.data.dialog.DialogBase;
 import io.papermc.paper.registry.data.dialog.body.DialogBody;
 import io.papermc.paper.registry.data.dialog.type.DialogType;
 import net.kyori.adventure.text.Component;
@@ -51,8 +50,7 @@ public class ConfirmDialogScreen extends DialogScreen {
         @Override
         protected CompletableFuture<Dialog> buildDialog() {
                 Dialog dialog = Dialog.create(factory -> factory.empty()
-                                .base(DialogBase.builder(title)
-                                                .canCloseWithEscape(false)
+                                .base(DialogBuilderHelper.base(title, false)
                                                 .body(List.of(DialogBody.plainMessage(content, 300)))
                                                 .build())
                                 .type(DialogType.confirmation(

@@ -3,7 +3,6 @@ package net.sabafly.mailBox.ui.inbox;
 import io.papermc.paper.dialog.Dialog;
 import io.papermc.paper.dialog.DialogResponseView;
 import io.papermc.paper.registry.data.dialog.ActionButton;
-import io.papermc.paper.registry.data.dialog.DialogBase;
 import io.papermc.paper.registry.data.dialog.body.DialogBody;
 import io.papermc.paper.registry.data.dialog.input.DialogInput;
 import io.papermc.paper.registry.data.dialog.type.DialogType;
@@ -294,8 +293,7 @@ public class InboxDialogScreen extends DialogScreen {
                 (_, _) -> navigator.closeAll());
 
         return Dialog.create(factory -> factory.empty()
-                .base(DialogBase.builder(title)
-                        .canCloseWithEscape(true)
+                .base(DialogBuilderHelper.base(title, true)
                         .body(body)
                         .inputs(inputs)
                         .build())
@@ -419,8 +417,7 @@ public class InboxDialogScreen extends DialogScreen {
         addPaginationButtons(actions, currentState, page, pageIds, msg);
 
         return Dialog.create(factory -> factory.empty()
-                .base(DialogBase.builder(title)
-                        .canCloseWithEscape(true)
+                .base(DialogBuilderHelper.base(title, true)
                         .body(body)
                         .inputs(inputs)
                         .build())

@@ -2,7 +2,6 @@ package net.sabafly.mailBox.ui.inbox;
 
 import io.papermc.paper.dialog.Dialog;
 import io.papermc.paper.registry.data.dialog.ActionButton;
-import io.papermc.paper.registry.data.dialog.DialogBase;
 import io.papermc.paper.registry.data.dialog.body.DialogBody;
 import io.papermc.paper.registry.data.dialog.input.DialogInput;
 import net.kyori.adventure.key.Key;
@@ -180,8 +179,7 @@ public class AdminMailMetadataDialogScreen extends DialogScreen {
                 (_, _) -> navigator.pop());
 
         return Dialog.create(factory -> factory.empty()
-                .base(DialogBase.builder(miniMessage().deserialize(msg.adminMetadataTitle))
-                        .canCloseWithEscape(true)
+                .base(DialogBuilderHelper.base(miniMessage().deserialize(msg.adminMetadataTitle), true)
                         .body(body)
                         .inputs(inputs)
                         .build())

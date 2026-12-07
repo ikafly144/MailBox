@@ -1,6 +1,7 @@
 package net.sabafly.mailBox.ui.core;
 
 import net.kyori.adventure.text.event.ClickEvent;
+import net.sabafly.mailBox.ui.dialog.DialogScreen;
 import net.sabafly.mailBox.ui.inventory.InventoryScreen;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.InventoryView;
@@ -121,5 +122,57 @@ class ScreenNavigatorTest {
         navigator.activateDialogClicks(seventh);
         navigator.clearWithoutClosing();
         assertTrue(seventh.isInvalidated());
+    }
+
+    @Test
+    void dialogDismissesOnlyWhenExitingStackWithoutNextScreen() {
+        Player player = Mockito.mock(Player.class);
+        ScreenNavigator navigator = new ScreenNavigator(player);
+
+        DialogScreen root = Mockito.mock(DialogScreen.class);
+        DialogScreen child = Mockito.mock(DialogScreen.class);
+        DialogScreen grandchild = Mockito.mock(DialogScreen.class);
+        DialogScreen replacement = Mockito.mock(DialogScreen.class);
+        DialogScreen newRoot = Mockito.mock(DialogScreen.class);
+
+        // Pop to parent: child only closes, never dismisses
+        navigator.openRoot(root);
+        navigator.push(child);
+        assertTrue(navigator.pop());
+        verify(child).close();
+        verify(child, never()).dismiss();
+        verify(root).refresh();
+
+        // Replace: old top only closes, never dismisses
+        navigator.replace(replacement);
+        verify(root).close();
+        verify(root, never()).dismiss();
+
+        // openRoot over active dialog: old top only closes, never dismisses
+        navigator.openRoot(newRoot);
+        verify(replacement).close();
+        verify(replacement, never()).dismiss();
+
+        // closeAll: top dismisses, lower screens only close
+        DialogScreen nested = Mockito.mock(DialogScreen.class);
+        navigator.push(nested);
+        navigator.closeAll();
+        verify(nested).dismiss();
+        verify(newRoot).close();
+        verify(newRoot, never()).dismiss();
+
+        // pop(2) emptying the stack: top dismisses, lower screen only closes
+        navigator.openRoot(root);
+        navigator.push(grandchild);
+        assertTrue(navigator.pop(2));
+        verify(grandchild).dismiss();
+        verify(root, times(2)).close();
+        verify(root, never()).dismiss();
+
+        // Single pop emptying the stack: dismisses
+        DialogScreen solo = Mockito.mock(DialogScreen.class);
+        navigator.push(solo);
+        assertTrue(navigator.pop());
+        verify(solo).dismiss();
     }
 }

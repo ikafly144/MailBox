@@ -2,7 +2,6 @@ package net.sabafly.mailBox.ui.inbox;
 
 import io.papermc.paper.dialog.Dialog;
 import io.papermc.paper.registry.data.dialog.ActionButton;
-import io.papermc.paper.registry.data.dialog.DialogBase;
 import io.papermc.paper.registry.data.dialog.body.DialogBody;
 import io.papermc.paper.registry.data.dialog.input.DialogInput;
 import io.papermc.paper.registry.data.dialog.input.TextDialogInput;
@@ -104,8 +103,7 @@ public class AdminEditMailDialogScreen extends DialogScreen {
                 (_, _) -> navigator.pop());
 
         return CompletableFuture.completedFuture(Dialog.create(factory -> factory.empty()
-                .base(DialogBase.builder(miniMessage().deserialize(msg.adminEditMailTitle))
-                        .canCloseWithEscape(true)
+                .base(DialogBuilderHelper.base(miniMessage().deserialize(msg.adminEditMailTitle), true)
                         .body(body)
                         .inputs(inputs)
                         .build())
