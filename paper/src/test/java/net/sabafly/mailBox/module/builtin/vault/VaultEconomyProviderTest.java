@@ -42,7 +42,8 @@ class VaultEconomyProviderTest {
                 .thenReturn(new EconomyResponse(new BigDecimal("12.50"), new BigDecimal("12.50"), EconomyResponse.ResponseType.SUCCESS, ""));
 
         var provider = new VaultEconomyProvider(economy, "MailBox");
-        assertEquals("vault", provider.namespace());
+        assertEquals("vault2", provider.namespace());
+        assertEquals(10, provider.priority());
         assertTrue(provider.isAvailable());
         assertEquals("coins", provider.defaultCurrency());
         assertEquals(Set.of("coins"), provider.currencies());
@@ -115,7 +116,7 @@ class VaultEconomyProviderTest {
         Set<String> keys = provider.currencies();
         assertEquals(4, keys.size(), "Colliding currencies must map to distinct keys");
         for (String key : keys) {
-            assertDoesNotThrow(() -> new CurrencyId("vault", key));
+            assertDoesNotThrow(() -> new CurrencyId("vault2", key));
         }
 
         String defKey = provider.defaultCurrency();

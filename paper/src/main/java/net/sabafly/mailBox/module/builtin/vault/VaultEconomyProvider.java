@@ -35,11 +35,11 @@ import java.util.Set;
 
 /**
  * {@link EconomyProvider} backed by VaultUnlocked's {@link Economy} (vault2)
- * service under the {@code vault} namespace.
+ * service under the {@code vault2} namespace.
  * <p>
  * When the underlying economy plugin advertises
  * {@link Economy#hasMultiCurrencySupport()}, all reported currencies are
- * exposed as {@code vault:<currency>}. Otherwise, only the default currency is
+ * exposed as {@code vault2:<currency>}. Otherwise, only the default currency is
  * exposed.
  * <p>
  * Raw Vault currency names are mapped to stable, {@link CurrencyId}-compliant
@@ -53,7 +53,7 @@ public final class VaultEconomyProvider implements EconomyProvider {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(VaultEconomyProvider.class);
 
-    public static final String NAMESPACE = "vault";
+    public static final String NAMESPACE = "vault2";
     public static final String FALLBACK_DEFAULT_CURRENCY = "default";
     private static final int MAX_KEY_LENGTH = 64;
     private static final int HASH_HEX_LENGTH = 8;
@@ -85,7 +85,7 @@ public final class VaultEconomyProvider implements EconomyProvider {
 
     @Override
     public int priority() {
-        return 0;
+        return 10;
     }
 
     @Override

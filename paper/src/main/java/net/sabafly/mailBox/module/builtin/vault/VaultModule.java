@@ -14,13 +14,16 @@ import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
 /**
- * Built-in module that bridges VaultUnlocked's {@code vault2} {@link net.milkbowl.vault2.economy.Economy}
- * service—or legacy Vault's {@link Economy} when Vault2 is unavailable—into
- * {@link ModuleExtensions} as an {@link EconomyProvider}.
+ * Built-in module that bridges VaultUnlocked's {@code vault2}
+ * {@link net.milkbowl.vault2.economy.Economy} service (namespace {@code vault2},
+ * priority 10) and legacy Vault's {@link Economy} service (namespace
+ * {@code vault}, priority 0) into {@link ModuleExtensions}. When both services
+ * are available, both providers are registered simultaneously.
  */
 @NullMarked
 public final class VaultModule implements MailBoxModule {
@@ -31,7 +34,7 @@ public final class VaultModule implements MailBoxModule {
     private final ModuleExtensions extensions;
     private final Object stateLock = new Object();
     private boolean active;
-    private @Nullable ExtensionRegistration economyRegistration;
+    private final List<ExtensionRegistration> economyRegistrations = new ArrayList<>();
 
     public VaultModule(MailBox plugin, ModuleExtensions extensions) {
         this.plugin = Objects.requireNonNull(plugin, "plugin");
@@ -40,7 +43,7 @@ public final class VaultModule implements MailBoxModule {
 
     public static ModuleDescriptor descriptor(String version, List<String> authors) {
         return ModuleDescriptor.builder(ID, "Vault Integration", version)
-                .description("Provides economy support via VaultUnlocked (vault2) with legacy Vault fallback")
+                .description("Provides economy support via VaultUnlocked (vault2) and legacy Vault (vault)")
                 .authors(authors)
                 .platforms(List.of("paper"))
                 .build();
@@ -58,11 +61,16 @@ public final class VaultModule implements MailBoxModule {
                     return;
                 }
             }
-            EconomyProvider provider = resolveVault2Provider(context, currencyMappingFile);
-            if (provider == null) {
-                provider = resolveLegacyVaultProvider(context);
+            List<EconomyProvider> providers = new ArrayList<>(2);
+            EconomyProvider vault2Provider = resolveVault2Provider(context, currencyMappingFile);
+            if (vault2Provider != null) {
+                providers.add(vault2Provider);
             }
-            if (provider == null) {
+            EconomyProvider legacyVaultProvider = resolveLegacyVaultProvider(context);
+            if (legacyVaultProvider != null) {
+                providers.add(legacyVaultProvider);
+            }
+            if (providers.isEmpty()) {
                 if (plugin.getServer().getPluginManager().getPlugin("Vault") != null) {
                     context.logger().warn("Vault plugin detected, but no Economy provider is registered.");
                 }
@@ -73,7 +81,9 @@ public final class VaultModule implements MailBoxModule {
                     return;
                 }
                 unregisterActiveExtensionsLocked();
-                economyRegistration = extensions.registerEconomyProvider(provider);
+                for (EconomyProvider provider : providers) {
+                    economyRegistrations.add(extensions.registerEconomyProvider(provider));
+                }
             }
         });
     }
@@ -86,7 +96,7 @@ public final class VaultModule implements MailBoxModule {
                 return null;
             }
             net.milkbowl.vault2.economy.Economy economy = registration.getProvider();
-            context.logger().info("VaultUnlocked (vault2) Economy provider '{}' found! Enabling support.",
+            context.logger().info("VaultUnlocked (vault2) Economy provider '{}' found! Registering under 'vault2'.",
                     economy.getName());
             return new VaultEconomyProvider(economy, plugin.getName(), currencyMappingFile);
         } catch (NoClassDefFoundError e) {
@@ -94,6 +104,7 @@ public final class VaultModule implements MailBoxModule {
         }
     }
 
+    @SuppressWarnings("deprecation")
     private @Nullable EconomyProvider resolveLegacyVaultProvider(ModuleContext context) {
         try {
             RegisteredServiceProvider<Economy> registration =
@@ -102,7 +113,7 @@ public final class VaultModule implements MailBoxModule {
                 return null;
             }
             Economy economy = registration.getProvider();
-            context.logger().info("Legacy Vault Economy provider '{}' found (vault2 unavailable)! Enabling fallback support.",
+            context.logger().info("Legacy Vault Economy provider '{}' found! Registering under 'vault'.",
                     economy.getName());
             return new LegacyVaultEconomyProvider(economy);
         } catch (NoClassDefFoundError e) {
@@ -119,9 +130,9 @@ public final class VaultModule implements MailBoxModule {
     }
 
     private void unregisterActiveExtensionsLocked() {
-        if (economyRegistration != null) {
-            economyRegistration.unregister();
-            economyRegistration = null;
+        for (ExtensionRegistration reg : economyRegistrations) {
+            reg.unregister();
         }
+        economyRegistrations.clear();
     }
 }

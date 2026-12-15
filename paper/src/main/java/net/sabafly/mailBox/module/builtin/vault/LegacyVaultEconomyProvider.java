@@ -14,12 +14,13 @@ import java.util.Set;
 /**
  * Fallback {@link EconomyProvider} backed by legacy Vault's
  * {@link Economy} ({@code net.milkbowl.vault.economy.Economy}) service under
- * the {@code vault} namespace when VaultUnlocked (vault2) is not available.
+ * the {@code vault} namespace (can be registered alongside VaultUnlocked's {@code vault2} provider).
  */
+@SuppressWarnings("deprecation")
 @NullMarked
 public final class LegacyVaultEconomyProvider implements EconomyProvider {
 
-    public static final String NAMESPACE = VaultEconomyProvider.NAMESPACE;
+    public static final String NAMESPACE = "vault";
     public static final String DEFAULT_CURRENCY = VaultEconomyProvider.FALLBACK_DEFAULT_CURRENCY;
 
     private final Economy economy;

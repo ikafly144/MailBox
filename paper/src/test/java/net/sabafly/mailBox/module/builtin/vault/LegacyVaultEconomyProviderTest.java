@@ -2,16 +2,21 @@ package net.sabafly.mailBox.module.builtin.vault;
 
 import net.milkbowl.vault.economy.Economy;
 import net.milkbowl.vault.economy.EconomyResponse;
+import net.sabafly.mailBox.module.extension.ModuleExtensions;
+import net.sabafly.mailBox.module.extension.ResolvedCurrency;
+import net.sabafly.mailbox.api.attachment.CurrencyId;
 import org.bukkit.entity.Player;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
 import java.math.BigDecimal;
+import java.util.List;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+@SuppressWarnings("deprecation")
 class LegacyVaultEconomyProviderTest {
 
     @Test
@@ -35,6 +40,7 @@ class LegacyVaultEconomyProviderTest {
 
         var provider = new LegacyVaultEconomyProvider(economy);
         assertEquals("vault", provider.namespace());
+        assertEquals(0, provider.priority());
         assertTrue(provider.isAvailable());
         assertEquals("default", provider.defaultCurrency());
         assertEquals(Set.of("default"), provider.currencies());
@@ -72,5 +78,38 @@ class LegacyVaultEconomyProviderTest {
         assertEquals(huge.toPlainString(), provider.format(huge, "default"));
 
         verifyNoInteractions(economy);
+    }
+
+    @Test
+    void coexistsWithVault2ProviderWithVault2AsPrimary() {
+        net.milkbowl.vault2.economy.Economy vault2 = Mockito.mock(net.milkbowl.vault2.economy.Economy.class);
+        when(vault2.isEnabled()).thenReturn(true);
+        when(vault2.hasMultiCurrencySupport()).thenReturn(true);
+        when(vault2.getDefaultCurrency("MailBox")).thenReturn("Gold");
+        when(vault2.currencies()).thenReturn(List.of("Gold", "Gems"));
+
+        Economy legacy = Mockito.mock(Economy.class);
+        when(legacy.isEnabled()).thenReturn(true);
+
+        var vault2Provider = new VaultEconomyProvider(vault2, "MailBox");
+        var legacyProvider = new LegacyVaultEconomyProvider(legacy);
+
+        ModuleExtensions extensions = new ModuleExtensions();
+        extensions.registerEconomyProvider(legacyProvider);
+        extensions.registerEconomyProvider(vault2Provider);
+
+        // Vault2 has higher priority and becomes primary
+        assertSame(vault2Provider, extensions.primaryEconomy());
+        assertEquals(CurrencyId.parse("vault2:gold"), extensions.resolveCurrency(null).orElseThrow().id());
+
+        // Both vault2:* and vault:default are independently resolvable and listed
+        assertSame(vault2Provider, extensions.resolveCurrency(CurrencyId.parse("vault2:gems")).orElseThrow().provider());
+        assertSame(legacyProvider, extensions.resolveCurrency(CurrencyId.parse("vault:default")).orElseThrow().provider());
+
+        List<CurrencyId> all = extensions.availableCurrencies().stream().map(ResolvedCurrency::id).toList();
+        assertEquals(List.of(
+                CurrencyId.parse("vault2:gold"),
+                CurrencyId.parse("vault2:gems"),
+                CurrencyId.parse("vault:default")), all);
     }
 }
