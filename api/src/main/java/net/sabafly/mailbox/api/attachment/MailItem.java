@@ -31,12 +31,24 @@ public record MailItem(CompoundBinaryTag nbt) {
     public static final String KEY_COUNT = "count";
     public static final String KEY_DATA_VERSION = "DataVersion";
 
+    /**
+     * Maximum uncompressed NBT size in bytes accepted when constructing,
+     * encoding, or decoding a {@link MailItem}, aligned with Adventure's
+     * default {@link BinaryTagIO#reader()} limit.
+     */
+    public static final long MAX_UNCOMPRESSED_BYTES = 131_082L;
+
     public MailItem {
         Objects.requireNonNull(nbt, "nbt");
+        validateReadable(nbt);
     }
 
     /**
      * Wraps an existing NBT compound as a {@link MailItem}.
+     *
+     * @throws IllegalArgumentException if the NBT exceeds Adventure's
+     *                                  {@link #MAX_UNCOMPRESSED_BYTES} read
+     *                                  limit or maximum nesting depth
      */
     public static MailItem of(CompoundBinaryTag nbt) {
         return new MailItem(nbt);
@@ -49,8 +61,9 @@ public record MailItem(CompoundBinaryTag nbt) {
      *
      * @param bytes GZIP-compressed NBT bytes
      * @return decoded {@link MailItem}
-     * @throws IllegalArgumentException if {@code bytes} is empty or not valid
-     *                                  GZIP-compressed NBT
+     * @throws IllegalArgumentException if {@code bytes} is empty, not valid
+     *                                  GZIP-compressed NBT, or exceeds
+     *                                  {@link #MAX_UNCOMPRESSED_BYTES}
      */
     public static MailItem fromGzipBytes(byte[] bytes) {
         Objects.requireNonNull(bytes, "bytes");
@@ -58,7 +71,7 @@ public record MailItem(CompoundBinaryTag nbt) {
             throw new IllegalArgumentException("Item NBT bytes must not be empty");
         }
         try (ByteArrayInputStream in = new ByteArrayInputStream(bytes)) {
-            CompoundBinaryTag tag = BinaryTagIO.reader().read(in, BinaryTagIO.Compression.GZIP);
+            CompoundBinaryTag tag = BinaryTagIO.reader(MAX_UNCOMPRESSED_BYTES).read(in, BinaryTagIO.Compression.GZIP);
             return new MailItem(tag);
         } catch (IOException e) {
             throw new IllegalArgumentException("Failed to decode GZIP NBT bytes into MailItem", e);
@@ -69,13 +82,34 @@ public record MailItem(CompoundBinaryTag nbt) {
      * Encodes this item's NBT compound as GZIP-compressed NBT bytes.
      *
      * @return GZIP-compressed NBT bytes
+     * @throws IllegalArgumentException if the NBT exceeds
+     *                                  {@link #MAX_UNCOMPRESSED_BYTES}
      */
     public byte[] toGzipBytes() {
+        validateReadable(nbt);
         try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             BinaryTagIO.writer().write(nbt, out, BinaryTagIO.Compression.GZIP);
             return out.toByteArray();
         } catch (IOException e) {
             throw new UncheckedIOException("Failed to encode MailItem to GZIP NBT bytes", e);
+        }
+    }
+
+    private static void validateReadable(CompoundBinaryTag tag) {
+        BoundedByteArrayOutputStream out = new BoundedByteArrayOutputStream(MAX_UNCOMPRESSED_BYTES);
+        try {
+            BinaryTagIO.writer().write(tag, out, BinaryTagIO.Compression.NONE);
+        } catch (SizeLimitExceededException e) {
+            throw new IllegalArgumentException(
+                    "Item NBT exceeds maximum uncompressed size of " + MAX_UNCOMPRESSED_BYTES + " bytes", e);
+        } catch (IOException e) {
+            throw new UncheckedIOException("Failed to measure MailItem NBT size", e);
+        }
+        try (ByteArrayInputStream in = new ByteArrayInputStream(out.toByteArray())) {
+            BinaryTagIO.reader(MAX_UNCOMPRESSED_BYTES).read(in, BinaryTagIO.Compression.NONE);
+        } catch (IOException e) {
+            throw new IllegalArgumentException(
+                    "Item NBT exceeds Adventure reader limits (" + MAX_UNCOMPRESSED_BYTES + " bytes)", e);
         }
     }
 
@@ -115,5 +149,33 @@ public record MailItem(CompoundBinaryTag nbt) {
             return OptionalInt.of(nbt.getInt(KEY_DATA_VERSION));
         }
         return OptionalInt.empty();
+    }
+
+    private static final class BoundedByteArrayOutputStream extends ByteArrayOutputStream {
+        private final long maxBytes;
+
+        BoundedByteArrayOutputStream(long maxBytes) {
+            this.maxBytes = maxBytes;
+        }
+
+        @Override
+        public void write(int b) {
+            if (count + 1L > maxBytes) {
+                throw new SizeLimitExceededException();
+            }
+            super.write(b);
+        }
+
+        @Override
+        public void write(byte[] b, int off, int len) {
+            Objects.checkFromIndexSize(off, len, b.length);
+            if (count + (long) len > maxBytes) {
+                throw new SizeLimitExceededException();
+            }
+            super.write(b, off, len);
+        }
+    }
+
+    private static final class SizeLimitExceededException extends RuntimeException {
     }
 }

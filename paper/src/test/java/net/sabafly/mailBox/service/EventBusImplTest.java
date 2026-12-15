@@ -8,6 +8,11 @@ import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -119,5 +124,46 @@ class EventBusImplTest {
         bus.post(new TestEvent());
 
         assertEquals(1, reached.get());
+    }
+
+    @Test
+    void concurrentSubscribeDoesNotDropExistingListenersDuringPost() throws Exception {
+        EventBusImpl bus = new EventBusImpl();
+        AtomicBoolean missed = new AtomicBoolean(false);
+        bus.subscribe(TestCancellableEvent.class, EventPriority.LOW, event -> event.setCancelled(true));
+
+        int iterations = 1_000;
+        CountDownLatch start = new CountDownLatch(1);
+        try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+            Future<?> writer = pool.submit(() -> {
+                awaitQuietly(start);
+                for (int i = 0; i < iterations; i++) {
+                    EventSubscription sub = bus.subscribe(TestCancellableEvent.class, _ -> {});
+                    sub.unsubscribe();
+                }
+            });
+            Future<?> poster = pool.submit(() -> {
+                awaitQuietly(start);
+                for (int i = 0; i < iterations; i++) {
+                    TestCancellableEvent event = bus.post(new TestCancellableEvent());
+                    if (!event.isCancelled()) {
+                        missed.set(true);
+                    }
+                }
+            });
+            start.countDown();
+            writer.get();
+            poster.get();
+        }
+        assertFalse(missed.get(), "Existing cancellable listener must never be skipped during concurrent subscribe/unsubscribe");
+    }
+
+    private static void awaitQuietly(CountDownLatch latch) {
+        try {
+            latch.await();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new RuntimeException(e);
+        }
     }
 }

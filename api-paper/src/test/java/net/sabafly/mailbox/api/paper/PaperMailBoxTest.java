@@ -47,6 +47,7 @@ class PaperMailBoxTest {
 
         Plugin plugin = mock(Plugin.class);
         when(plugin.getName()).thenReturn("ShopPlugin");
+        when(plugin.namespace()).thenReturn("shop");
 
         UUID mailId = UUID.randomUUID();
         UUID attId = UUID.randomUUID();
@@ -55,10 +56,10 @@ class PaperMailBoxTest {
         verify(users).getOrCreatePlayer(playerId, "Steve");
 
         paper.registerPluginUser(plugin, "bank", "skin1");
-        verify(users).registerPluginUser("ShopPlugin", "bank", "skin1");
+        verify(users).registerPluginUser("shop", "bank", "skin1");
 
         paper.findPluginUser(plugin, "bank");
-        verify(users).findPluginUser("ShopPlugin", "bank");
+        verify(users).findPluginUser("shop", "bank");
 
         paper.claimAttachment(player, mailId, attId);
         verify(mails).claimAttachment(playerId, mailId, attId);

@@ -61,6 +61,9 @@ public class UserServiceImpl implements UserService {
         }
         return executor.supplyAsync(() -> {
             OfflinePlayer offlinePlayer = Bukkit.getOfflinePlayer(playerId);
+            if (!offlinePlayer.hasPlayedBefore() && !offlinePlayer.isOnline()) {
+                throw MailException.userNotFound("Player has never joined this server: " + playerId);
+            }
             Key key = Key.key("minecraft", MailUser.sanitizeName(playerName));
             PlayerMailUser mailUser = new PlayerMailUser(offlinePlayer, key);
             return database.getOrCreateUser(mailUser);

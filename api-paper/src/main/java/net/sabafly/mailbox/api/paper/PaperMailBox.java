@@ -58,12 +58,12 @@ public final class PaperMailBox {
 
     public CompletableFuture<PluginUser> registerPluginUser(Plugin plugin, String name, @Nullable String skinId) {
         Objects.requireNonNull(plugin, "plugin");
-        return api.users().registerPluginUser(plugin.getName(), name, skinId);
+        return api.users().registerPluginUser(plugin.namespace(), name, skinId);
     }
 
     public CompletableFuture<Optional<PluginUser>> findPluginUser(Plugin plugin, String name) {
         Objects.requireNonNull(plugin, "plugin");
-        return api.users().findPluginUser(plugin.getName(), name);
+        return api.users().findPluginUser(plugin.namespace(), name);
     }
 
     public Attachment.Builder<ItemContent> itemAttachment(ItemStack item) {

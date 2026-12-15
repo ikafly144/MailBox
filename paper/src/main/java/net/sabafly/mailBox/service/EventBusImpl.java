@@ -10,11 +10,10 @@ import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
@@ -26,8 +25,12 @@ import java.util.function.Consumer;
 public final class EventBusImpl implements EventBus {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(EventBusImpl.class);
+    private static final Comparator<RegisteredListener<?>> LISTENER_ORDER = Comparator
+            .comparingInt((RegisteredListener<?> l) -> l.priority.ordinal())
+            .thenComparingLong(l -> l.order);
 
-    private final Map<Class<?>, CopyOnWriteArrayList<RegisteredListener<?>>> listenersByType = new ConcurrentHashMap<>();
+    private final Object lock = new Object();
+    private final Map<Class<?>, List<RegisteredListener<?>>> listenersByType = new HashMap<>();
     private final AtomicLong registrationSequence = new AtomicLong();
 
     @Override
@@ -41,18 +44,12 @@ public final class EventBusImpl implements EventBus {
 
         RegisteredListener<E> entry = new RegisteredListener<>(
                 eventType, priority, registrationSequence.incrementAndGet(), listener);
-        CopyOnWriteArrayList<RegisteredListener<?>> list = listenersByType.computeIfAbsent(
-                eventType, _ -> new CopyOnWriteArrayList<>());
-        synchronized (list) {
-            List<RegisteredListener<?>> updated = new ArrayList<>(list);
-            updated.add(entry);
-            updated.sort(Comparator
-                    .comparingInt((RegisteredListener<?> l) -> l.priority.ordinal())
-                    .thenComparingLong(l -> l.order));
-            list.clear();
-            list.addAll(updated);
+        synchronized (lock) {
+            List<RegisteredListener<?>> list = listenersByType.computeIfAbsent(eventType, _ -> new ArrayList<>());
+            list.add(entry);
+            list.sort(LISTENER_ORDER);
         }
-        return new SubscriptionImpl(list, entry);
+        return new SubscriptionImpl(entry);
     }
 
     @Override
@@ -76,33 +73,46 @@ public final class EventBusImpl implements EventBus {
     }
 
     private List<RegisteredListener<?>> collectMatchingListeners(Class<?> eventClass) {
-        List<RegisteredListener<?>> direct = listenersByType.get(eventClass);
-        // Fast path: only exact class listeners registered
-        List<RegisteredListener<?>> all = null;
-        for (Map.Entry<Class<?>, CopyOnWriteArrayList<RegisteredListener<?>>> entry : listenersByType.entrySet()) {
-            Class<?> registeredType = entry.getKey();
-            if (registeredType == eventClass) {
-                continue;
-            }
-            if (registeredType.isAssignableFrom(eventClass) && !entry.getValue().isEmpty()) {
-                if (all == null) {
-                    all = new ArrayList<>(direct != null ? direct : List.of());
+        synchronized (lock) {
+            List<RegisteredListener<?>> direct = listenersByType.get(eventClass);
+            List<RegisteredListener<?>> all = null;
+            for (Map.Entry<Class<?>, List<RegisteredListener<?>>> entry : listenersByType.entrySet()) {
+                Class<?> registeredType = entry.getKey();
+                if (registeredType == eventClass) {
+                    continue;
                 }
-                all.addAll(entry.getValue());
+                if (registeredType.isAssignableFrom(eventClass) && !entry.getValue().isEmpty()) {
+                    if (all == null) {
+                        all = new ArrayList<>(direct != null ? direct : List.of());
+                    }
+                    all.addAll(entry.getValue());
+                }
             }
+            if (all == null) {
+                return direct != null ? List.copyOf(direct) : List.of();
+            }
+            all.sort(LISTENER_ORDER);
+            return all;
         }
-        if (all == null) {
-            return direct != null ? direct : List.of();
-        }
-        all.sort(Comparator
-                .comparingInt((RegisteredListener<?> l) -> l.priority.ordinal())
-                .thenComparingLong(l -> l.order));
-        return all;
     }
 
     public void clear() {
-        listenersByType.values().forEach(list -> list.forEach(l -> l.active.set(false)));
-        listenersByType.clear();
+        synchronized (lock) {
+            listenersByType.values().forEach(list -> list.forEach(l -> l.active.set(false)));
+            listenersByType.clear();
+        }
+    }
+
+    private void removeEntry(RegisteredListener<?> entry) {
+        synchronized (lock) {
+            List<RegisteredListener<?>> list = listenersByType.get(entry.eventType);
+            if (list != null) {
+                list.remove(entry);
+                if (list.isEmpty()) {
+                    listenersByType.remove(entry.eventType);
+                }
+            }
+        }
     }
 
     private static final class RegisteredListener<E extends MailBoxEvent> {
@@ -120,21 +130,17 @@ public final class EventBusImpl implements EventBus {
         }
     }
 
-    private static final class SubscriptionImpl implements EventSubscription {
-        private final CopyOnWriteArrayList<RegisteredListener<?>> list;
+    private final class SubscriptionImpl implements EventSubscription {
         private final RegisteredListener<?> entry;
 
-        SubscriptionImpl(CopyOnWriteArrayList<RegisteredListener<?>> list, RegisteredListener<?> entry) {
-            this.list = list;
+        SubscriptionImpl(RegisteredListener<?> entry) {
             this.entry = entry;
         }
 
         @Override
         public void unsubscribe() {
             if (entry.active.compareAndSet(true, false)) {
-                synchronized (list) {
-                    list.remove(entry);
-                }
+                removeEntry(entry);
             }
         }
 

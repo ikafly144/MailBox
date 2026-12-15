@@ -54,4 +54,31 @@ class MailItemTest {
         assertThrows(IllegalArgumentException.class, () -> MailItem.fromGzipBytes(new byte[0]));
         assertThrows(IllegalArgumentException.class, () -> MailItem.fromGzipBytes(new byte[] { 1, 2, 3, 4 }));
     }
+
+    @Test
+    void enforcesUncompressedSizeLimitConsistentlyAcrossConstructionAndRoundTrip() {
+        CompoundBinaryTag oversizedBytes = CompoundBinaryTag.builder()
+                .putString(MailItem.KEY_ID, "minecraft:paper")
+                .putByteArray("payload", new byte[200_000])
+                .build();
+        assertThrows(IllegalArgumentException.class, () -> MailItem.of(oversizedBytes));
+
+        // Strings count 2 bytes per UTF-16 char in Adventure's TrackingDataInput
+        String chunk = "a".repeat(30_000);
+        CompoundBinaryTag oversizedStrings = CompoundBinaryTag.builder()
+                .putString(MailItem.KEY_ID, "minecraft:paper")
+                .putString("s1", chunk)
+                .putString("s2", chunk)
+                .putString("s3", chunk)
+                .build();
+        assertThrows(IllegalArgumentException.class, () -> MailItem.of(oversizedStrings));
+
+        CompoundBinaryTag nearLimit = CompoundBinaryTag.builder()
+                .putString(MailItem.KEY_ID, "minecraft:paper")
+                .putByteArray("payload", new byte[120_000])
+                .build();
+        MailItem item = MailItem.of(nearLimit);
+        MailItem restored = MailItem.fromGzipBytes(item.toGzipBytes());
+        assertEquals(item, restored);
+    }
 }
