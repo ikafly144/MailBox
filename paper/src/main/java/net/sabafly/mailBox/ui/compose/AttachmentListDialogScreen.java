@@ -8,6 +8,11 @@ import net.kyori.adventure.text.JoinConfiguration;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.sabafly.mailBox.MailBox;
+import net.sabafly.mailBox.module.extension.ResolvedCurrency;
+import net.sabafly.mailBox.module.extension.ModuleExtensions;
+import net.sabafly.mailBox.mail.attachments.CurrencyAttachment;
+import java.util.regex.Matcher;
+import java.math.BigDecimal;
 import net.sabafly.mailBox.module.extension.AttachmentUiContributor;
 import net.sabafly.mailBox.configuration.Config;
 import net.sabafly.mailBox.configuration.Messages;
@@ -185,7 +190,52 @@ public class AttachmentListDialogScreen extends DialogScreen {
                     }));
         }
 
-        AttachmentUiContributor.Context contributorContext = new AttachmentUiContributor.Context() {
+        if (!codMode && viewer.hasPermission("mailbox.attachment.vault")) {
+            List<ResolvedCurrency> currencies = MailBox.tryExtensions()
+                    .map(ModuleExtensions::availableCurrencies)
+                    .orElse(List.of());
+            for (ResolvedCurrency resolvedCurrency : currencies) {
+                String labelName = resolvedCurrency.currencyNamePlural();
+                if (labelName.isBlank()) {
+                    labelName = resolvedCurrency.id().asString();
+                } else if (currencies.size() > 1) {
+                    labelName = labelName + " (" + resolvedCurrency.id().asString() + ")";
+                }
+                Component title = miniMessage().deserialize(
+                        msg.attachmentAppendVault
+                                .replaceAll("\\{currency}", Matcher.quoteReplacement(labelName)));
+                actions.add(DialogBuilderHelper.button(
+                        title,
+                        BUTTON_WIDTH,
+                        (_, _) -> {
+                            if (!canAddMore(cfg)) {
+                                errorBanner = miniMessage().deserialize(msg.composeAttachmentLimitError);
+                                refresh();
+                                return;
+                            }
+                            navigator.push(new TextInputDialogScreen(
+                                    viewer,
+                                    navigator,
+                                    title,
+                                    raw -> {
+                                        try {
+                                            BigDecimal amount = new BigDecimal(raw.trim());
+                                            if (amount.compareTo(BigDecimal.ZERO) <= 0) {
+                                                errorBanner = miniMessage().deserialize(msg.composeInvalidVaultAmount);
+                                                refresh();
+                                                return;
+                                            }
+                                            addAttachment(CurrencyAttachment.createNew(amount, resolvedCurrency.id()), cfg);
+                                        } catch (NumberFormatException e) {
+                                            errorBanner = miniMessage().deserialize(msg.composeInvalidVaultAmount);
+                                            refresh();
+                                        }
+                                    }));
+                        }));
+            }
+        }
+
+                AttachmentUiContributor.Context contributorContext = new AttachmentUiContributor.Context() {
             @Override
             public Player viewer() {
                 return viewer;

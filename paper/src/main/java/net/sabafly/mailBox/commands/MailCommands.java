@@ -25,6 +25,9 @@ import net.sabafly.mailbox.api.module.ModuleDescriptor;
 import net.sabafly.mailbox.api.module.ModuleState;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.sabafly.mailBox.MailBox;
+import net.sabafly.mailbox.api.attachment.CurrencyId;
+import net.sabafly.mailBox.module.extension.ResolvedCurrency;
+import java.math.BigDecimal;
 import net.sabafly.mailBox.module.extension.AttachmentCommandContributor;
 import net.sabafly.mailbox.api.attachment.AttachmentFactory;
 import net.sabafly.mailBox.commands.arguments.DurationArgumentType;
@@ -578,7 +581,35 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                                                         Component.class);
                                                                                         return factory.message(message);
                                                                                 })));
-                AttachmentCommandContributor.CommandSupport support = new AttachmentCommandContributor.CommandSupport() {
+                typeNode.then(Commands.literal("money")
+                                .requires(ctx -> ctx.getSender().hasPermission("mailbox.attachment.vault"))
+                                .requires(_ -> EconomyUtils.isAvailable())
+                                .then(attachmentIcon(
+                                                Commands.argument("amount", StringArgumentType.word())
+                                                                .then(attachmentIcon(
+                                                                                Commands.argument("currency", StringArgumentType.string())
+                                                                                                .suggests((_, builder) -> {
+                                                                                                        String remaining = builder.getRemainingLowerCase();
+                                                                                                        MailBox.tryExtensions().ifPresent(ext -> {
+                                                                                                                for (ResolvedCurrency resolved : ext.availableCurrencies()) {
+                                                                                                                        String key = resolved.id().asString();
+                                                                                                                        if (key.startsWith(remaining)) {
+                                                                                                                                builder.suggest(key);
+                                                                                                                        }
+                                                                                                                }
+                                                                                                        });
+                                                                                                        return builder.buildFuture();
+                                                                                                }),
+                                                                                c -> {
+                                                                                        BigDecimal amount = parsePositiveAmount(c.getArgument("amount", String.class));
+                                                                                        CurrencyId currencyId = CurrencyId.parse(c.getArgument("currency", String.class));
+                                                                                        return factory.currency(amount, currencyId);
+                                                                                })),
+                                                c -> {
+                                                        BigDecimal amount = parsePositiveAmount(c.getArgument("amount", String.class));
+                                                        return factory.currency(amount);
+                                                })));
+                                AttachmentCommandContributor.CommandSupport support = new AttachmentCommandContributor.CommandSupport() {
                         @Override
                         public AttachmentFactory attachmentFactory() {
                                 return factory;
@@ -604,6 +635,19 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                         }
                 });
                 return node.then(typeNode);
+        }
+
+        private static BigDecimal parsePositiveAmount(String raw) {
+                BigDecimal amount;
+                try {
+                        amount = new BigDecimal(raw.trim());
+                } catch (NumberFormatException e) {
+                        throw new IllegalArgumentException("Invalid currency amount: " + raw, e);
+                }
+                if (amount.compareTo(BigDecimal.ZERO) <= 0) {
+                        throw new IllegalArgumentException("Currency amount must be positive: " + raw);
+                }
+                return amount;
         }
 
         private static <A extends ArgumentBuilder<CommandSourceStack, A>> A attachmentName(

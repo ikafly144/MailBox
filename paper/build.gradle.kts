@@ -32,7 +32,7 @@ dependencies {
     paperLibrary(libs.h2)
     paperLibrary(libs.mysql)
     implementation(libs.configurate.yaml)
-    compileOnly(libs.vault.api) {
+    compileOnly(libs.vault.unlocked.api) {
         isTransitive = false
     }
     implementation(libs.hikaricp) {
@@ -55,6 +55,9 @@ dependencies {
     testImplementation(libs.adventure.nbt)
     testImplementation(libs.packetevents.spigot)
     testImplementation(libs.placeholderapi)
+    testImplementation(libs.vault.unlocked.api) {
+        isTransitive = false
+    }
     testImplementation(libs.h2)
     testImplementation(libs.commons.lang3)
 }
