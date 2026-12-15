@@ -22,7 +22,9 @@ import net.sabafly.mailBox.ui.dialog.DialogScreen;
 import net.sabafly.mailBox.utils.DateUtils;
 import net.sabafly.mailBox.utils.EconomyUtils;
 import net.sabafly.mailBox.utils.ThreadUtils;
+import net.sabafly.mailBox.mail.IAttachment;
 import net.sabafly.mailbox.api.attachment.MailAttachment;
+import net.sabafly.mailbox.api.paper.PaperMailItems;
 import net.sabafly.mailbox.api.model.Mail;
 import net.sabafly.mailbox.api.model.MailUser;
 import org.bukkit.entity.Player;
@@ -204,7 +206,7 @@ public class MailDetailDialogScreen extends DialogScreen {
                                 Placeholder.component("attachment", attachment.displayName())),
                         () -> claimSingleAttachment(mail, attachment)));
             }
-            body.add(DialogBody.item(attachment.icon())
+            body.add(DialogBody.item(attachment instanceof IAttachment<?, ?> internal ? internal.getPreviewItem() : PaperMailItems.toItemStack(attachment.icon()))
                     .description(DialogBody.plainMessage(desc, ITEM_DESC_WIDTH))
                     .showDecorations(true)
                     .showTooltip(true)

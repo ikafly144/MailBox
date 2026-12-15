@@ -11,12 +11,13 @@ import net.sabafly.mailbox.api.model.PlayerUser;
 import net.sabafly.mailbox.api.model.PluginUser;
 import net.sabafly.mailbox.api.model.SystemUser;
 import net.sabafly.mailbox.api.service.UserService;
+import org.bukkit.Bukkit;
 import org.bukkit.OfflinePlayer;
-import org.bukkit.plugin.Plugin;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -50,7 +51,22 @@ public class UserServiceImpl implements UserService {
         return executor.supplyAsync(() -> Optional.ofNullable(database.getUserByAddress(address)));
     }
 
+    @SuppressWarnings("PatternValidation")
     @Override
+    public CompletableFuture<PlayerUser> getOrCreatePlayer(UUID playerId, String playerName) {
+        Objects.requireNonNull(playerId, "playerId");
+        Objects.requireNonNull(playerName, "playerName");
+        if (playerName.isBlank()) {
+            return CompletableFuture.failedFuture(new IllegalArgumentException("playerName must not be blank"));
+        }
+        return executor.supplyAsync(() -> {
+            OfflinePlayer offlinePlayer = Bukkit.getOfflinePlayer(playerId);
+            Key key = Key.key("minecraft", MailUser.sanitizeName(playerName));
+            PlayerMailUser mailUser = new PlayerMailUser(offlinePlayer, key);
+            return database.getOrCreateUser(mailUser);
+        });
+    }
+
     public CompletableFuture<PlayerUser> getOrCreatePlayer(OfflinePlayer player) {
         Objects.requireNonNull(player, "player");
         return executor.supplyAsync(() -> {
@@ -60,11 +76,14 @@ public class UserServiceImpl implements UserService {
     }
 
     @Override
-    public CompletableFuture<PluginUser> registerPluginUser(Plugin plugin, String name, @Nullable String skinId) {
-        Objects.requireNonNull(plugin, "plugin");
+    public CompletableFuture<PluginUser> registerPluginUser(String pluginId, String name, @Nullable String skinId) {
+        Objects.requireNonNull(pluginId, "pluginId");
         Objects.requireNonNull(name, "name");
+        if (pluginId.isBlank()) {
+            return CompletableFuture.failedFuture(new IllegalArgumentException("pluginId must not be blank"));
+        }
         return executor.supplyAsync(() -> {
-            PluginMailUser pluginUser = PluginMailUser.createPlugin(name, plugin, skinId);
+            PluginMailUser pluginUser = PluginMailUser.createPlugin(name, pluginId, skinId);
             if (!database.createUser(pluginUser)) {
                 throw MailException.userAlreadyExists(pluginUser.key().asMinimalString());
             }
@@ -74,10 +93,13 @@ public class UserServiceImpl implements UserService {
 
     @SuppressWarnings("PatternValidation")
     @Override
-    public CompletableFuture<Optional<PluginUser>> findPluginUser(Plugin plugin, String name) {
-        Objects.requireNonNull(plugin, "plugin");
+    public CompletableFuture<Optional<PluginUser>> findPluginUser(String pluginId, String name) {
+        Objects.requireNonNull(pluginId, "pluginId");
         Objects.requireNonNull(name, "name");
-        Key key = Key.key(plugin.namespace(), MailUser.sanitizeName(name));
+        if (pluginId.isBlank()) {
+            return CompletableFuture.failedFuture(new IllegalArgumentException("pluginId must not be blank"));
+        }
+        Key key = Key.key(pluginId.toLowerCase(Locale.ROOT), MailUser.sanitizeName(name));
         return executor.supplyAsync(() -> {
             MailUser found = database.getUserByAddress(key);
             if (found instanceof PluginUser pluginUser) {

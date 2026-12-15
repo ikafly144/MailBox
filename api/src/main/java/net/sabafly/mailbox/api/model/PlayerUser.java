@@ -1,14 +1,17 @@
 package net.sabafly.mailbox.api.model;
 
-import org.bukkit.OfflinePlayer;
+import java.util.UUID;
 
 /**
- * Represents a Minecraft player mail user.
+ * Represents a Minecraft player mail user identified by UUID and last known
+ * username.
  */
 public non-sealed interface PlayerUser extends MailUser {
 
     /**
-     * @return the underlying Bukkit offline player
+     * @return the player's unique UUID (identical to {@link #id()})
      */
-    OfflinePlayer player();
+    default UUID playerId() {
+        return id();
+    }
 }

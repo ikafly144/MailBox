@@ -1,6 +1,5 @@
 package net.sabafly.mailbox.api.model;
 
-import com.google.common.base.Preconditions;
 import net.kyori.adventure.key.Key;
 
 import java.util.Objects;
@@ -122,10 +121,9 @@ public final class MailMetadataKeys {
      */
     public static void requireNotReserved(Key key) {
         Objects.requireNonNull(key, "key");
-        Preconditions.checkArgument(
-                !isReserved(key),
-                "Metadata namespace '%s' is reserved for MailBox internal use: %s",
-                NAMESPACE,
-                key.asString());
+        if (isReserved(key)) {
+            throw new IllegalArgumentException(
+                    "Metadata namespace '" + NAMESPACE + "' is reserved for MailBox internal use: " + key.asString());
+        }
     }
 }

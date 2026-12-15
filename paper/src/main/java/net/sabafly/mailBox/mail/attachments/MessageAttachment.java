@@ -133,12 +133,15 @@ public class MessageAttachment extends BaseAttachment<MessageAttachment, Message
     @SuppressWarnings("UnstableApiUsage")
     public static final class Builder extends BaseBuilder<MessageContent> {
 
+        private final MessageContent content;
+
         public static Builder of(Component message) {
             return new Builder("MESSAGE", ItemType.BOOK.createItemStack(), null, new MessageContent(message));
         }
 
         private Builder(String name, ItemStack icon, @Nullable Duration expireDuration, MessageContent content) {
-            super(name, icon, expireDuration, content);
+            super(name, icon, expireDuration);
+            this.content = content;
         }
 
         @Override

@@ -130,12 +130,15 @@ public class CommandAttachment extends BaseAttachment<CommandAttachment, Command
     @SuppressWarnings("UnstableApiUsage")
     public static final class Builder extends BaseBuilder<CommandContent> {
 
+        private final CommandContent content;
+
         public static Builder of(String command) {
             return new Builder("COMMAND", ItemType.COMMAND_BLOCK.createItemStack(), null, new CommandContent(command));
         }
 
         private Builder(String name, ItemStack icon, @Nullable Duration expireDuration, CommandContent content) {
-            super(name, icon, expireDuration, content);
+            super(name, icon, expireDuration);
+            this.content = content;
         }
 
         @Override

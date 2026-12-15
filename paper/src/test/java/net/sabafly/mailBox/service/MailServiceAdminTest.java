@@ -23,7 +23,7 @@ import net.sabafly.mailbox.api.query.BulkClaimResult;
 import net.sabafly.mailbox.api.query.BulkOperationResult;
 import net.sabafly.mailbox.api.query.MailQuery;
 import org.bukkit.entity.Player;
-import org.bukkit.event.Event;
+import net.sabafly.mailbox.api.event.MailBoxEvent;
 import org.bukkit.inventory.ItemStack;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
@@ -67,7 +67,7 @@ class MailServiceAdminTest {
     private PlayerMailUser senderUser;
     private PlayerMailUser targetUser;
     private List<ItemStack> givenItems;
-    private List<Event> firedEvents;
+    private List<MailBoxEvent> firedEvents;
 
     @BeforeEach
     void setUp() {

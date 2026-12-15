@@ -1,6 +1,5 @@
 package net.sabafly.mailbox.api.model;
 
-import com.google.common.base.Preconditions;
 import net.kyori.adventure.key.Key;
 import net.kyori.adventure.key.KeyPattern;
 import net.kyori.adventure.key.Keyed;
@@ -40,8 +39,9 @@ public sealed interface MailUser extends Keyed permits PlayerUser, PluginUser, S
     @SuppressWarnings("PatternValidation")
     static @KeyPattern.Value String sanitizeName(String name) {
         final var sanitized = name.replaceAll("[^a-zA-Z0-9_]", "_").toLowerCase(Locale.ROOT);
-        Preconditions.checkArgument(!sanitized.isEmpty() && Key.parseableValue(sanitized),
-                "Generated key value does not match pattern: " + sanitized);
+        if (sanitized.isEmpty() || !Key.parseableValue(sanitized)) {
+            throw new IllegalArgumentException("Generated key value does not match pattern: " + sanitized);
+        }
         return sanitized;
     }
 }

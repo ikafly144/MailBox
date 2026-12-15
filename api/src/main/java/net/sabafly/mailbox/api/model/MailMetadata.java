@@ -1,6 +1,5 @@
 package net.sabafly.mailbox.api.model;
 
-import com.google.common.base.Preconditions;
 import net.kyori.adventure.key.Key;
 
 import java.util.Collections;
@@ -95,11 +94,10 @@ public final class MailMetadata {
         Objects.requireNonNull(key, "key");
         Key normalized = Key.key(key.namespace(), key.value());
         String formatted = normalized.asString();
-        Preconditions.checkArgument(
-                formatted.length() <= MAX_KEY_LENGTH,
-                "Metadata key length must be <= %s characters: %s",
-                MAX_KEY_LENGTH,
-                formatted);
+        if (formatted.length() > MAX_KEY_LENGTH) {
+            throw new IllegalArgumentException(
+                    "Metadata key length must be <= " + MAX_KEY_LENGTH + " characters: " + formatted);
+        }
         return normalized;
     }
 
@@ -275,7 +273,9 @@ public final class MailMetadata {
         }
 
         public Builder put(Key key, double value) {
-            Preconditions.checkArgument(Double.isFinite(value), "Metadata double value must be finite: " + value);
+            if (!Double.isFinite(value)) {
+                throw new IllegalArgumentException("Metadata double value must be finite: " + value);
+            }
             return put(key, String.valueOf(value));
         }
 

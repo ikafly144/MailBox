@@ -1,7 +1,6 @@
 package net.sabafly.mailbox.api.attachment;
 
 import net.kyori.adventure.text.Component;
-import org.bukkit.inventory.ItemStack;
 
 /**
  * Factory for creating {@link Attachment.Builder} instances for built-in
@@ -9,7 +8,7 @@ import org.bukkit.inventory.ItemStack;
  */
 public interface AttachmentFactory {
 
-    Attachment.Builder<ItemContent> item(ItemStack item);
+    Attachment.Builder<ItemContent> item(MailItem item);
 
     Attachment.Builder<CommandContent> command(String command);
 

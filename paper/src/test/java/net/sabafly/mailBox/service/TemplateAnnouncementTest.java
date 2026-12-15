@@ -121,6 +121,7 @@ class TemplateAnnouncementTest {
                 executor,
                 () -> config,
                 vaultEnabled::get,
+                new EventBusImpl(),
                 invalidatedPlayers::add);
         templateService = new TemplateServiceImpl(
                 database,

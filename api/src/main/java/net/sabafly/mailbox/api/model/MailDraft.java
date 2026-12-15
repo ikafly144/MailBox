@@ -1,6 +1,5 @@
 package net.sabafly.mailbox.api.model;
 
-import com.google.common.base.Preconditions;
 import net.kyori.adventure.key.Key;
 import net.sabafly.mailbox.api.attachment.Attachment;
 import net.sabafly.mailbox.api.attachment.AttachmentType;
@@ -57,17 +56,19 @@ public record MailDraft(
         Objects.requireNonNull(subject, "subject");
         Objects.requireNonNull(content, "content");
         attachments = List.copyOf(Objects.requireNonNull(attachments, "attachments"));
-        Preconditions.checkArgument(Double.isFinite(codPrice) && codPrice >= 0.0,
-                "codPrice must be finite and >= 0: " + codPrice);
-        if (codPrice > 0.0) {
-            Preconditions.checkArgument(!attachments.isEmpty(), "COD mail must have at least one attachment");
-            Preconditions.checkArgument(
-                    attachments.stream().noneMatch(a -> a.type() == AttachmentType.VAULT_VALUE),
-                    "COD mail cannot contain Vault currency attachments");
+        if (!Double.isFinite(codPrice) || codPrice < 0.0) {
+            throw new IllegalArgumentException("codPrice must be finite and >= 0: " + codPrice);
         }
-        if (codExpireDuration != null) {
-            Preconditions.checkArgument(!codExpireDuration.isZero() && !codExpireDuration.isNegative(),
-                    "codExpireDuration must be positive: " + codExpireDuration);
+        if (codPrice > 0.0) {
+            if (attachments.isEmpty()) {
+                throw new IllegalArgumentException("COD mail must have at least one attachment");
+            }
+            if (attachments.stream().anyMatch(a -> a.type() == AttachmentType.VAULT_VALUE)) {
+                throw new IllegalArgumentException("COD mail cannot contain Vault currency attachments");
+            }
+        }
+        if (codExpireDuration != null && (codExpireDuration.isZero() || codExpireDuration.isNegative())) {
+            throw new IllegalArgumentException("codExpireDuration must be positive: " + codExpireDuration);
         }
         Objects.requireNonNull(metadata, "metadata");
         metadata.keys().forEach(MailMetadataKeys::requireNotReserved);

@@ -5,8 +5,6 @@ import net.sabafly.mailbox.api.model.MailUser;
 import net.sabafly.mailbox.api.model.PlayerUser;
 import net.sabafly.mailbox.api.model.PluginUser;
 import net.sabafly.mailbox.api.model.SystemUser;
-import org.bukkit.OfflinePlayer;
-import org.bukkit.plugin.Plugin;
 import org.jspecify.annotations.Nullable;
 
 import java.util.List;
@@ -25,11 +23,28 @@ public interface UserService {
 
     CompletableFuture<Optional<MailUser>> findByAddress(Key address);
 
-    CompletableFuture<PlayerUser> getOrCreatePlayer(OfflinePlayer player);
+    /**
+     * Looks up or registers a player mail user by UUID and username.
+     *
+     * @param playerId player UUID
+     * @param name     player's username
+     * @return the existing or newly created {@link PlayerUser}
+     */
+    CompletableFuture<PlayerUser> getOrCreatePlayer(UUID playerId, String name);
 
-    CompletableFuture<PluginUser> registerPluginUser(Plugin plugin, String name, @Nullable String skinId);
+    /**
+     * Registers or looks up a virtual mail user owned by an external plugin or
+     * mod.
+     *
+     * @param pluginId owning plugin/mod identifier (normalized to Adventure
+     *                 namespace)
+     * @param name     user name within the plugin namespace
+     * @param skinId   optional skin identifier / texture reference
+     * @return the registered {@link PluginUser}
+     */
+    CompletableFuture<PluginUser> registerPluginUser(String pluginId, String name, @Nullable String skinId);
 
-    CompletableFuture<Optional<PluginUser>> findPluginUser(Plugin plugin, String name);
+    CompletableFuture<Optional<PluginUser>> findPluginUser(String pluginId, String name);
 
     CompletableFuture<List<MailUser>> listAll();
 }

@@ -1,6 +1,5 @@
 package net.sabafly.mailbox.api.query;
 
-import com.google.common.base.Preconditions;
 
 import java.util.List;
 import java.util.Objects;
@@ -18,9 +17,15 @@ public record Page<T>(
 
     public Page {
         items = List.copyOf(Objects.requireNonNull(items, "items"));
-        Preconditions.checkArgument(page >= 1, "page must be >= 1: " + page);
-        Preconditions.checkArgument(pageSize >= 1, "pageSize must be >= 1: " + pageSize);
-        Preconditions.checkArgument(totalItems >= 0, "totalItems must be >= 0: " + totalItems);
+        if (page < 1) {
+            throw new IllegalArgumentException("page must be >= 1: " + page);
+        }
+        if (pageSize < 1) {
+            throw new IllegalArgumentException("pageSize must be >= 1: " + pageSize);
+        }
+        if (totalItems < 0) {
+            throw new IllegalArgumentException("totalItems must be >= 0: " + totalItems);
+        }
     }
 
     public int totalPages() {

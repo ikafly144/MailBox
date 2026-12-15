@@ -1,14 +1,19 @@
 package net.sabafly.mailbox.api;
 
-import org.bukkit.Bukkit;
+import org.jspecify.annotations.Nullable;
 
+import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Static provider for accessing the active {@link MailBoxAPI} registered with
- * Bukkit's ServicesManager.
+ * Platform-independent static provider for accessing the active
+ * {@link MailBoxAPI} instance registered by the host platform implementation
+ * (e.g. Paper, Fabric).
  */
 public final class MailBoxProvider {
+
+    private static final AtomicReference<@Nullable MailBoxAPI> INSTANCE = new AtomicReference<>();
 
     private MailBoxProvider() {
     }
@@ -31,7 +36,32 @@ public final class MailBoxProvider {
      * @return optional API instance
      */
     public static Optional<MailBoxAPI> getOptional() {
-        var services = Bukkit.getServicesManager();
-        return Optional.ofNullable(services.load(MailBoxAPI.class));
+        return Optional.ofNullable(INSTANCE.get());
+    }
+
+    /**
+     * Registers the active {@link MailBoxAPI} implementation. Intended for
+     * MailBox platform entry points.
+     *
+     * @param api active API instance
+     */
+    public static void register(MailBoxAPI api) {
+        INSTANCE.set(Objects.requireNonNull(api, "api"));
+    }
+
+    /**
+     * Unregisters the active {@link MailBoxAPI} implementation. Intended for
+     * MailBox platform shutdown hooks.
+     */
+    public static void unregister() {
+        INSTANCE.set(null);
+    }
+
+    /**
+     * Unregisters the active {@link MailBoxAPI} only if it matches the given
+     * instance.
+     */
+    public static void unregister(MailBoxAPI expected) {
+        INSTANCE.compareAndSet(Objects.requireNonNull(expected, "expected"), null);
     }
 }

@@ -141,13 +141,16 @@ public class VaultValueAttachment extends BaseAttachment<VaultValueAttachment, V
 
     public static final class Builder extends BaseBuilder<VaultValueContent> {
 
+        private final VaultValueContent content;
+
         public static Builder of(double value) {
             return new Builder(formatAmountSafe(value), ItemType.EMERALD.createItemStack(), null,
                     new VaultValueContent(value));
         }
 
         private Builder(String name, ItemStack icon, @Nullable Duration expireDuration, VaultValueContent content) {
-            super(name, icon, expireDuration, content);
+            super(name, icon, expireDuration);
+            this.content = content;
         }
 
         @Override

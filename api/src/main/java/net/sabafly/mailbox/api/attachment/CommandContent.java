@@ -1,6 +1,5 @@
 package net.sabafly.mailbox.api.attachment;
 
-import com.google.common.base.Preconditions;
 
 import java.util.Objects;
 import java.util.regex.Pattern;
@@ -15,6 +14,8 @@ public record CommandContent(String value) implements AttachmentContent<String> 
 
     public CommandContent {
         Objects.requireNonNull(value, "value");
-        Preconditions.checkArgument(!value.isBlank(), "command must not be blank");
+        if (value.isBlank()) {
+            throw new IllegalArgumentException("command must not be blank");
+        }
     }
 }

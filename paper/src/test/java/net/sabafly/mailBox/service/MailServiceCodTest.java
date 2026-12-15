@@ -27,7 +27,7 @@ import net.sabafly.mailbox.api.query.BulkClaimResult;
 import net.sabafly.mailbox.api.query.BulkOperationResult;
 import net.sabafly.mailbox.api.query.MailQuery;
 import org.bukkit.entity.Player;
-import org.bukkit.event.Event;
+import net.sabafly.mailbox.api.event.MailBoxEvent;
 import org.bukkit.inventory.ItemStack;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
@@ -64,8 +64,8 @@ class MailServiceCodTest {
     private Config config;
     private AtomicBoolean vaultEnabled;
     private Map<UUID, Double> balances;
-    private List<Event> firedEvents;
-    private Consumer<Event> customEventHook;
+    private List<MailBoxEvent> firedEvents;
+    private Consumer<MailBoxEvent> customEventHook;
     private MailServiceImpl mailService;
     private TemplateServiceImpl templateService;
 

@@ -27,7 +27,7 @@ import net.sabafly.mailbox.api.query.Page;
 import org.bukkit.NamespacedKey;
 import org.bukkit.World;
 import org.bukkit.entity.Player;
-import org.bukkit.event.Event;
+import net.sabafly.mailbox.api.event.MailBoxEvent;
 import org.bukkit.inventory.ItemStack;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
@@ -63,7 +63,7 @@ class MailServiceMetadataTest {
     private Config config;
     private AtomicBoolean vaultEnabled;
     private Map<UUID, Double> balances;
-    private List<Event> firedEvents;
+    private List<MailBoxEvent> firedEvents;
     private MailServiceImpl mailService;
     private TemplateServiceImpl templateService;
 

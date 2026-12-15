@@ -1,6 +1,5 @@
 package net.sabafly.mailbox.api.attachment;
 
-import com.google.common.base.Preconditions;
 
 import java.util.Objects;
 
@@ -11,8 +10,9 @@ public record VaultValueContent(Double value) implements AttachmentContent<Doubl
 
     public VaultValueContent {
         Objects.requireNonNull(value, "value");
-        Preconditions.checkArgument(Double.isFinite(value) && value > 0,
-                "vault value must be positive and finite: " + value);
+        if (!Double.isFinite(value) || value <= 0) {
+            throw new IllegalArgumentException("vault value must be positive and finite: " + value);
+        }
     }
 
     public VaultValueContent(double value) {
