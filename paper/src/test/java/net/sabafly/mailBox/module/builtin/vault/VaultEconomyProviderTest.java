@@ -2,6 +2,7 @@ package net.sabafly.mailBox.module.builtin.vault;
 
 import net.milkbowl.vault2.economy.Economy;
 import net.milkbowl.vault2.economy.EconomyResponse;
+import net.sabafly.mailBox.module.extension.ModuleExtensions;
 import net.sabafly.mailbox.api.attachment.CurrencyId;
 import org.bukkit.World;
 import org.bukkit.entity.Player;
@@ -227,5 +228,61 @@ class VaultEconomyProviderTest {
         assertEquals("gold_coins", reloaded.defaultCurrency());
         assertTrue(reloaded.currencies().contains("gold_coins"));
         assertEquals(2, reloaded.currencies().size());
+    }
+
+    @Test
+    void doesNotFallbackDefaultToAnotherPersistedCurrencyWhenNewDefaultCannotBeSaved(@TempDir Path tempDir)
+            throws Exception {
+        Path mappingFile = tempDir.resolve("currencies.yml");
+        Economy economy = Mockito.mock(Economy.class);
+        Player player = Mockito.mock(Player.class);
+        World world = Mockito.mock(World.class);
+        UUID uuid = UUID.randomUUID();
+        when(player.getUniqueId()).thenReturn(uuid);
+        when(player.getWorld()).thenReturn(world);
+        when(world.getName()).thenReturn("world");
+
+        when(economy.isEnabled()).thenReturn(true);
+        when(economy.hasMultiCurrencySupport()).thenReturn(true);
+        when(economy.getDefaultCurrency("MailBox")).thenReturn("Default");
+        when(economy.currencies()).thenReturn(List.of("Default"));
+        when(economy.deposit(eq("MailBox"), eq(uuid), anyString(), anyString(), any()))
+                .thenReturn(new EconomyResponse(BigDecimal.TEN, BigDecimal.TEN, EconomyResponse.ResponseType.SUCCESS, ""));
+
+        // Persist "Default" -> "default" first
+        var initial = new VaultEconomyProvider(economy, "MailBox", mappingFile);
+        assertEquals(Set.of("default"), initial.currencies());
+        assertEquals("default", initial.defaultCurrency());
+        assertTrue(Files.exists(mappingFile));
+
+        // Now simulate backend changing default currency to "Gold" while persistence fails
+        // (use a read-only copy in a directory where creating a sibling temp file fails:
+        //  easier and root-safe: replace mappingFile's parent? Wait: create a subdir whose path
+        //  is replaced with a regular file after loading? Instead, pre-populate mappingFile,
+        //  construct provider, then make mappingFile a directory or point a second provider
+        //  where save fails? Actually, loadPersistedMapping reads mappingFile at construction;
+        //  after construction, replacing mappingFile with a directory makes Files.move/write fail!)
+        var provider = new VaultEconomyProvider(economy, "MailBox", mappingFile);
+        // Replace mappingFile with a directory containing a file so Files.move(..., REPLACE_EXISTING) fails reliably even as root
+        Files.delete(mappingFile);
+        Files.createDirectory(mappingFile);
+        Files.writeString(mappingFile.resolve("keep"), "block-replace");
+
+        when(economy.getDefaultCurrency("MailBox")).thenReturn("Gold");
+        when(economy.currencies()).thenReturn(List.of("Default", "Gold"));
+
+        ModuleExtensions extensions = new ModuleExtensions();
+        extensions.registerEconomyProvider(provider);
+
+        // Unsaved default "Gold" must NOT resolve to "default" (which belongs to "Default")
+        assertTrue(provider.resolveDefaultCurrency().isEmpty());
+        assertTrue(extensions.resolveCurrency(null).isEmpty());
+
+        // Explicit persisted currency "vault2:default" must still resolve to "Default"
+        var explicit = extensions.resolveCurrency(CurrencyId.parse("vault2:default"));
+        assertTrue(explicit.isPresent());
+        assertEquals(Set.of("default"), provider.currencies());
+        assertTrue(provider.deposit(player, BigDecimal.TEN, "default"));
+        verify(economy).deposit("MailBox", uuid, "world", "Default", BigDecimal.TEN);
     }
 }

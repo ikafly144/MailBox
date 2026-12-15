@@ -24,7 +24,7 @@ public class ConfigLoader implements LegacyConfigMigrator {
     private static final Logger logger = LoggerFactory.getLogger(ConfigLoader.class);
 
     private final Object configFileLock = new Object();
-    private Config config;
+    private volatile Config config;
     private final Path dataDir;
     private final LocaleManager localeManager;
 
@@ -91,7 +91,7 @@ public class ConfigLoader implements LegacyConfigMigrator {
                     this.config = root.get(Config.class, new Config());
                     if (dirty) {
                         try {
-                            loader.save(root);
+                            saveConfigNode(loader, root);
                         } catch (Exception e) {
                             logger.error("Failed to save migrated config.yml", e);
                         }
@@ -99,7 +99,7 @@ public class ConfigLoader implements LegacyConfigMigrator {
                 } else {
                     this.config = new Config();
                     try {
-                        loader.save(loader.createNode().set(Config.class, this.config));
+                        saveConfigNode(loader, loader.createNode().set(Config.class, this.config));
                     } catch (Exception e) {
                         logger.error("Failed to save default config.yml", e);
                     }
@@ -207,5 +207,9 @@ public class ConfigLoader implements LegacyConfigMigrator {
                 return false;
             }
         }
+    }
+
+    void saveConfigNode(YamlConfigurationLoader loader, CommentedConfigurationNode node) throws Exception {
+        loader.save(node);
     }
 }

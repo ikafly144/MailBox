@@ -31,6 +31,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -100,28 +101,46 @@ public final class VaultEconomyProvider implements EconomyProvider {
     }
 
     @Override
+    public Optional<CurrencyId> resolveDefaultCurrency() {
+        if (!isAvailable()) {
+            return Optional.empty();
+        }
+        CurrencyMapping mapping = buildCurrencyMapping();
+        if (!mapping.defaultResolved()) {
+            return Optional.empty();
+        }
+        return Optional.of(new CurrencyId(NAMESPACE, mapping.defaultKey()));
+    }
+
+    @Override
     public Set<String> currencies() {
         CurrencyMapping mapping = buildCurrencyMapping();
         if (!economy.hasMultiCurrencySupport()) {
-            if (mapping.defaultKey().equals(FALLBACK_DEFAULT_CURRENCY) && mappingFile != null
-                    && !mapping.keyToRaw().containsKey(FALLBACK_DEFAULT_CURRENCY)) {
-                return Set.of();
-            }
-            return Set.of(mapping.defaultKey());
+            return mapping.defaultResolved() ? Set.of(mapping.defaultKey()) : Set.of();
         }
         if (mapping.listedKeys().isEmpty()) {
-            if (mapping.defaultKey().equals(FALLBACK_DEFAULT_CURRENCY) && mappingFile != null
-                    && !mapping.keyToRaw().containsKey(FALLBACK_DEFAULT_CURRENCY)) {
-                return Set.of();
-            }
-            return Set.of(mapping.defaultKey());
+            return mapping.defaultResolved() ? Set.of(mapping.defaultKey()) : Set.of();
         }
         return mapping.listedKeys();
     }
 
     @Override
+    public boolean supportsCurrency(String currency) {
+        CurrencyMapping mapping = buildCurrencyMapping();
+        String normalized = currency.trim().toLowerCase(Locale.ROOT);
+        if (mapping.keyToRaw().containsKey(normalized)) {
+            return true;
+        }
+        return !economy.hasMultiCurrencySupport()
+                && mapping.defaultResolved()
+                && mapping.defaultKey().equalsIgnoreCase(normalized);
+    }
+
+    @Override
     public String currencyNamePlural(String currency) {
-        if (!economy.hasMultiCurrencySupport() || currency.equalsIgnoreCase(defaultCurrency())) {
+        CurrencyMapping mapping = buildCurrencyMapping();
+        if (!economy.hasMultiCurrencySupport()
+                || (mapping.defaultResolved() && currency.equalsIgnoreCase(mapping.defaultKey()))) {
             String plural = economy.defaultCurrencyNamePlural(pluginName);
             return plural != null ? plural : "";
         }
@@ -244,12 +263,13 @@ public final class VaultEconomyProvider implements EconomyProvider {
                     listedKeys.add(key);
                 }
             }
-            String defaultKey = hasValidDefault
-                    ? persistedRawToKey.getOrDefault(rawDefault, FALLBACK_DEFAULT_CURRENCY)
-                    : FALLBACK_DEFAULT_CURRENCY;
+            String resolvedDefault = hasValidDefault ? persistedRawToKey.get(rawDefault) : null;
+            boolean defaultResolved = !hasValidDefault || resolvedDefault != null;
+            String defaultKey = resolvedDefault != null ? resolvedDefault : FALLBACK_DEFAULT_CURRENCY;
 
             return new CurrencyMapping(
                     defaultKey,
+                    defaultResolved,
                     Collections.unmodifiableSet(listedKeys),
                     Map.copyOf(persistedKeyToRaw));
         }
@@ -398,6 +418,7 @@ public final class VaultEconomyProvider implements EconomyProvider {
 
     private record CurrencyMapping(
             String defaultKey,
+            boolean defaultResolved,
             Set<String> listedKeys,
             Map<String, String> keyToRaw) {
     }

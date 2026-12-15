@@ -8,6 +8,7 @@ import org.jspecify.annotations.Nullable;
 import java.math.BigDecimal;
 import java.text.DecimalFormat;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -110,6 +111,23 @@ public interface EconomyProvider {
 
     default CurrencyId defaultCurrencyId() {
         return new CurrencyId(namespace(), defaultCurrency());
+    }
+
+    /**
+     * Resolves the provider's default currency ID, or {@link Optional#empty()}
+     * if the provider is unavailable or its default currency cannot currently
+     * be resolved safely (for example, when persisting a new currency mapping
+     * failed).
+     */
+    default Optional<CurrencyId> resolveDefaultCurrency() {
+        if (!isAvailable()) {
+            return Optional.empty();
+        }
+        String def = defaultCurrency();
+        if (def == null || def.isBlank()) {
+            return Optional.empty();
+        }
+        return Optional.of(new CurrencyId(namespace(), def));
     }
 
     String currencyNamePlural(String currency);

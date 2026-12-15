@@ -112,4 +112,42 @@ class LegacyVaultEconomyProviderTest {
                 CurrencyId.parse("vault2:gems"),
                 CurrencyId.parse("vault:default")), all);
     }
+
+    @Test
+    void rejectsPrecisionLosingAmountsWhileAcceptingExactDecimalAmounts() {
+        Economy economy = Mockito.mock(Economy.class);
+        Player player = Mockito.mock(Player.class);
+        when(economy.isEnabled()).thenReturn(true);
+        when(economy.has(player, 0.1)).thenReturn(true);
+        when(economy.withdrawPlayer(player, 0.1))
+                .thenReturn(new EconomyResponse(0.1, 0.0, EconomyResponse.ResponseType.SUCCESS, ""));
+        when(economy.depositPlayer(player, 0.1))
+                .thenReturn(new EconomyResponse(0.1, 0.1, EconomyResponse.ResponseType.SUCCESS, ""));
+        when(economy.has(player, 12.5)).thenReturn(true);
+        when(economy.withdrawPlayer(player, 12.5))
+                .thenReturn(new EconomyResponse(12.5, 0.0, EconomyResponse.ResponseType.SUCCESS, ""));
+        when(economy.depositPlayer(player, 12.5))
+                .thenReturn(new EconomyResponse(12.5, 12.5, EconomyResponse.ResponseType.SUCCESS, ""));
+
+        var provider = new LegacyVaultEconomyProvider(economy);
+
+        BigDecimal roundedInteger = new BigDecimal("9007199254740993");
+        BigDecimal underflow = new BigDecimal("1e-400");
+
+        assertFalse(provider.has(player, roundedInteger, "default"));
+        assertFalse(provider.withdraw(player, roundedInteger, "default"));
+        assertFalse(provider.deposit(player, roundedInteger, "default"));
+        assertFalse(provider.has(player, underflow, "default"));
+        assertFalse(provider.withdraw(player, underflow, "default"));
+        assertFalse(provider.deposit(player, underflow, "default"));
+        verifyNoInteractions(economy);
+
+        // Normal decimal amounts remain accepted
+        assertTrue(provider.has(player, new BigDecimal("0.1"), "default"));
+        assertTrue(provider.withdraw(player, new BigDecimal("0.1"), "default"));
+        assertTrue(provider.deposit(player, new BigDecimal("0.1"), "default"));
+        assertTrue(provider.has(player, new BigDecimal("12.50"), "default"));
+        assertTrue(provider.withdraw(player, new BigDecimal("12.50"), "default"));
+        assertTrue(provider.deposit(player, new BigDecimal("12.50"), "default"));
+    }
 }

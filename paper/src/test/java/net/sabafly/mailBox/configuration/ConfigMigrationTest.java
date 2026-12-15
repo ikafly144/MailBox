@@ -143,7 +143,7 @@ class ConfigMigrationTest {
     void reloadAppliesLoadedConfigAndLocaleEvenWhenWriteBackFails(@TempDir Path tempDir) throws Exception {
         Path coreConfig = tempDir.resolve("config.yml");
         String legacyYaml = """
-                locale: en
+                locale: ja_JP
                 database:
                   type: MYSQL
                   database: custom_mailbox
@@ -151,17 +151,23 @@ class ConfigMigrationTest {
                   mode: CHAT
                 """;
         Files.writeString(coreConfig, legacyYaml);
-        coreConfig.toFile().setReadOnly();
-        try {
-            ConfigLoader loader = new ConfigLoader(tempDir);
-            loader.reload();
 
-            assertEquals(Config.DatabaseConfig.Type.MYSQL, loader.config().database.type);
-            assertEquals("custom_mailbox", loader.config().database.database);
-            assertTrue(loader.config().notification.channel("chat").enabled);
-            assertFalse(loader.config().notification.channel("toast").enabled);
-        } finally {
-            coreConfig.toFile().setWritable(true);
-        }
+        ConfigLoader loader = new ConfigLoader(tempDir) {
+            @Override
+            void saveConfigNode(YamlConfigurationLoader yamlLoader, CommentedConfigurationNode node) throws Exception {
+                throw new java.io.IOException("simulated save failure");
+            }
+        };
+        loader.reload();
+
+        assertEquals(Config.DatabaseConfig.Type.MYSQL, loader.config().database.type);
+        assertEquals("custom_mailbox", loader.config().database.database);
+        assertTrue(loader.config().notification.channel("chat").enabled);
+        assertFalse(loader.config().notification.channel("toast").enabled);
+        assertEquals(Locale.JA_JP, loader.localeManager().currentLocale());
+
+        // Legacy YAML remains untouched on disk because write-back failed
+        CommentedConfigurationNode onDisk = loadYaml(coreConfig);
+        assertEquals("CHAT", onDisk.node("notification", "mode").getString());
     }
 }

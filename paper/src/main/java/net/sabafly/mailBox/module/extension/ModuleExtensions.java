@@ -88,7 +88,8 @@ public final class ModuleExtensions {
             if (!primary.isAvailable()) {
                 return Optional.empty();
             }
-            return Optional.of(new ResolvedCurrency(primary, primary.defaultCurrencyId()));
+            return primary.resolveDefaultCurrency()
+                    .map(id -> new ResolvedCurrency(primary, id));
         }
         return economyProviders.stream()
                 .map(e -> e.value)

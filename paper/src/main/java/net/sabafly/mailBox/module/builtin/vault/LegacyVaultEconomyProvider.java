@@ -126,6 +126,9 @@ public final class LegacyVaultEconomyProvider implements EconomyProvider {
             return Double.NaN;
         }
         double value = amount.doubleValue();
-        return Double.isFinite(value) ? value : Double.NaN;
+        if (!Double.isFinite(value)) {
+            return Double.NaN;
+        }
+        return BigDecimal.valueOf(value).compareTo(amount) == 0 ? value : Double.NaN;
     }
 }
