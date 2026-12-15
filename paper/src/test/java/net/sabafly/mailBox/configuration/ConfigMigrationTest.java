@@ -4,6 +4,8 @@ import net.sabafly.mailBox.module.builtin.packetevents.ToastChannelConfig;
 import net.sabafly.mailBox.module.builtin.packetevents.ToastFrame;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.spongepowered.configurate.CommentedConfigurationNode;
+import org.spongepowered.configurate.yaml.YamlConfigurationLoader;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -11,6 +13,10 @@ import java.nio.file.Path;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ConfigMigrationTest {
+
+    private static CommentedConfigurationNode loadYaml(Path file) throws Exception {
+        return YamlConfigurationLoader.builder().path(file).build().load();
+    }
 
     @Test
     void migratesLegacyNotificationModeAndToastSettingsWithoutOverwritingExistingNewConfig(@TempDir Path tempDir)
@@ -44,9 +50,9 @@ class ConfigMigrationTest {
         assertTrue(cfg.notification.channel("toast").unreadMail);
 
         // Legacy mode is removed, while notification.toast remains for PacketEventsModule to claim
-        String afterCoreMigration = Files.readString(coreConfig);
-        assertFalse(afterCoreMigration.contains("mode:"));
-        assertTrue(afterCoreMigration.contains("login-delay-ticks: 100"));
+        CommentedConfigurationNode afterCoreRoot = loadYaml(coreConfig);
+        assertTrue(afterCoreRoot.node("notification", "mode").virtual());
+        assertEquals(100, afterCoreRoot.node("notification", "toast", "login-delay-ticks").getInt());
 
         // PacketEventsModule claims legacy notification.toast into its own config.yml
         Path moduleCfgPath = tempDir.resolve("modules/packetevents/config.yml");
@@ -59,13 +65,52 @@ class ConfigMigrationTest {
         assertTrue(Files.exists(moduleCfgPath));
 
         // Core config.yml no longer contains the claimed legacy toast section
-        String afterModuleMigration = Files.readString(coreConfig);
-        assertFalse(afterModuleMigration.contains("login-delay-ticks"));
+        CommentedConfigurationNode afterModuleRoot = loadYaml(coreConfig);
+        assertTrue(afterModuleRoot.node("notification", "toast").virtual());
 
         // Existing module config is preserved on subsequent loads
         ToastChannelConfig reloaded = ToastChannelConfig.loadOrMigrate(moduleCfgPath, loader);
         assertEquals(100, reloaded.loginDelayTicks);
         assertEquals("diamond", reloaded.newMail.icon);
+    }
+
+    @Test
+    void commitsCoreNotificationChannelMigrationBeforeRemovingLegacyToastSection(@TempDir Path tempDir)
+            throws Exception {
+        String legacyYaml = """
+                locale: en
+                notification:
+                  mode: BOTH
+                  toast:
+                    enabled: false
+                    login-delay-ticks: 75
+                    new-mail:
+                      enabled: false
+                      icon: diamond
+                      frame: GOAL
+                """;
+        Path coreConfig = tempDir.resolve("config.yml");
+        Files.writeString(coreConfig, legacyYaml);
+
+        // Simulate module migration running before core reload() persisted notification.channels
+        ConfigLoader loader = new ConfigLoader(tempDir);
+        Path moduleCfgPath = tempDir.resolve("modules/packetevents/config.yml");
+        ToastChannelConfig migrated = ToastChannelConfig.loadOrMigrate(moduleCfgPath, loader);
+        assertEquals(75, migrated.loginDelayTicks);
+        assertEquals("diamond", migrated.newMail.icon);
+
+        // Both core channels migration and legacy toast removal must be committed together
+        CommentedConfigurationNode root = loadYaml(coreConfig);
+        assertTrue(root.node("notification", "toast").virtual());
+        assertTrue(root.node("notification", "mode").virtual());
+        assertFalse(root.node("notification", "channels", "toast", "enabled").getBoolean(true));
+        assertFalse(root.node("notification", "channels", "toast", "new-mail").getBoolean(true));
+
+        // Subsequent reload preserves the disabled toast flag instead of reverting to default true
+        loader.reload();
+        assertFalse(loader.config().notification.channel("toast").enabled);
+        assertFalse(loader.config().notification.channel("toast").newMail);
+        assertTrue(loader.config().notification.channel("chat").enabled);
     }
 
     @Test

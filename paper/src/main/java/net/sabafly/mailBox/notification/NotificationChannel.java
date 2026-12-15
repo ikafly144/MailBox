@@ -109,8 +109,12 @@ public interface NotificationChannel {
         /**
          * Persists this channel as enabled for {@link #player()} after an
          * asynchronous or external registration flow finishes.
+         *
+         * @return {@code true} if activation was persisted, or {@code false} if
+         *         this request was already invalidated (for example, by a
+         *         subsequent disable) and therefore ignored
          */
-        CompletableFuture<Void> completeActivation();
+        CompletableFuture<Boolean> completeActivation();
     }
 
     /**

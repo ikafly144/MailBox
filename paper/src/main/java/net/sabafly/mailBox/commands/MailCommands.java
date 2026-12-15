@@ -924,27 +924,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                                 throw ERROR_PLAYER_REQUIRED.create();
                                                                         }
                                                                         String channelId = context.getArgument("channel", String.class);
-                                                                        MailBox.notificationService().listChannelStatuses(player.getUniqueId())
-                                                                                        .whenComplete((statuses, err) -> ThreadUtils.runSync(player, () -> {
-                                                                                                if (err != null) {
-                                                                                                        player.sendMessage(Component.text(UiManager.describeError(err), NamedTextColor.RED));
-                                                                                                        return;
-                                                                                                }
-                                                                                                var match = statuses.stream()
-                                                                                                                .filter(s -> s.channel().id().equalsIgnoreCase(channelId))
-                                                                                                                .findFirst();
-                                                                                                if (match.isEmpty()) {
-                                                                                                        player.sendMessage(miniMessage().deserialize(
-                                                                                                                        messages().notifyUnknownChannel,
-                                                                                                                        Placeholder.unparsed("channel", channelId)));
-                                                                                                        return;
-                                                                                                }
-                                                                                                if (match.get().enabled()) {
-                                                                                                        executeNotifyDisable(player, channelId);
-                                                                                                } else {
-                                                                                                        executeNotifyEnable(player, channelId);
-                                                                                                }
-                                                                                        }));
+                                                                        executeNotifyToggle(player, channelId);
                                                                         return Command.SINGLE_SUCCESS;
                                                                 })));
         }
@@ -956,14 +936,61 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                         var cfg = MailBox.config();
                                         MailBox.tryExtensions().ifPresent(ext -> {
                                                 for (NotificationChannel channel : ext.availableNotificationChannels()) {
-                                                        if (cfg.notification.channel(channel.id()).enabled
-                                                                        && channel.id().toLowerCase(Locale.ROOT).startsWith(remaining)) {
-                                                                builder.suggest(channel.id());
+                                                        String canonicalId = channel.id().trim().toLowerCase(Locale.ROOT);
+                                                        if (cfg.notification.channel(canonicalId).enabled
+                                                                        && canonicalId.startsWith(remaining)) {
+                                                                builder.suggest(canonicalId);
                                                         }
                                                 }
                                         });
                                         return builder.buildFuture();
                                 });
+        }
+
+        private static void executeNotifyToggle(Player player, String channelId) {
+                var msg = messages();
+                MailBox.notificationService().toggleChannel(player, channelId, null)
+                                .whenComplete((toggleResult, err) -> ThreadUtils.runSync(player, () -> {
+                                        if (err != null) {
+                                                player.sendMessage(Component.text(UiManager.describeError(err), NamedTextColor.RED));
+                                                return;
+                                        }
+                                        if (!toggleResult.found()) {
+                                                player.sendMessage(miniMessage().deserialize(
+                                                                msg.notifyUnknownChannel,
+                                                                Placeholder.unparsed("channel", channelId)));
+                                                return;
+                                        }
+                                        Component channelName = MailBox.tryExtensions()
+                                                        .flatMap(ext -> ext.notificationChannel(channelId))
+                                                        .map(NotificationChannel::displayName)
+                                                        .orElse(Component.text(channelId));
+                                        if (toggleResult.disabled()) {
+                                                player.sendMessage(miniMessage().deserialize(
+                                                                msg.notifyChannelDisabled,
+                                                                Placeholder.component("channel", channelName)));
+                                                return;
+                                        }
+                                        var result = toggleResult.activationResult();
+                                        if (result == null) {
+                                                return;
+                                        }
+                                        Component response = switch (result.status()) {
+                                                case ACTIVATED -> result.message() != null
+                                                                ? result.message()
+                                                                : miniMessage().deserialize(msg.notifyChannelEnabled,
+                                                                                Placeholder.component("channel", channelName));
+                                                case PENDING -> result.message() != null
+                                                                ? result.message()
+                                                                : miniMessage().deserialize(msg.notifyChannelPending,
+                                                                                Placeholder.component("channel", channelName));
+                                                case DENIED -> result.message() != null
+                                                                ? result.message()
+                                                                : miniMessage().deserialize(msg.notifyChannelDenied,
+                                                                                Placeholder.component("channel", channelName));
+                                        };
+                                        player.sendMessage(response);
+                                }));
         }
 
         private static void executeNotifyEnable(Player player, String channelId) {

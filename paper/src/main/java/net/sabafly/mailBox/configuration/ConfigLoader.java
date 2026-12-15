@@ -173,7 +173,14 @@ public class ConfigLoader implements LegacyConfigMigrator {
                 if (target.virtual()) {
                     return false;
                 }
+                // Ensure core notification.channels migration is committed before any
+                // module claims and removes a legacy section (e.g. notification.toast).
+                boolean coreMigrated = migrateLegacyNotificationChannels(root);
                 if (!migrator.test(target)) {
+                    if (coreMigrated) {
+                        loader.save(root);
+                        this.config = root.get(Config.class, this.config);
+                    }
                     return false;
                 }
                 if (path.size() == 1) {
@@ -183,6 +190,9 @@ public class ConfigLoader implements LegacyConfigMigrator {
                     root.node(parentPath).removeChild(path.getLast());
                 }
                 loader.save(root);
+                if (coreMigrated) {
+                    this.config = root.get(Config.class, this.config);
+                }
                 return true;
             } catch (Exception e) {
                 logger.error("Failed to migrate legacy config section {}", String.join(".", path), e);

@@ -108,7 +108,7 @@ public final class PacketEventsModule implements MailBoxModule {
             ch = channel;
         }
         if (path != null && ch != null) {
-            ch.updateConfig(ToastChannelConfig.loadOrCreate(path));
+            ch.updateConfig(ToastChannelConfig.loadOrMigrate(path, legacyConfigMigrator));
         }
     }
 
