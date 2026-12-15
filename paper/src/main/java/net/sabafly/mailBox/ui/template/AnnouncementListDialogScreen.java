@@ -215,11 +215,13 @@ public class AnnouncementListDialogScreen extends DialogScreen {
                 miniMessage().deserialize(
                         msg.announcementStopConfirmContent,
                         Placeholder.unparsed("template", ann.subject())),
-                () -> templateService.cancelAnnouncement(ann.id()).whenComplete((_, err) -> {
+                () -> templateService.cancelAnnouncement(ann.id()).whenComplete((cancelled, err) -> {
                     if (err != null) {
                         this.statusBanner = Component.text(UiManager.describeError(err), NamedTextColor.RED);
-                    } else {
+                    } else if (Boolean.TRUE.equals(cancelled)) {
                         this.statusBanner = miniMessage().deserialize(msg.announcementStoppedBanner);
+                    } else {
+                        this.statusBanner = miniMessage().deserialize(msg.announcementAlreadyStoppedBanner);
                     }
                     navigator.pop();
                 })));

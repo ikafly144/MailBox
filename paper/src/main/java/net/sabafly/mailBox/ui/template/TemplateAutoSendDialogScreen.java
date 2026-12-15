@@ -17,6 +17,7 @@ import net.sabafly.mailBox.ui.core.UiManager;
 import net.sabafly.mailBox.ui.dialog.DialogBuilderHelper;
 import net.sabafly.mailBox.ui.dialog.DialogScreen;
 import net.sabafly.mailBox.utils.DateUtils;
+import net.sabafly.mailBox.utils.ThreadUtils;
 import org.bukkit.entity.Player;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
@@ -175,12 +176,6 @@ public class TemplateAutoSendDialogScreen extends DialogScreen {
             }
         }
 
-        if (parsedStart != null && parsedEnd != null && !parsedEnd.isAfter(parsedStart)) {
-            this.errorMessage = miniMessage().deserialize(msg.templateAutoSendRangeError);
-            refresh();
-            return;
-        }
-
         @Nullable Duration parsedInterval = null;
         if (!intervalInput.isBlank()) {
             Optional<Duration> opt = DateUtils.parseDuration(intervalInput);
@@ -194,6 +189,12 @@ public class TemplateAutoSendDialogScreen extends DialogScreen {
 
         if (enabled && parsedStart == null) {
             parsedStart = LocalDateTime.now().withSecond(0).withNano(0);
+        }
+
+        if (parsedStart != null && parsedEnd != null && !parsedEnd.isAfter(parsedStart)) {
+            this.errorMessage = miniMessage().deserialize(msg.templateAutoSendRangeError);
+            refresh();
+            return;
         }
 
         @Nullable String parsedPermission = permissionInput.isBlank() ? null : permissionInput;
@@ -211,7 +212,11 @@ public class TemplateAutoSendDialogScreen extends DialogScreen {
                 return;
             }
             onSavedBanner.accept(miniMessage().deserialize(msg.templateAutoSendSavedBanner));
-            navigator.pop();
+            ThreadUtils.runSync(viewer, () -> {
+                if (navigator.current().orElse(null) == this) {
+                    navigator.pop();
+                }
+            });
         });
     }
 }

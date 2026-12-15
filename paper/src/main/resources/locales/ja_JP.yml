@@ -388,4 +388,5 @@ announcement-stop-tooltip: "<gray>新規ユーザーへの送付を早期終了�
 announcement-stop-confirm-title: "アナウンス配信の停止"
 announcement-stop-confirm-content: "<yellow><white><template></white> の新規ユーザー向け送付を停止しますか？（すでに配信済みのメールは削除されません）</yellow>"
 announcement-stopped-banner: "<green>アナウンス配信を停止しました。</green>"
+announcement-already-stopped-banner: "<yellow>このアナウンスはすでに終了または停止済みです。</yellow>"
 announcement-delivered-count: "配信済み: <count>人"

@@ -388,4 +388,5 @@ announcement-stop-tooltip: "<gray>Stop delivering this announcement to newly joi
 announcement-stop-confirm-title: "Stop Announcement"
 announcement-stop-confirm-content: "<yellow>Stop delivering <white><template></white> to newly joined players? Already delivered mails will not be removed.</yellow>"
 announcement-stopped-banner: "<green>Announcement stopped.</green>"
+announcement-already-stopped-banner: "<yellow>Announcement was already ended or stopped.</yellow>"
 announcement-delivered-count: "Delivered: <count>"

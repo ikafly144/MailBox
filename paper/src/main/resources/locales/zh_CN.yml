@@ -389,4 +389,5 @@ announcement-stop-tooltip: "<gray>停止向新加入的玩家发送此公告</gr
 announcement-stop-confirm-title: "停止公告"
 announcement-stop-confirm-content: "<yellow>确定停止向新加入的玩家发送 <white><template></white>？（已发送的邮件不会被删除）</yellow>"
 announcement-stopped-banner: "<green>已停止公告。</green>"
+announcement-already-stopped-banner: "<yellow>此公告已结束或已停止。</yellow>"
 announcement-delivered-count: "已发送: <count>"

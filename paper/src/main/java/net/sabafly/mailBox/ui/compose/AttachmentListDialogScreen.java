@@ -17,11 +17,13 @@ import net.sabafly.mailBox.mail.attachments.VaultValueAttachment;
 import net.sabafly.mailBox.ui.core.DialogClickScope;
 import net.sabafly.mailBox.ui.core.ScreenNavigator;
 import net.sabafly.mailBox.ui.core.UiComponents;
+import net.sabafly.mailBox.ui.core.UiManager;
 import net.sabafly.mailBox.ui.dialog.DialogBuilderHelper;
 import net.sabafly.mailBox.ui.dialog.DialogScreen;
 import net.sabafly.mailBox.ui.dialog.TextInputDialogScreen;
 import net.sabafly.mailBox.ui.inventory.ItemPickerScreen;
 import net.sabafly.mailBox.utils.EconomyUtils;
+import net.sabafly.mailBox.utils.ThreadUtils;
 import org.bukkit.entity.Player;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
@@ -32,6 +34,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.regex.Matcher;
 
 import static net.kyori.adventure.text.minimessage.MiniMessage.miniMessage;
@@ -49,7 +52,9 @@ public class AttachmentListDialogScreen extends DialogScreen {
     private final List<IAttachment<?, ?>> attachments;
     private final boolean templateMode;
     private final boolean codMode;
-    private final Consumer<List<IAttachment<?, ?>>> onSave;
+    private final @Nullable Consumer<List<IAttachment<?, ?>>> onSave;
+    private final @Nullable Function<List<IAttachment<?, ?>>, CompletableFuture<Void>> onSaveAsync;
+    private boolean saving;
     private @Nullable Component errorBanner;
 
     public AttachmentListDialogScreen(
@@ -73,6 +78,33 @@ public class AttachmentListDialogScreen extends DialogScreen {
         this.templateMode = templateMode;
         this.codMode = codMode;
         this.onSave = Objects.requireNonNull(onSave, "onSave");
+        this.onSaveAsync = null;
+    }
+
+    private AttachmentListDialogScreen(
+            Player viewer,
+            ScreenNavigator navigator,
+            List<IAttachment<?, ?>> initialAttachments,
+            boolean templateMode,
+            boolean codMode,
+            Function<List<IAttachment<?, ?>>, CompletableFuture<Void>> onSaveAsync) {
+        super(viewer, navigator);
+        this.attachments = new ArrayList<>(Objects.requireNonNull(initialAttachments, "initialAttachments"));
+        this.templateMode = templateMode;
+        this.codMode = codMode;
+        this.onSave = null;
+        this.onSaveAsync = Objects.requireNonNull(onSaveAsync, "onSaveAsync");
+    }
+
+    public static AttachmentListDialogScreen withAsyncSave(
+            Player viewer,
+            ScreenNavigator navigator,
+            List<IAttachment<?, ?>> initialAttachments,
+            boolean templateMode,
+            boolean codMode,
+            Function<List<IAttachment<?, ?>>, CompletableFuture<Void>> onSaveAsync) {
+        return new AttachmentListDialogScreen(
+                viewer, navigator, initialAttachments, templateMode, codMode, onSaveAsync);
     }
 
     private boolean canAddMore(Config cfg) {
@@ -223,10 +255,7 @@ public class AttachmentListDialogScreen extends DialogScreen {
 
         ActionButton exitButton = DialogBuilderHelper.button(
                 miniMessage().deserialize(msg.backButton),
-                (_, _) -> {
-                    onSave.accept(List.copyOf(attachments));
-                    navigator.pop();
-                });
+                (_, _) -> handleExit());
 
         Dialog dialog = Dialog.create(factory -> factory.empty()
                 .base(DialogBuilderHelper.base(miniMessage().deserialize(msg.attachmentMenuTitle), false)
@@ -234,6 +263,34 @@ public class AttachmentListDialogScreen extends DialogScreen {
                         .build())
                 .type(DialogBuilderHelper.multiActionOrNotice(actions, exitButton, 2)));
         return CompletableFuture.completedFuture(dialog);
+    }
+
+    private void handleExit() {
+        List<IAttachment<?, ?>> snapshot = List.copyOf(attachments);
+        if (onSaveAsync != null) {
+            if (saving) {
+                return;
+            }
+            saving = true;
+            onSaveAsync.apply(snapshot).whenComplete((_, err) -> ThreadUtils.runSync(viewer, () -> {
+                saving = false;
+                if (err != null) {
+                    errorBanner = Component.text(UiManager.describeError(err), NamedTextColor.RED);
+                    if (navigator.current().orElse(null) == this) {
+                        refresh();
+                    }
+                    return;
+                }
+                if (navigator.current().orElse(null) == this) {
+                    navigator.pop();
+                }
+            }));
+            return;
+        }
+        if (onSave != null) {
+            onSave.accept(snapshot);
+        }
+        navigator.pop();
     }
 
     private void openExpirationEditor(IAttachment<?, ?> att, Messages msg) {

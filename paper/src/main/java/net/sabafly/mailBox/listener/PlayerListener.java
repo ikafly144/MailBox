@@ -11,6 +11,8 @@ import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.plugin.Plugin;
 import org.jspecify.annotations.NullMarked;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.Objects;
 
@@ -18,6 +20,8 @@ import static net.sabafly.mailBox.MailBox.database;
 
 @NullMarked
 public class PlayerListener implements Listener {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(PlayerListener.class);
 
     private final ScheduleManager scheduleManager;
     private final PlayerMailStatsCache statsCache;
@@ -45,7 +49,12 @@ public class PlayerListener implements Listener {
         var mailUser = new PlayerMailUser(player, PlayerMailUser.keyOf(player));
         Bukkit.getAsyncScheduler().runNow(plugin, _ -> {
             var user = database().getOrCreateUser(mailUser);
-            templateService.deliverActiveAnnouncements(user);
+            try {
+                templateService.deliverActiveAnnouncements(user);
+            } catch (Exception e) {
+                LOGGER.warn("Failed to deliver active announcements on login for {} ({})",
+                        player.getName(), player.getUniqueId(), e);
+            }
             scheduleManager.checkNotify(player, user, true);
         });
     }

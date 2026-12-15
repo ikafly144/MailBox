@@ -50,6 +50,16 @@ public interface TemplateService {
      */
     CompletableFuture<TemplateAnnouncement> announce(UUID templateId, @Nullable LocalDateTime endAt);
 
+    /**
+     * Resumes delivering an existing, non-cancelled announcement to any
+     * registered player users who have not yet received it, without duplicating
+     * deliveries to players who already received this announcement.
+     *
+     * @param announcementId announcement UUID
+     * @return the announcement snapshot with its updated total delivered count
+     */
+    CompletableFuture<TemplateAnnouncement> resumeAnnouncement(UUID announcementId);
+
     CompletableFuture<Optional<TemplateAnnouncement>> findAnnouncement(UUID announcementId);
 
     CompletableFuture<Page<TemplateAnnouncement>> listAnnouncements(int page, int pageSize);

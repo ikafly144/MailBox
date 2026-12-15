@@ -5,6 +5,7 @@ import net.sabafly.mailBox.configuration.Config;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 
+import java.time.DateTimeException;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -133,7 +134,12 @@ public class DateUtils {
         String trimmed = raw.trim();
         Optional<Duration> duration = parseDuration(trimmed);
         if (duration.isPresent()) {
-            return now.plus(duration.get());
+            try {
+                return now.plus(duration.get());
+            } catch (DateTimeException | ArithmeticException e) {
+                throw new IllegalArgumentException(
+                        "Duration overflows supported date-time range: '" + trimmed + "'", e);
+            }
         }
         try {
             return parse(trimmed, dateFormat, zoneOffsetHours);

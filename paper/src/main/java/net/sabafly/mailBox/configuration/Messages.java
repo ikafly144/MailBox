@@ -421,5 +421,6 @@ public class Messages {
         public String announcementStopConfirmTitle = "Stop Announcement";
         public String announcementStopConfirmContent = "<yellow>Stop delivering <white><template></white> to newly joined players? Already delivered mails will not be removed.</yellow>";
         public String announcementStoppedBanner = "<green>Announcement stopped.</green>";
+        public String announcementAlreadyStoppedBanner = "<yellow>Announcement was already ended or stopped.</yellow>";
         public String announcementDeliveredCount = "Delivered: <count>";
 }

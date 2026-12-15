@@ -19,6 +19,7 @@ import net.sabafly.mailBox.ui.core.ScreenNavigator;
 import net.sabafly.mailBox.ui.core.UiManager;
 import net.sabafly.mailBox.ui.dialog.DialogBuilderHelper;
 import net.sabafly.mailBox.ui.dialog.DialogScreen;
+import net.sabafly.mailBox.utils.ThreadUtils;
 import net.sabafly.mailbox.api.attachment.AttachmentType;
 import net.sabafly.mailbox.api.model.MailUser;
 import net.sabafly.mailbox.api.service.UserService;
@@ -201,7 +202,11 @@ public class TemplateBasicEditDialogScreen extends DialogScreen {
                 return;
             }
             onSavedBanner.accept(miniMessage().deserialize(msg.templateUpdatedBanner));
-            navigator.pop();
+            ThreadUtils.runSync(viewer, () -> {
+                if (navigator.current().orElse(null) == this) {
+                    navigator.pop();
+                }
+            });
         });
     }
 }

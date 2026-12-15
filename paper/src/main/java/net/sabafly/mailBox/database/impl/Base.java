@@ -1446,6 +1446,8 @@ public abstract class Base implements Database {
         String templateIdStr = template.id().toString();
         try {
             runInTransaction(conn -> {
+                runner.execute(conn, "UPDATE mailbox_template_announcements SET template_id = NULL WHERE template_id = ?",
+                        templateIdStr);
                 runner.execute(conn, "DELETE FROM mailbox_template_attachments WHERE template_id = ?", templateIdStr);
                 runner.execute(conn, "DELETE FROM mailbox_template_metadata WHERE template_id = ?", templateIdStr);
                 runner.execute(conn, "DELETE FROM mailbox_templates WHERE id = ?", templateIdStr);
@@ -2547,7 +2549,7 @@ public abstract class Base implements Database {
                     conn,
                     "SELECT * FROM mailbox_template_announcements ORDER BY announced_at DESC, id ASC LIMIT ? OFFSET ?",
                     safeSize,
-                    (safePage - 1) * safeSize);
+                    (long) (safePage - 1) * safeSize);
         } catch (SQLException e) {
             LOGGER.error("Failed to list template announcements", e);
             throw MailException.databaseError("Failed to list template announcements", e);
@@ -2576,7 +2578,7 @@ public abstract class Base implements Database {
                     "SELECT * FROM mailbox_template_announcements WHERE template_id = ? ORDER BY announced_at DESC, id ASC LIMIT ? OFFSET ?",
                     templateId.toString(),
                     safeSize,
-                    (safePage - 1) * safeSize);
+                    (long) (safePage - 1) * safeSize);
         } catch (SQLException e) {
             LOGGER.error("Failed to list template announcements for template: {}", templateId, e);
             throw MailException.databaseError("Failed to list template announcements by template", e);

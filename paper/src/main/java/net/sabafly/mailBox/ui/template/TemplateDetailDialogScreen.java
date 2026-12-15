@@ -157,7 +157,7 @@ public class TemplateDetailDialogScreen extends DialogScreen {
                     BUTTON_WIDTH,
                     (_, _) -> {
                         this.statusBanner = null;
-                        navigator.push(new AttachmentListDialogScreen(
+                        navigator.push(AttachmentListDialogScreen.withAsyncSave(
                                 viewer,
                                 navigator,
                                 template.attachmentsInternal(),
@@ -166,14 +166,9 @@ public class TemplateDetailDialogScreen extends DialogScreen {
                                 updated -> {
                                     MailTemplateImpl copy = new MailTemplateImpl(template);
                                     copy.setAttachments(updated);
-                                    templateService.update(copy).whenComplete((_, err) -> {
-                                        if (err != null) {
-                                            this.statusBanner = Component.text(
-                                                    UiManager.describeError(err), NamedTextColor.RED);
-                                        } else {
-                                            this.statusBanner = miniMessage().deserialize(msg.templateUpdatedBanner);
-                                        }
-                                    });
+                                    return templateService.update(copy)
+                                            .thenRun(() -> this.statusBanner = miniMessage()
+                                                    .deserialize(msg.templateUpdatedBanner));
                                 }));
                     }));
             actions.add(DialogBuilderHelper.button(

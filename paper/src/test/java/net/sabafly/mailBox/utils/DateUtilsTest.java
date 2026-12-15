@@ -56,5 +56,7 @@ class DateUtilsTest {
 
         assertThrows(IllegalArgumentException.class,
                 () -> DateUtils.parseEndAt("not-a-valid-date", now, FORMAT, 9));
+        assertThrows(IllegalArgumentException.class,
+                () -> DateUtils.parseEndAt("9223372036854775807s", now, FORMAT, 9));
     }
 }

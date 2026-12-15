@@ -22,6 +22,8 @@ import net.sabafly.mailbox.api.service.MailService;
 import net.sabafly.mailbox.api.service.TemplateService;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -36,6 +38,8 @@ import java.util.function.Supplier;
 
 @NullMarked
 public class TemplateServiceImpl implements TemplateService {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(TemplateServiceImpl.class);
 
     private final Database database;
     private final AsyncExecutor executor;
@@ -211,17 +215,51 @@ public class TemplateServiceImpl implements TemplateService {
             TemplateAnnouncementImpl snapshot = TemplateAnnouncementImpl.fromTemplate(template, now, endAt);
             database.createTemplateAnnouncement(snapshot);
 
-            List<PlayerMailUser> players = database.getAllPlayerUsers();
-            long delivered = 0L;
-            for (PlayerMailUser player : players) {
-                MailImpl mail = snapshot.createMail(player);
-                if (database.tryDeliverAnnouncementMail(player, snapshot, mail)) {
-                    delivered++;
+            return broadcastToRegisteredPlayers(snapshot);
+        });
+    }
+
+    @Override
+    public CompletableFuture<TemplateAnnouncement> resumeAnnouncement(UUID announcementId) {
+        Objects.requireNonNull(announcementId, "announcementId");
+        return executor.supplyAsync(() -> {
+            TemplateAnnouncementImpl announcement = database.getTemplateAnnouncement(announcementId)
+                    .orElseThrow(() -> MailException.announcementNotFound(announcementId));
+            if (announcement.isCancelled()) {
+                throw new IllegalStateException("Cannot resume a cancelled announcement: " + announcementId);
+            }
+            if (!isAnnouncementDeliverable(announcement)) {
+                throw MailException.codDisabled("Announcement cannot be delivered under current COD/Vault settings");
+            }
+            return broadcastToRegisteredPlayers(announcement);
+        });
+    }
+
+    private TemplateAnnouncement broadcastToRegisteredPlayers(TemplateAnnouncementImpl announcement) {
+        List<PlayerMailUser> players = database.getAllPlayerUsers();
+        long newlyDelivered = 0L;
+        for (PlayerMailUser player : players) {
+            try {
+                MailImpl mail = announcement.createMail(player);
+                if (database.tryDeliverAnnouncementMail(player, announcement, mail)) {
+                    newlyDelivered++;
                     statsInvalidator.accept(player.id());
                 }
+            } catch (RuntimeException e) {
+                LOGGER.warn("Failed to deliver announcement {} to player {} ({}); continuing with remaining recipients",
+                        announcement.id(), player.name(), player.id(), e);
             }
-            return (TemplateAnnouncement) snapshot.withDeliveredCount(delivered);
-        });
+        }
+        long fallbackCount = announcement.deliveredCount() + newlyDelivered;
+        try {
+            return database.getTemplateAnnouncement(announcement.id())
+                    .<TemplateAnnouncement>map(a -> a)
+                    .orElseGet(() -> announcement.withDeliveredCount(fallbackCount));
+        } catch (RuntimeException e) {
+            LOGGER.warn("Failed to reload announcement {} after broadcast; returning best-effort count {}",
+                    announcement.id(), fallbackCount, e);
+            return announcement.withDeliveredCount(fallbackCount);
+        }
     }
 
     @Override
@@ -286,20 +324,23 @@ public class TemplateServiceImpl implements TemplateService {
         List<UUID> activeIds = active.stream().map(TemplateAnnouncementImpl::id).toList();
         Set<UUID> alreadyDelivered = database.getDeliveredAnnouncementIds(user.id(), activeIds);
         int delivered = 0;
-        for (TemplateAnnouncementImpl announcement : active) {
-            if (alreadyDelivered.contains(announcement.id())) {
-                continue;
+        try {
+            for (TemplateAnnouncementImpl announcement : active) {
+                if (alreadyDelivered.contains(announcement.id())) {
+                    continue;
+                }
+                if (!isAnnouncementDeliverable(announcement)) {
+                    continue;
+                }
+                MailImpl mail = announcement.createMail(user);
+                if (database.tryDeliverAnnouncementMail(user, announcement, mail)) {
+                    delivered++;
+                }
             }
-            if (!isAnnouncementDeliverable(announcement)) {
-                continue;
+        } finally {
+            if (delivered > 0) {
+                statsInvalidator.accept(user.id());
             }
-            MailImpl mail = announcement.createMail(user);
-            if (database.tryDeliverAnnouncementMail(user, announcement, mail)) {
-                delivered++;
-            }
-        }
-        if (delivered > 0) {
-            statsInvalidator.accept(user.id());
         }
         return delivered;
     }
