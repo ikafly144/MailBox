@@ -61,6 +61,7 @@ import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.when;
 
@@ -189,6 +190,8 @@ class MailServiceCodTest {
         when(player.hasPermission("mailbox.mailto.namespace.*")).thenReturn(false);
         when(player.permissionValue("mailbox.mailto.namespace.minecraft")).thenReturn(TriState.TRUE);
         when(player.permissionValue(ArgumentMatchers.startsWith("mailbox.mailto.user."))).thenReturn(TriState.NOT_SET);
+        when(player.permissionValue(ArgumentMatchers.startsWith("mailbox.attachment.currency."))).thenReturn(TriState.NOT_SET);
+        when(player.permissionValue("mailbox.attachment.currency.*")).thenReturn(TriState.TRUE);
         doAnswer(inv -> {
             ItemStack item = inv.getArgument(0);
             givenItems.add(item);
@@ -705,6 +708,63 @@ class MailServiceCodTest {
                 "Default currency attachment must snapshot the withdrawn CurrencyId");
         assertEquals(explicitId, saved.get(1).content().currency(),
                 "Explicit currency attachment must preserve its CurrencyId");
+    }
+
+
+    @Test
+    void sendFromPlayerRejectsCurrencyAttachmentWhenCurrencyPermissionDenied() {
+        EconomyProvider provider = Mockito.mock(EconomyProvider.class);
+        when(provider.has(any(Player.class), any(BigDecimal.class), anyString())).thenReturn(true);
+        when(provider.withdraw(any(Player.class), any(), any(BigDecimal.class), anyString())).thenReturn(true);
+
+        CurrencyId goldId = CurrencyId.parse("vault2:gold");
+        CurrencyId gemsId = CurrencyId.parse("vault2:gems");
+        ResolvedCurrency resolvedGold = new ResolvedCurrency(provider, goldId);
+        ResolvedCurrency resolvedGems = new ResolvedCurrency(provider, gemsId);
+
+        // Deny only vault2:gems while keeping mailbox.attachment.currency.* = TRUE
+        when(sellerPlayer.permissionValue("mailbox.attachment.currency.vault2.gems")).thenReturn(TriState.FALSE);
+
+        CurrencyAttachment deniedAttachment = new CurrencyAttachment(
+                "Gems", false, dummyIcon, null, Duration.ofDays(7),
+                new BigDecimal("10"), gemsId);
+        CurrencyAttachment allowedAttachment = new CurrencyAttachment(
+                "Gold", false, dummyIcon, null, Duration.ofDays(7),
+                new BigDecimal("10"), goldId);
+
+        config.mail.mailPrice = 0;
+        config.mail.attachmentPrice = 0;
+
+        MailServiceImpl.EconomyOperations noopOps = new MailServiceImpl.EconomyOperations() {
+            @Override public boolean has(Player p, double a) { return true; }
+            @Override public boolean withdraw(Player p, double a) { return true; }
+            @Override public boolean deposit(Player p, double a) { return true; }
+            @Override public String format(double a) { return String.valueOf(a); }
+        };
+        MailServiceImpl.PayoutAttachmentFactory noopFactory = (amount, expireDuration) ->
+                new CurrencyAttachment(String.valueOf(amount), false, dummyIcon, null, expireDuration,
+                        BigDecimal.valueOf(amount), null);
+        MailServiceImpl service = new MailServiceImpl(
+                database, executor, () -> config, vaultEnabled::get,
+                event -> {
+                    firedEvents.add(event);
+                    customEventHook.accept(event);
+                },
+                (_, r) -> {
+                    try (var mocked = Mockito.mockStatic(EconomyUtils.class)) {
+                        mocked.when(() -> EconomyUtils.resolve(goldId)).thenReturn(Optional.of(resolvedGold));
+                        mocked.when(() -> EconomyUtils.resolve(gemsId)).thenReturn(Optional.of(resolvedGems));
+                        r.run();
+                    }
+                },
+                Messages::new, noopOps, noopFactory, _ -> {});
+
+        assertThrowsMailException(MailException.ErrorCode.PERMISSION_DENIED, () ->
+                service.sendFromPlayer(sellerPlayer, buyerUser, "Denied", "body", List.of(deniedAttachment)).join());
+        Mockito.verify(provider, Mockito.never()).withdraw(any(Player.class), any(), any(BigDecimal.class), anyString());
+
+        Mail sent = service.sendFromPlayer(sellerPlayer, buyerUser, "Allowed", "body", List.of(allowedAttachment)).join();
+        assertEquals(1, sent.attachments().size());
     }
 
     private static final class TestH2 extends H2 {

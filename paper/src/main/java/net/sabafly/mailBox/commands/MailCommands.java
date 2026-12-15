@@ -30,6 +30,7 @@ import net.sabafly.mailBox.notification.NotificationChannel;
 import java.util.Locale;
 import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import net.sabafly.mailbox.api.attachment.CurrencyId;
+import net.sabafly.mailBox.module.extension.CurrencyPermissions;
 import net.sabafly.mailBox.module.extension.ResolvedCurrency;
 import java.math.BigDecimal;
 import net.sabafly.mailBox.module.extension.AttachmentCommandContributor;
@@ -588,17 +589,23 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                                         return factory.message(message);
                                                                                 })));
                 typeNode.then(Commands.literal("money")
-                                .requires(ctx -> ctx.getSender().hasPermission("mailbox.attachment.vault"))
                                 .requires(_ -> EconomyUtils.isAvailable())
+                                .requires(ctx -> MailBox.tryExtensions()
+                                                .map(ext -> CurrencyPermissions.hasAnyCurrencyPermission(
+                                                                ctx.getSender(), ext.availableCurrencies()))
+                                                .orElse(false))
                                 .then(attachmentIcon(
                                                 Commands.argument("amount", StringArgumentType.word())
                                                                 .then(attachmentIcon(
                                                                                 Commands.argument("currency", StringArgumentType.string())
-                                                                                                .suggests((_, builder) -> {
+                                                                                                .suggests((ctx, builder) -> {
                                                                                                         String remaining = builder.getRemainingLowerCase();
                                                                                                         String stripped = remaining.startsWith("\"") ? remaining.substring(1) : remaining;
                                                                                                         MailBox.tryExtensions().ifPresent(ext -> {
                                                                                                                 for (ResolvedCurrency resolved : ext.availableCurrencies()) {
+                                                                                                                        if (!CurrencyPermissions.hasPermission(ctx.getSource().getSender(), resolved.id())) {
+                                                                                                                                continue;
+                                                                                                                        }
                                                                                                                         String key = resolved.id().asString();
                                                                                                                         if (key.startsWith(stripped)) {
                                                                                                                                 builder.suggest(StringArgumentType.escapeIfRequired(key));
@@ -720,6 +727,20 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                 return Command.SINGLE_SUCCESS;
                         }
                         IAttachment<?, ?> internal = IAttachment.templateFromApi(attachment);
+                        if (internal instanceof CurrencyAttachment currencyAttachment) {
+                                CurrencyId requestedId = currencyAttachment.content().currency();
+                                CurrencyId targetId = requestedId != null
+                                                ? requestedId
+                                                : EconomyUtils.resolve(null).map(ResolvedCurrency::id).orElse(null);
+                                if (targetId == null || !CurrencyPermissions.hasPermission(context.getSource().getSender(), targetId)) {
+                                        String requiredNode = targetId != null
+                                                        ? CurrencyPermissions.permissionNode(targetId)
+                                                        : CurrencyPermissions.WILDCARD;
+                                        throw new SimpleCommandExceptionType(
+                                                        () -> "Missing permission: " + requiredNode)
+                                                        .create();
+                                }
+                        }
                         database().createTemplateAttachment(template, internal);
                         context.getSource().getSender().sendMessage(miniMessage().deserialize(
                                         messages().templateAttachmentAddSuccess,

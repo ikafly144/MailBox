@@ -9,6 +9,7 @@ import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.sabafly.mailBox.MailBox;
 import net.sabafly.mailBox.module.extension.ResolvedCurrency;
+import net.sabafly.mailBox.module.extension.CurrencyPermissions;
 import net.sabafly.mailBox.module.extension.ModuleExtensions;
 import net.sabafly.mailBox.mail.attachments.CurrencyAttachment;
 import java.util.regex.Matcher;
@@ -190,10 +191,13 @@ public class AttachmentListDialogScreen extends DialogScreen {
                     }));
         }
 
-        if (!codMode && viewer.hasPermission("mailbox.attachment.vault")) {
+        if (!codMode) {
             List<ResolvedCurrency> currencies = MailBox.tryExtensions()
                     .map(ModuleExtensions::availableCurrencies)
-                    .orElse(List.of());
+                    .orElse(List.of())
+                    .stream()
+                    .filter(c -> CurrencyPermissions.hasPermission(viewer, c.id()))
+                    .toList();
             for (ResolvedCurrency resolvedCurrency : currencies) {
                 String labelName = resolvedCurrency.currencyNamePlural();
                 if (labelName.isBlank()) {

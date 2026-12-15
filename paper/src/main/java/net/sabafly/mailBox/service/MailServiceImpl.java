@@ -36,6 +36,7 @@ import net.sabafly.mailBox.mail.PlayerMailUser;
 import net.sabafly.mailBox.mail.SystemMailUser;
 import net.sabafly.mailBox.mail.attachments.ItemAttachment;
 import net.sabafly.mailBox.mail.attachments.CurrencyAttachment;
+import net.sabafly.mailBox.module.extension.CurrencyPermissions;
 import net.sabafly.mailBox.module.extension.ResolvedCurrency;
 import net.sabafly.mailBox.utils.EconomyUtils;
 import net.sabafly.mailBox.utils.PlaceholderUtils;
@@ -373,6 +374,19 @@ public class MailServiceImpl implements MailService {
           "Cannot send mail to " + receiver.key().asMinimalString()));
     }
 
+    for (IAttachment<?, ?> attachment : attachments) {
+      if (attachment instanceof CurrencyAttachment currencyAttachment) {
+        @Nullable CurrencyId requestedId = currencyAttachment.content().currency();
+        @Nullable CurrencyId targetId = requestedId != null
+            ? requestedId
+            : EconomyUtils.resolve(null).map(ResolvedCurrency::id).orElse(null);
+        if (targetId != null && !CurrencyPermissions.hasPermission(sender, targetId)) {
+          return CompletableFuture.failedFuture(MailException.permissionDenied(
+              "Missing " + CurrencyPermissions.permissionNode(targetId) + " permission"));
+        }
+      }
+    }
+
     Config config = configSupplier.get();
     boolean isCod = codPrice > 0.0;
     if (isCod) {
@@ -462,6 +476,14 @@ public class MailServiceImpl implements MailService {
                 @Nullable ResolvedCurrency attCurrency = null;
                 if (attachment instanceof CurrencyAttachment va) {
                   attCurrency = EconomyUtils.resolve(va.content().currency()).orElse(null);
+                  if (attCurrency != null && !CurrencyPermissions.hasPermission(sender, attCurrency.id())) {
+                    rollbackSendResources(sender, charged ? totalPrice : 0.0, feeCurrency,
+                        consumed, attachmentCurrencies, senderWorld);
+                    consumeFuture.completeExceptionally(
+                        MailException.permissionDenied(
+                            "Missing " + CurrencyPermissions.permissionNode(attCurrency.id()) + " permission"));
+                    return;
+                  }
                   ok = attCurrency != null
                       && attCurrency.withdraw(sender, senderWorld, va.content().amount());
                 } else {

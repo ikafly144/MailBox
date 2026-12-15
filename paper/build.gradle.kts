@@ -119,10 +119,14 @@ paper {
                 "mailbox.inbox" to true,
                 "mailbox.send" to true,
                 "mailbox.attachment.item" to true,
-                "mailbox.attachment.vault" to true,
+                "mailbox.attachment.currency.*" to true,
                 "mailbox.cod.send" to true,
                 "mailbox.mailto.namespace.minecraft" to true
             )
+        }
+        register("mailbox.attachment.currency.*") {
+            description = "Allows the user to attach any currency to mail"
+            default = BukkitPluginDescription.Permission.Default.TRUE
         }
     }
 }
