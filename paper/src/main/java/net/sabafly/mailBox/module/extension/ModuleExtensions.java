@@ -125,7 +125,17 @@ public final class ModuleExtensions {
     }
 
     public boolean hasAvailablePlaceholderResolver() {
-        return placeholderResolvers.stream().map(e -> e.value).anyMatch(PlaceholderResolver::isAvailable);
+        for (RegistrationEntry<PlaceholderResolver> entry : placeholderResolvers) {
+            PlaceholderResolver resolver = entry.value;
+            try {
+                if (resolver.isAvailable()) {
+                    return true;
+                }
+            } catch (Throwable t) {
+                LOGGER.warn("Placeholder resolver '{}' isAvailable() failed", safeResolverId(resolver), t);
+            }
+        }
+        return false;
     }
 
     public String resolvePlaceholders(OfflinePlayer player, String text) {
@@ -134,23 +144,44 @@ public final class ModuleExtensions {
         if (placeholderResolvers.isEmpty()) {
             return text;
         }
-        List<PlaceholderResolver> ordered = placeholderResolvers.stream()
-                .map(e -> e.value)
-                .filter(PlaceholderResolver::isAvailable)
-                .sorted(Comparator.comparingInt(PlaceholderResolver::priority).reversed())
-                .toList();
+        record PrioritizedResolver(PlaceholderResolver resolver, int priority) {
+        }
+        List<PrioritizedResolver> ordered = new ArrayList<>();
+        for (RegistrationEntry<PlaceholderResolver> entry : placeholderResolvers) {
+            PlaceholderResolver resolver = entry.value;
+            try {
+                if (!resolver.isAvailable()) {
+                    continue;
+                }
+                ordered.add(new PrioritizedResolver(resolver, resolver.priority()));
+            } catch (Throwable t) {
+                LOGGER.warn("Placeholder resolver '{}' failed during availability/priority check",
+                        safeResolverId(resolver), t);
+            }
+        }
+        ordered.sort(Comparator.comparingInt(PrioritizedResolver::priority).reversed());
         String current = text;
-        for (PlaceholderResolver resolver : ordered) {
+        for (PrioritizedResolver pr : ordered) {
+            PlaceholderResolver resolver = pr.resolver();
             try {
                 String next = resolver.resolve(player, current);
                 if (next != null) {
                     current = next;
                 }
             } catch (Throwable t) {
-                LOGGER.warn("Placeholder resolver '{}' failed", resolver.id(), t);
+                LOGGER.warn("Placeholder resolver '{}' failed", safeResolverId(resolver), t);
             }
         }
         return current;
+    }
+
+    private static String safeResolverId(PlaceholderResolver resolver) {
+        try {
+            String id = resolver.id();
+            return id != null ? id : resolver.getClass().getName();
+        } catch (Throwable t) {
+            return resolver.getClass().getName();
+        }
     }
 
     // ---- Notification channels ----

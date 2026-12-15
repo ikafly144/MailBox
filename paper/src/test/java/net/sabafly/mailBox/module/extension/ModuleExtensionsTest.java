@@ -247,6 +247,35 @@ class ModuleExtensionsTest {
         assertEquals(AttachmentType.ITEM, Base.parseAttachmentType("ITEM"));
     }
 
+
+    @Test
+    void placeholderResolutionIsolatesAvailabilityPriorityAndIdFailures() {
+        var extensions = new ModuleExtensions();
+        OfflinePlayer player = Mockito.mock(OfflinePlayer.class);
+
+        extensions.registerPlaceholderResolver(new PlaceholderResolver() {
+            @Override public String id() { throw new IllegalStateException("id boom"); }
+            @Override public boolean isAvailable() { throw new RuntimeException("avail boom"); }
+            @Override public String resolve(OfflinePlayer p, String text) { return text; }
+        });
+        extensions.registerPlaceholderResolver(new PlaceholderResolver() {
+            @Override public String id() { throw new IllegalStateException("id boom 2"); }
+            @Override public int priority() { throw new RuntimeException("priority boom"); }
+            @Override public String resolve(OfflinePlayer p, String text) { return text; }
+        });
+        extensions.registerPlaceholderResolver(new PlaceholderResolver() {
+            @Override public String id() { throw new IllegalStateException("id boom 3"); }
+            @Override public String resolve(OfflinePlayer p, String text) { throw new RuntimeException("resolve boom"); }
+        });
+        extensions.registerPlaceholderResolver(new PlaceholderResolver() {
+            @Override public String id() { return "healthy"; }
+            @Override public String resolve(OfflinePlayer p, String text) { return text.replace("{ok}", "YES"); }
+        });
+
+        assertTrue(extensions.hasAvailablePlaceholderResolver());
+        assertEquals("status=YES", extensions.resolvePlaceholders(player, "status={ok}"));
+    }
+
     private static EconomyProvider stubEconomy(
             String namespace, int priority, String defaultCurrency, Set<String> currencies, String prefix) {
         return new EconomyProvider() {

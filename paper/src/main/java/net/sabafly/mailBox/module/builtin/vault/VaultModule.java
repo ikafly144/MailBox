@@ -12,6 +12,7 @@ import org.bukkit.plugin.RegisteredServiceProvider;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
 
@@ -45,6 +46,7 @@ public final class VaultModule implements MailBoxModule {
 
     @Override
     public void onEnable(ModuleContext context) {
+        Path currencyMappingFile = context.dataDirectory().resolve("currencies.yml");
         synchronized (stateLock) {
             active = true;
         }
@@ -68,7 +70,7 @@ public final class VaultModule implements MailBoxModule {
             }
             Economy economy = registration.getProvider();
             context.logger().info("VaultUnlocked Economy provider '{}' found! Enabling support.", economy.getName());
-            VaultEconomyProvider provider = new VaultEconomyProvider(economy, plugin.getName());
+            VaultEconomyProvider provider = new VaultEconomyProvider(economy, plugin.getName(), currencyMappingFile);
             synchronized (stateLock) {
                 if (!active) {
                     return;

@@ -455,6 +455,7 @@ public class MailServiceImpl implements MailService {
               }
 
               List<IAttachment<?, ?>> consumed = new ArrayList<>();
+              List<IAttachment<?, ?>> deliveredAttachments = new ArrayList<>(attachments.size());
               Map<IAttachment<?, ?>, ResolvedCurrency> attachmentCurrencies = new java.util.IdentityHashMap<>();
               for (IAttachment<?, ?> attachment : attachments) {
                 boolean ok;
@@ -478,9 +479,17 @@ public class MailServiceImpl implements MailService {
                 if (attCurrency != null) {
                   attachmentCurrencies.put(attachment, attCurrency);
                 }
+                if (attachment instanceof CurrencyAttachment va
+                        && va.content().currency() == null
+                        && attCurrency != null) {
+                  deliveredAttachments.add(va.withCurrency(attCurrency.id()));
+                } else {
+                  deliveredAttachments.add(attachment);
+                }
               }
               consumeFuture.complete(new ConsumedSendResources(
-                  charged ? totalPrice : 0.0, feeCurrency, consumed, attachmentCurrencies, senderWorld));
+                  charged ? totalPrice : 0.0, feeCurrency, consumed, deliveredAttachments,
+                  attachmentCurrencies, senderWorld));
             } catch (Throwable t) {
               consumeFuture.completeExceptionally(t);
             }
@@ -492,7 +501,7 @@ public class MailServiceImpl implements MailService {
                 .receiver(receiver)
                 .subject(subject)
                 .content(MailImpl.escapeMiniMessage(plainContent))
-                .attachments(attachments)
+                .attachments(resources.deliveredAttachments())
                 .codPrice(codPrice)
                 .build();
             MailMetadata.Builder metaBuilder = MailMetadata.builder()
@@ -1640,6 +1649,7 @@ public class MailServiceImpl implements MailService {
       double chargedAmount,
       @Nullable ResolvedCurrency feeCurrency,
       List<IAttachment<?, ?>> consumedAttachments,
+      List<IAttachment<?, ?>> deliveredAttachments,
       Map<IAttachment<?, ?>, ResolvedCurrency> attachmentCurrencies,
       @Nullable String senderWorld) {
   }

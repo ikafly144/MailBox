@@ -15,6 +15,7 @@ import net.sabafly.mailBox.mail.attachments.ItemAttachment;
 import net.sabafly.mailBox.mail.attachments.CurrencyAttachment;
 import net.sabafly.mailBox.module.extension.EconomyProvider;
 import net.sabafly.mailBox.module.extension.ResolvedCurrency;
+import net.sabafly.mailBox.utils.EconomyUtils;
 import net.sabafly.mailbox.api.attachment.CurrencyId;
 import org.bukkit.World;
 import net.sabafly.mailbox.api.event.MailCodExpireEvent;
@@ -51,6 +52,7 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
@@ -641,6 +643,68 @@ class MailServiceCodTest {
                 .build()).join();
         service.payCod(buyerPlayer, codMail.id()).join();
         assertEquals(List.of(goldId), payoutCurrencies);
+    }
+
+
+    @Test
+    void sendFromPlayerSnapshotsResolvedCurrencyIdOnDefaultCurrencyAttachment() {
+        CurrencyId primaryId = CurrencyId.parse("econ_a:gold");
+        CurrencyId explicitId = CurrencyId.parse("econ_b:gems");
+        EconomyProvider providerA = Mockito.mock(EconomyProvider.class);
+        EconomyProvider providerB = Mockito.mock(EconomyProvider.class);
+        when(providerA.has(any(), any(), any())).thenReturn(true);
+        when(providerA.withdraw(any(), any(), any(), any())).thenReturn(true);
+        when(providerB.has(any(), any(), any())).thenReturn(true);
+        when(providerB.withdraw(any(), any(), any(), any())).thenReturn(true);
+
+        ResolvedCurrency resolvedPrimary = new ResolvedCurrency(providerA, primaryId);
+        ResolvedCurrency resolvedExplicit = new ResolvedCurrency(providerB, explicitId);
+
+        CurrencyAttachment defaultAtt = new CurrencyAttachment(
+                "25 Gold", false, dummyIcon, null, Duration.ofDays(7), new BigDecimal("25"), null);
+        CurrencyAttachment explicitAtt = new CurrencyAttachment(
+                "10 Gems", false, dummyIcon, null, Duration.ofDays(7), new BigDecimal("10"), explicitId);
+
+        config.mail.mailPrice = 0;
+        config.mail.attachmentPrice = 0;
+
+        MailServiceImpl.EconomyOperations noopOps = new MailServiceImpl.EconomyOperations() {
+            @Override public boolean has(Player p, double a) { return true; }
+            @Override public boolean withdraw(Player p, double a) { return true; }
+            @Override public boolean deposit(Player p, double a) { return true; }
+            @Override public String format(double a) { return String.valueOf(a); }
+        };
+        MailServiceImpl.PayoutAttachmentFactory noopFactory = (amount, expireDuration) ->
+                new CurrencyAttachment(String.valueOf(amount), false, dummyIcon, null, expireDuration,
+                        BigDecimal.valueOf(amount), null);
+        MailServiceImpl service = new MailServiceImpl(
+                database, executor, () -> config, vaultEnabled::get,
+                event -> {
+                    firedEvents.add(event);
+                    customEventHook.accept(event);
+                },
+                (_, r) -> {
+                    try (var mocked = Mockito.mockStatic(EconomyUtils.class)) {
+                        mocked.when(() -> EconomyUtils.resolve(null)).thenReturn(Optional.of(resolvedPrimary));
+                        mocked.when(() -> EconomyUtils.resolve(explicitId)).thenReturn(Optional.of(resolvedExplicit));
+                        r.run();
+                    }
+                },
+                Messages::new, noopOps, noopFactory, _ -> {});
+
+        Mail sent = service.sendFromPlayer(
+                sellerPlayer, buyerUser, "Snapshot", "Body",
+                List.of(defaultAtt, explicitAtt), 0.0, null).join();
+
+        List<CurrencyAttachment> saved = sent.attachments().stream()
+                .filter(CurrencyAttachment.class::isInstance)
+                .map(CurrencyAttachment.class::cast)
+                .toList();
+        assertEquals(2, saved.size());
+        assertEquals(primaryId, saved.get(0).content().currency(),
+                "Default currency attachment must snapshot the withdrawn CurrencyId");
+        assertEquals(explicitId, saved.get(1).content().currency(),
+                "Explicit currency attachment must preserve its CurrencyId");
     }
 
     private static final class TestH2 extends H2 {

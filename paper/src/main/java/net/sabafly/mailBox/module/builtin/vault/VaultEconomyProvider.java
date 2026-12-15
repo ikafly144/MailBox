@@ -3,13 +3,23 @@ package net.sabafly.mailBox.module.builtin.vault;
 import net.milkbowl.vault2.economy.Economy;
 import net.milkbowl.vault2.economy.EconomyResponse;
 import net.sabafly.mailBox.module.extension.EconomyProvider;
+import net.sabafly.mailbox.api.attachment.CurrencyId;
 import org.bukkit.World;
 import org.bukkit.entity.Player;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.spongepowered.configurate.CommentedConfigurationNode;
+import org.spongepowered.configurate.yaml.NodeStyle;
+import org.spongepowered.configurate.yaml.YamlConfigurationLoader;
 
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
@@ -31,9 +41,17 @@ import java.util.Set;
  * {@link Economy#hasMultiCurrencySupport()}, all reported currencies are
  * exposed as {@code vault:<currency>}. Otherwise, only the default currency is
  * exposed.
+ * <p>
+ * Raw Vault currency names are mapped to stable, {@link CurrencyId}-compliant
+ * keys. Existing assignments are preserved across additions and restarts (and
+ * persisted to disk when a mapping file is configured), and newly discovered
+ * currencies are assigned deterministically independent of provider enumeration
+ * order.
  */
 @NullMarked
 public final class VaultEconomyProvider implements EconomyProvider {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(VaultEconomyProvider.class);
 
     public static final String NAMESPACE = "vault";
     public static final String FALLBACK_DEFAULT_CURRENCY = "default";
@@ -42,10 +60,22 @@ public final class VaultEconomyProvider implements EconomyProvider {
 
     private final Economy economy;
     private final String pluginName;
+    private final @Nullable Path mappingFile;
+    private final Object mappingLock = new Object();
+    private final Map<String, String> persistedRawToKey = new LinkedHashMap<>();
+    private final Map<String, String> persistedKeyToRaw = new LinkedHashMap<>();
 
     public VaultEconomyProvider(Economy economy, String pluginName) {
+        this(economy, pluginName, null);
+    }
+
+    public VaultEconomyProvider(Economy economy, String pluginName, @Nullable Path mappingFile) {
         this.economy = Objects.requireNonNull(economy, "economy");
         this.pluginName = Objects.requireNonNull(pluginName, "pluginName");
+        this.mappingFile = mappingFile;
+        if (mappingFile != null) {
+            loadPersistedMappings(mappingFile);
+        }
     }
 
     @Override
@@ -169,45 +199,119 @@ public final class VaultEconomyProvider implements EconomyProvider {
             allRaw.add(rawDefault);
         }
 
-        Map<String, List<String>> groups = new LinkedHashMap<>();
-        for (String raw : allRaw) {
-            String base = normalizeCurrencyKey(raw);
-            groups.computeIfAbsent(base, _ -> new ArrayList<>()).add(raw);
-        }
-
-        Map<String, String> keyToRaw = new LinkedHashMap<>();
-        Map<String, String> rawToKey = new LinkedHashMap<>();
-        for (Map.Entry<String, List<String>> entry : groups.entrySet()) {
-            String base = entry.getKey();
-            List<String> members = entry.getValue();
-            if (members.size() == 1 && !keyToRaw.containsKey(base)) {
-                String raw = members.getFirst();
-                keyToRaw.put(base, raw);
-                rawToKey.put(raw, base);
-            } else {
-                for (String raw : members) {
-                    String uniqueKey = disambiguateKey(base, raw, keyToRaw.keySet());
-                    keyToRaw.put(uniqueKey, raw);
-                    rawToKey.put(raw, uniqueKey);
+        synchronized (mappingLock) {
+            List<String> newlyDiscovered = new ArrayList<>();
+            for (String raw : allRaw) {
+                if (!persistedRawToKey.containsKey(raw)) {
+                    newlyDiscovered.add(raw);
                 }
             }
-        }
 
-        Set<String> listedKeys = new LinkedHashSet<>();
-        for (String raw : listedRaw) {
-            String key = rawToKey.get(raw);
-            if (key != null) {
-                listedKeys.add(key);
+            if (!newlyDiscovered.isEmpty()) {
+                // Sort newly discovered raw names so initial assignment does not depend on
+                // the underlying economy plugin's collection iteration order.
+                Collections.sort(newlyDiscovered);
+                for (String raw : newlyDiscovered) {
+                    String base = normalizeCurrencyKey(raw);
+                    String assignedKey = !persistedKeyToRaw.containsKey(base)
+                            ? base
+                            : disambiguateKey(base, raw, persistedKeyToRaw.keySet());
+                    persistedRawToKey.put(raw, assignedKey);
+                    persistedKeyToRaw.put(assignedKey, raw);
+                }
+                if (mappingFile != null) {
+                    savePersistedMappings(mappingFile);
+                }
+            }
+
+            Set<String> listedKeys = new LinkedHashSet<>();
+            for (String raw : listedRaw) {
+                String key = persistedRawToKey.get(raw);
+                if (key != null) {
+                    listedKeys.add(key);
+                }
+            }
+            String defaultKey = hasValidDefault
+                    ? persistedRawToKey.getOrDefault(rawDefault, FALLBACK_DEFAULT_CURRENCY)
+                    : FALLBACK_DEFAULT_CURRENCY;
+
+            return new CurrencyMapping(
+                    defaultKey,
+                    Collections.unmodifiableSet(listedKeys),
+                    Map.copyOf(persistedKeyToRaw));
+        }
+    }
+
+    private void loadPersistedMappings(Path file) {
+        if (!Files.exists(file)) {
+            return;
+        }
+        synchronized (mappingLock) {
+            try {
+                YamlConfigurationLoader loader = YamlConfigurationLoader.builder()
+                        .path(file)
+                        .nodeStyle(NodeStyle.BLOCK)
+                        .build();
+                CommentedConfigurationNode root = loader.load();
+                CommentedConfigurationNode currenciesNode = root.node("currencies");
+                if (currenciesNode.virtual() || !currenciesNode.isMap()) {
+                    return;
+                }
+                for (Map.Entry<Object, CommentedConfigurationNode> entry : currenciesNode.childrenMap().entrySet()) {
+                    String raw = String.valueOf(entry.getKey());
+                    String key = entry.getValue().getString();
+                    if (raw.isBlank() || key == null || key.isBlank()) {
+                        continue;
+                    }
+                    String normalizedKey = key.trim().toLowerCase(Locale.ROOT);
+                    if (!CurrencyId.CURRENCY_PATTERN.matcher(normalizedKey).matches()) {
+                        LOGGER.warn("Ignoring invalid persisted Vault currency key '{}' for '{}'", key, raw);
+                        continue;
+                    }
+                    if (persistedRawToKey.containsKey(raw) || persistedKeyToRaw.containsKey(normalizedKey)) {
+                        LOGGER.warn("Ignoring duplicate persisted Vault currency mapping '{}' -> '{}'", raw, normalizedKey);
+                        continue;
+                    }
+                    persistedRawToKey.put(raw, normalizedKey);
+                    persistedKeyToRaw.put(normalizedKey, raw);
+                }
+            } catch (Exception e) {
+                LOGGER.warn("Failed to load persisted Vault currency mappings from {}", file, e);
             }
         }
-        String defaultKey = hasValidDefault
-                ? rawToKey.getOrDefault(rawDefault, FALLBACK_DEFAULT_CURRENCY)
-                : FALLBACK_DEFAULT_CURRENCY;
+    }
 
-        return new CurrencyMapping(
-                defaultKey,
-                Collections.unmodifiableSet(listedKeys),
-                Collections.unmodifiableMap(keyToRaw));
+    private void savePersistedMappings(Path file) {
+        try {
+            Path parent = file.getParent();
+            if (parent != null) {
+                Files.createDirectories(parent);
+            }
+            Path tempFile = parent != null
+                    ? Files.createTempFile(parent, "currencies-", ".yml.tmp")
+                    : Files.createTempFile("currencies-", ".yml.tmp");
+            try {
+                YamlConfigurationLoader loader = YamlConfigurationLoader.builder()
+                        .path(tempFile)
+                        .nodeStyle(NodeStyle.BLOCK)
+                        .build();
+                CommentedConfigurationNode root = loader.createNode();
+                CommentedConfigurationNode currenciesNode = root.node("currencies");
+                for (Map.Entry<String, String> entry : persistedRawToKey.entrySet()) {
+                    currenciesNode.node(entry.getKey()).set(entry.getValue());
+                }
+                loader.save(root);
+                try {
+                    Files.move(tempFile, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                } catch (AtomicMoveNotSupportedException e) {
+                    Files.move(tempFile, file, StandardCopyOption.REPLACE_EXISTING);
+                }
+            } finally {
+                Files.deleteIfExists(tempFile);
+            }
+        } catch (Exception e) {
+            LOGGER.warn("Failed to persist Vault currency mappings to {}", file, e);
+        }
     }
 
     private static String disambiguateKey(String base, String raw, Set<String> usedKeys) {

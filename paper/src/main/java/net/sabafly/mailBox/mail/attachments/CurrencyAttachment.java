@@ -250,6 +250,25 @@ public class CurrencyAttachment extends BaseAttachment<CurrencyAttachment, Curre
                 content().currency());
     }
 
+    /**
+     * Returns a copy of this attachment pinned to {@code currency} (or {@code this}
+     * if it already carries the same currency).
+     */
+    public CurrencyAttachment withCurrency(CurrencyId currency) {
+        java.util.Objects.requireNonNull(currency, "currency");
+        if (currency.equals(this.value.currency())) {
+            return this;
+        }
+        return new CurrencyAttachment(
+                getPlainName(),
+                opened(),
+                getPreviewItem().clone(),
+                getReceivedTime(),
+                expireDuration(),
+                content().amount(),
+                currency);
+    }
+
     public static CurrencyAttachment createNew(BigDecimal amount) {
         return createNew(amount, null);
     }
