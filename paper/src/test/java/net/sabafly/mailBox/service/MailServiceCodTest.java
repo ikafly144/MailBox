@@ -493,6 +493,31 @@ class MailServiceCodTest {
         assertTrue(database.queryMails(SystemMailUser.SYSTEM_USER, MailQuery.defaultQuery()).isEmpty());
     }
 
+    @Test
+    void refundsSendFeeEvenWhenVaultDisabledMidFlight() {
+        config.mail.mailPrice = 10;
+        balances.put(sellerPlayer.getUniqueId(), 100.0);
+
+        customEventHook = event -> {
+            if (event instanceof MailSendEvent sendEvent) {
+                // Simulate Vault module being disabled after fee withdrawal but before send completes
+                vaultEnabled.set(false);
+                sendEvent.setCancelled(true);
+            }
+        };
+
+        assertThrows(CompletionException.class, () -> mailService.sendFromPlayer(
+                sellerPlayer,
+                buyerUser,
+                "Test Refund",
+                "Body",
+                List.of(),
+                0.0,
+                null).join());
+
+        assertEquals(100.0, balances.get(sellerPlayer.getUniqueId()), 0.001);
+    }
+
     private static final class TestH2 extends H2 {
         private final Map<UUID, MailUser> registered = new ConcurrentHashMap<>();
 

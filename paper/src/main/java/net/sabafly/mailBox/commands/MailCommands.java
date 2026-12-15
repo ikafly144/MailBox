@@ -19,6 +19,10 @@ import io.papermc.paper.plugin.lifecycle.event.registrar.ReloadableRegistrarEven
 import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.JoinConfiguration;
+import net.kyori.adventure.text.format.NamedTextColor;
+import net.sabafly.mailbox.api.module.ModuleContainer;
+import net.sabafly.mailbox.api.module.ModuleDescriptor;
+import net.sabafly.mailbox.api.module.ModuleState;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.sabafly.mailBox.MailBox;
 import net.sabafly.mailBox.commands.arguments.DurationArgumentType;
@@ -89,6 +93,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                                                         messages().reloadSuccess));
                                                                         return Command.SINGLE_SUCCESS;
                                                                 }))
+                                                .then(buildModuleNode())
                                                 .then(Commands.literal("template")
                                                                 .requires(context -> context.getSender()
                                                                                 .hasPermission("mailbox.template"))
@@ -783,5 +788,148 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                         MailBox.uiManager().openCompose(player, user);
                                                         return Command.SINGLE_SUCCESS;
                                                 }));
+        }
+
+        private static LiteralArgumentBuilder<CommandSourceStack> buildModuleNode() {
+                return Commands.literal("module")
+                                .requires(context -> context.getSender().hasPermission("mailbox.module"))
+                                .executes(context -> executeModuleList(context.getSource().getSender()))
+                                .then(Commands.literal("list")
+                                                .executes(context -> executeModuleList(context.getSource().getSender())))
+                                .then(Commands.literal("info")
+                                                .then(Commands.argument("id", StringArgumentType.word())
+                                                                .suggests((_, builder) -> suggestModules(builder, null))
+                                                                .executes(context -> executeModuleInfo(
+                                                                                context.getSource().getSender(),
+                                                                                context.getArgument("id", String.class)))))
+                                .then(Commands.literal("enable")
+                                                .then(Commands.argument("id", StringArgumentType.word())
+                                                                .suggests((_, builder) -> suggestModules(builder, ModuleState.DISABLED))
+                                                                .executes(context -> executeModuleEnable(
+                                                                                context.getSource().getSender(),
+                                                                                context.getArgument("id", String.class)))))
+                                .then(Commands.literal("disable")
+                                                .then(Commands.argument("id", StringArgumentType.word())
+                                                                .suggests((_, builder) -> suggestModules(builder, ModuleState.ENABLED))
+                                                                .executes(context -> executeModuleDisable(
+                                                                                context.getSource().getSender(),
+                                                                                context.getArgument("id", String.class)))));
+        }
+
+        private static java.util.concurrent.CompletableFuture<com.mojang.brigadier.suggestion.Suggestions> suggestModules(
+                        com.mojang.brigadier.suggestion.SuggestionsBuilder builder,
+                        @org.jspecify.annotations.Nullable ModuleState filterState) {
+                String remaining = builder.getRemainingLowerCase();
+                for (ModuleContainer container : MailBox.api().modules().all()) {
+                        if (filterState != null && container.state() != filterState) {
+                                continue;
+                        }
+                        String id = container.descriptor().id();
+                        if (id.startsWith(remaining)) {
+                                builder.suggest(id);
+                        }
+                }
+                return builder.buildFuture();
+        }
+
+        private static int executeModuleList(CommandSender sender) {
+                var modules = MailBox.api().modules().all().stream()
+                                .sorted(java.util.Comparator.comparing(c -> c.descriptor().id()))
+                                .toList();
+                if (modules.isEmpty()) {
+                        sender.sendMessage(Component.text("No MailBox modules registered.", NamedTextColor.GRAY));
+                        return Command.SINGLE_SUCCESS;
+                }
+                sender.sendMessage(Component.text("MailBox Modules (" + modules.size() + "):", NamedTextColor.GOLD));
+                for (ModuleContainer container : modules) {
+                        ModuleDescriptor d = container.descriptor();
+                        sender.sendMessage(Component.text(" - ", NamedTextColor.DARK_GRAY)
+                                        .append(Component.text("[" + container.state().name() + "]", stateColor(container.state())))
+                                        .appendSpace()
+                                        .append(Component.text(d.id(), NamedTextColor.WHITE))
+                                        .append(Component.text(" v" + d.version() + " (" + container.source().name().toLowerCase(java.util.Locale.ROOT) + ")", NamedTextColor.GRAY)));
+                }
+                return Command.SINGLE_SUCCESS;
+        }
+
+        private static int executeModuleInfo(CommandSender sender, String id) {
+                var found = MailBox.api().modules().find(id);
+                if (found.isEmpty()) {
+                        sender.sendMessage(Component.text("Unknown module: " + id, NamedTextColor.RED));
+                        return Command.SINGLE_SUCCESS;
+                }
+                ModuleContainer container = found.get();
+                ModuleDescriptor d = container.descriptor();
+                sender.sendMessage(Component.text("Module: " + d.name() + " (" + d.id() + ")", NamedTextColor.GOLD));
+                sender.sendMessage(Component.text("  Version: ", NamedTextColor.GRAY)
+                                .append(Component.text(d.version(), NamedTextColor.WHITE)));
+                sender.sendMessage(Component.text("  State: ", NamedTextColor.GRAY)
+                                .append(Component.text(container.state().name(), stateColor(container.state()))));
+                sender.sendMessage(Component.text("  Source: ", NamedTextColor.GRAY)
+                                .append(Component.text(container.source().name(), NamedTextColor.WHITE)));
+                if (!d.description().isEmpty()) {
+                        sender.sendMessage(Component.text("  Description: ", NamedTextColor.GRAY)
+                                        .append(Component.text(d.description(), NamedTextColor.WHITE)));
+                }
+                if (!d.authors().isEmpty()) {
+                        sender.sendMessage(Component.text("  Authors: ", NamedTextColor.GRAY)
+                                        .append(Component.text(String.join(", ", d.authors()), NamedTextColor.WHITE)));
+                }
+                if (!d.depends().isEmpty()) {
+                        sender.sendMessage(Component.text("  Depends: ", NamedTextColor.GRAY)
+                                        .append(Component.text(String.join(", ", d.depends()), NamedTextColor.WHITE)));
+                }
+                if (!d.softDepends().isEmpty()) {
+                        sender.sendMessage(Component.text("  Soft-Depends: ", NamedTextColor.GRAY)
+                                        .append(Component.text(String.join(", ", d.softDepends()), NamedTextColor.WHITE)));
+                }
+                if (!d.platforms().isEmpty()) {
+                        sender.sendMessage(Component.text("  Platforms: ", NamedTextColor.GRAY)
+                                        .append(Component.text(String.join(", ", d.platforms()), NamedTextColor.WHITE)));
+                }
+                Throwable cause = container.failureCause();
+                if (cause != null) {
+                        String reason = cause.getMessage() != null ? cause.getMessage() : cause.getClass().getSimpleName();
+                        sender.sendMessage(Component.text("  Failure: ", NamedTextColor.RED)
+                                        .append(Component.text(reason, NamedTextColor.RED)));
+                }
+                return Command.SINGLE_SUCCESS;
+        }
+
+        private static int executeModuleEnable(CommandSender sender, String id) {
+                try {
+                        boolean changed = MailBox.api().modules().enable(id);
+                        if (changed) {
+                                sender.sendMessage(Component.text("Enabled module '" + id + "'.", NamedTextColor.GREEN));
+                        } else {
+                                sender.sendMessage(Component.text("Module '" + id + "' is already enabled.", NamedTextColor.YELLOW));
+                        }
+                } catch (IllegalArgumentException | IllegalStateException e) {
+                        sender.sendMessage(Component.text(e.getMessage() != null ? e.getMessage() : "Failed to enable module.", NamedTextColor.RED));
+                }
+                return Command.SINGLE_SUCCESS;
+        }
+
+        private static int executeModuleDisable(CommandSender sender, String id) {
+                try {
+                        boolean changed = MailBox.api().modules().disable(id);
+                        if (changed) {
+                                sender.sendMessage(Component.text("Disabled module '" + id + "'.", NamedTextColor.GREEN));
+                        } else {
+                                sender.sendMessage(Component.text("Module '" + id + "' is already disabled.", NamedTextColor.YELLOW));
+                        }
+                } catch (IllegalArgumentException | IllegalStateException e) {
+                        sender.sendMessage(Component.text(e.getMessage() != null ? e.getMessage() : "Failed to disable module.", NamedTextColor.RED));
+                }
+                return Command.SINGLE_SUCCESS;
+        }
+
+        private static NamedTextColor stateColor(ModuleState state) {
+                return switch (state) {
+                        case ENABLED -> NamedTextColor.GREEN;
+                        case DISABLED -> NamedTextColor.GRAY;
+                        case FAILED -> NamedTextColor.RED;
+                        case LOADED, DISCOVERED -> NamedTextColor.YELLOW;
+                };
         }
 }

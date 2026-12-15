@@ -1,0 +1,899 @@
+package net.sabafly.mailBox.module;
+
+import net.sabafly.mailbox.api.MailBoxAPI;
+import net.sabafly.mailbox.api.event.EventBus;
+import net.sabafly.mailbox.api.module.MailBoxModule;
+import net.sabafly.mailbox.api.module.ModuleContainer;
+import net.sabafly.mailbox.api.module.ModuleContext;
+import net.sabafly.mailbox.api.module.ModuleDescriptor;
+import net.sabafly.mailbox.api.module.ModuleManager;
+import net.sabafly.mailbox.api.module.ModuleSource;
+import net.sabafly.mailbox.api.module.ModuleState;
+import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.function.Supplier;
+import java.util.stream.Stream;
+
+/**
+ * Default {@link ModuleManager} implementation supporting built-in modules,
+ * external JAR modules in {@code modules/*.jar}, and programmatic API
+ * registration.
+ */
+@NullMarked
+public final class ModuleManagerImpl implements ModuleManager {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(ModuleManagerImpl.class);
+
+    private final Path modulesDirectory;
+    private final ModuleConfigStore configStore;
+    private final String platform;
+    private final Supplier<MailBoxAPI> apiSupplier;
+    private final EventBus rootEventBus;
+    private final ClassLoader parentClassLoader;
+
+    private final Object lock = new Object();
+    private final Map<String, ManagedModule> modules = new LinkedHashMap<>();
+    private final List<String> enableOrder = new ArrayList<>();
+    private boolean shuttingDown;
+
+    public ModuleManagerImpl(
+            Path modulesDirectory,
+            Path modulesConfigFile,
+            String platform,
+            Supplier<MailBoxAPI> apiSupplier,
+            EventBus rootEventBus,
+            ClassLoader parentClassLoader) {
+        this.modulesDirectory = Objects.requireNonNull(modulesDirectory, "modulesDirectory");
+        this.configStore = new ModuleConfigStore(Objects.requireNonNull(modulesConfigFile, "modulesConfigFile"));
+        this.platform = Objects.requireNonNull(platform, "platform").toLowerCase(Locale.ROOT);
+        this.apiSupplier = Objects.requireNonNull(apiSupplier, "apiSupplier");
+        this.rootEventBus = Objects.requireNonNull(rootEventBus, "rootEventBus");
+        this.parentClassLoader = Objects.requireNonNull(parentClassLoader, "parentClassLoader");
+    }
+
+    public void registerBuiltin(ModuleDescriptor descriptor, MailBoxModule module) {
+        Objects.requireNonNull(descriptor, "descriptor");
+        Objects.requireNonNull(module, "module");
+        synchronized (lock) {
+            if (modules.containsKey(descriptor.id())) {
+                throw new IllegalArgumentException("Duplicate module id: " + descriptor.id());
+            }
+            modules.put(descriptor.id(), new ManagedModule(descriptor, ModuleSource.BUILTIN, null, module));
+        }
+    }
+
+    public void loadAndEnableAll() {
+        synchronized (lock) {
+            discoverJarModules();
+            List<ManagedModule> ordered = resolveDependencyOrder();
+
+            for (ManagedModule managed : ordered) {
+                if (managed.state == ModuleState.FAILED) {
+                    continue;
+                }
+                String notLoadedDep = findNotLoadedDependency(managed.descriptor);
+                if (notLoadedDep != null) {
+                    managed.fail(new IllegalStateException(
+                            "Required dependency '" + notLoadedDep + "' failed to load"));
+                    LOGGER.error("Module '{}' failed: required dependency '{}' did not load",
+                            managed.descriptor.id(), notLoadedDep);
+                    continue;
+                }
+                loadModule(managed);
+            }
+
+            for (ManagedModule managed : ordered) {
+                if (managed.state != ModuleState.LOADED) {
+                    continue;
+                }
+                if (configStore.isDisabled(managed.descriptor.id())) {
+                    closeScopedEventBus(managed);
+                    managed.state = ModuleState.DISABLED;
+                    LOGGER.info("Module '{}' is disabled in modules.yml", managed.descriptor.id());
+                    continue;
+                }
+                String missingDep = findNotEnabledDependency(managed.descriptor);
+                if (missingDep != null) {
+                    closeScopedEventBus(managed);
+                    managed.state = ModuleState.DISABLED;
+                    LOGGER.warn("Skipping enable for module '{}' because dependency '{}' is not enabled",
+                            managed.descriptor.id(), missingDep);
+                    continue;
+                }
+                enableModule(managed, false);
+            }
+        }
+    }
+
+    @Override
+    public Collection<ModuleContainer> all() {
+        synchronized (lock) {
+            return List.copyOf(modules.values());
+        }
+    }
+
+    @Override
+    public Optional<ModuleContainer> find(String id) {
+        Objects.requireNonNull(id, "id");
+        synchronized (lock) {
+            return Optional.ofNullable(modules.get(id.toLowerCase(Locale.ROOT)));
+        }
+    }
+
+    @Override
+    public boolean isEnabled(String id) {
+        Objects.requireNonNull(id, "id");
+        synchronized (lock) {
+            ManagedModule m = modules.get(id.toLowerCase(Locale.ROOT));
+            return m != null && m.state == ModuleState.ENABLED && !m.disabling;
+        }
+    }
+
+    @Override
+    public ModuleContainer register(ModuleDescriptor descriptor, MailBoxModule module) {
+        Objects.requireNonNull(descriptor, "descriptor");
+        Objects.requireNonNull(module, "module");
+        if (!descriptor.supportsPlatform(platform)) {
+            throw new IllegalArgumentException(
+                    "Module '" + descriptor.id() + "' does not support platform '" + platform + "'");
+        }
+        synchronized (lock) {
+            if (shuttingDown) {
+                throw new IllegalStateException("Cannot register module while ModuleManager is shutting down");
+            }
+            if (modules.containsKey(descriptor.id())) {
+                throw new IllegalArgumentException("Module already registered: " + descriptor.id());
+            }
+            ManagedModule managed = new ManagedModule(descriptor, ModuleSource.API, null, module);
+            modules.put(descriptor.id(), managed);
+            tryLoadAndEnableApiModule(managed);
+            if (managed.loaded) {
+                loadWaitingApiModules();
+            }
+            return managed;
+        }
+    }
+
+    @Override
+    public boolean enable(String id) {
+        Objects.requireNonNull(id, "id");
+        synchronized (lock) {
+            if (shuttingDown) {
+                throw new IllegalStateException("Cannot enable module while ModuleManager is shutting down");
+            }
+            ManagedModule managed = requireModule(id);
+            if (managed.state == ModuleState.ENABLED && !managed.disabling) {
+                if (configStore.isDisabled(managed.descriptor.id()) || configStore.isDirty()) {
+                    configStore.setDisabled(managed.descriptor.id(), false);
+                }
+                return false;
+            }
+            if (!managed.loaded) {
+                if (managed.state == ModuleState.DISCOVERED && managed.source == ModuleSource.API) {
+                    String notLoadedDep = findNotLoadedDependency(managed.descriptor);
+                    if (notLoadedDep != null) {
+                        throw new IllegalStateException("Module '" + managed.descriptor.id()
+                                + "' requires dependency '" + notLoadedDep + "' to be loaded first");
+                    }
+                    loadModule(managed);
+                    if (!managed.loaded) {
+                        throw new IllegalStateException("Module '" + managed.descriptor.id()
+                                + "' failed to load", managed.failureCause);
+                    }
+                } else {
+                    throw new IllegalStateException("Module '" + managed.descriptor.id()
+                            + "' cannot be enabled because it failed to load", managed.failureCause);
+                }
+            }
+            String notEnabledDep = findNotEnabledDependency(managed.descriptor);
+            if (notEnabledDep != null) {
+                throw new IllegalStateException("Module '" + managed.descriptor.id()
+                        + "' requires dependency '" + notEnabledDep + "' to be enabled first");
+            }
+            enableModule(managed, true);
+            configStore.setDisabled(managed.descriptor.id(), false);
+            return true;
+        }
+    }
+
+    @Override
+    public boolean disable(String id) {
+        Objects.requireNonNull(id, "id");
+        synchronized (lock) {
+            ManagedModule managed = requireModule(id);
+            List<String> enabledDependents = findEnabledDependents(managed.descriptor.id());
+            if (!enabledDependents.isEmpty()) {
+                throw new IllegalStateException("Cannot disable module '" + managed.descriptor.id()
+                        + "' while enabled modules depend on it: " + String.join(", ", enabledDependents));
+            }
+            boolean wasEnabled = managed.state == ModuleState.ENABLED && !managed.disabling;
+            if (wasEnabled) {
+                disableModule(managed);
+            } else if (managed.state == ModuleState.LOADED) {
+                closeScopedEventBus(managed);
+                managed.state = ModuleState.DISABLED;
+            }
+            configStore.setDisabled(managed.descriptor.id(), true);
+            return wasEnabled;
+        }
+    }
+
+    @Override
+    public void reloadAll() {
+        List<String> snapshot;
+        synchronized (lock) {
+            snapshot = new ArrayList<>(enableOrder);
+        }
+        for (String id : snapshot) {
+            synchronized (lock) {
+                ManagedModule managed = modules.get(id);
+                if (managed == null || managed.state != ModuleState.ENABLED
+                        || managed.disabling || managed.instance == null) {
+                    continue;
+                }
+                try {
+                    managed.instance.onReload();
+                } catch (Throwable t) {
+                    LOGGER.error("Failed to reload module '{}'", managed.descriptor.id(), t);
+                }
+            }
+        }
+    }
+
+    public void shutdown() {
+        synchronized (lock) {
+            shuttingDown = true;
+            List<String> reverseSnapshot = new ArrayList<>(enableOrder);
+            Collections.reverse(reverseSnapshot);
+            for (String id : reverseSnapshot) {
+                ManagedModule managed = modules.get(id);
+                if (managed != null && managed.state == ModuleState.ENABLED && !managed.disabling) {
+                    disableModule(managed);
+                }
+            }
+            enableOrder.clear();
+            for (ManagedModule managed : modules.values()) {
+                closeScopedEventBus(managed);
+                closeClassLoader(managed);
+            }
+        }
+    }
+
+    private void tryLoadAndEnableApiModule(ManagedModule managed) {
+        String notLoadedDep = findNotLoadedDependency(managed.descriptor);
+        if (notLoadedDep != null) {
+            LOGGER.info("Module '{}' registered and waiting for required dependency '{}' to load",
+                    managed.descriptor.id(), notLoadedDep);
+            return;
+        }
+        loadModule(managed);
+        if (managed.state == ModuleState.LOADED) {
+            if (configStore.isDisabled(managed.descriptor.id())
+                    || findNotEnabledDependency(managed.descriptor) != null) {
+                closeScopedEventBus(managed);
+                managed.state = ModuleState.DISABLED;
+            } else {
+                enableModule(managed, false);
+            }
+        }
+    }
+
+    private void loadWaitingApiModules() {
+        boolean progress = true;
+        while (progress) {
+            progress = false;
+            for (ManagedModule candidate : modules.values()) {
+                if (candidate.source == ModuleSource.API
+                        && candidate.state == ModuleState.DISCOVERED
+                        && !candidate.loaded
+                        && findNotLoadedDependency(candidate.descriptor) == null) {
+                    tryLoadAndEnableApiModule(candidate);
+                    if (candidate.loaded) {
+                        progress = true;
+                    }
+                }
+            }
+        }
+    }
+
+    private void discoverJarModules() {
+        try {
+            Files.createDirectories(modulesDirectory);
+        } catch (IOException e) {
+            LOGGER.warn("Failed to create modules directory {}", modulesDirectory, e);
+            return;
+        }
+
+        List<Path> jarFiles;
+        try (Stream<Path> stream = Files.list(modulesDirectory)) {
+            jarFiles = stream
+                    .filter(Files::isRegularFile)
+                    .filter(p -> p.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".jar"))
+                    .sorted(Comparator.comparing(p -> p.getFileName().toString()))
+                    .toList();
+        } catch (IOException e) {
+            LOGGER.warn("Failed to scan modules directory {}", modulesDirectory, e);
+            return;
+        }
+
+        for (Path jarPath : jarFiles) {
+            try {
+                ModuleDescriptor descriptor = ModuleManifestParser.parseFromJar(jarPath);
+                if (!descriptor.supportsPlatform(platform)) {
+                    LOGGER.info("Skipping module '{}' ({}) because it does not target platform '{}'",
+                            descriptor.id(), jarPath.getFileName(), platform);
+                    continue;
+                }
+                if (modules.containsKey(descriptor.id())) {
+                    LOGGER.warn("Skipping duplicate module '{}' from {}",
+                            descriptor.id(), jarPath.getFileName());
+                    continue;
+                }
+                modules.put(descriptor.id(), new ManagedModule(descriptor, ModuleSource.JAR, jarPath, null));
+            } catch (Exception e) {
+                LOGGER.error("Failed to read module manifest from {}", jarPath.getFileName(), e);
+            }
+        }
+    }
+
+    private List<ManagedModule> resolveDependencyOrder() {
+        // 1. Validate missing hard dependencies (transitively)
+        propagateHardDependencyFailures();
+
+        // 2. Build hard-dependency-only graph and detect true cycle members vs downstream dependents
+        Set<String> activeIds = new LinkedHashSet<>();
+        for (ManagedModule managed : modules.values()) {
+            if (managed.state != ModuleState.FAILED) {
+                activeIds.add(managed.descriptor.id());
+            }
+        }
+
+        Map<String, List<String>> hardAdj = new HashMap<>();
+        Map<String, Integer> hardInDegree = new HashMap<>();
+        for (String id : activeIds) {
+            hardAdj.put(id, new ArrayList<>());
+            hardInDegree.put(id, 0);
+        }
+        for (String id : activeIds) {
+            ManagedModule managed = Objects.requireNonNull(modules.get(id));
+            for (String depId : managed.descriptor.depends()) {
+                if (activeIds.contains(depId)) {
+                    hardAdj.get(depId).add(id);
+                    hardInDegree.merge(id, 1, Integer::sum);
+                }
+            }
+        }
+
+        Deque<String> hardQueue = new ArrayDeque<>();
+        for (String id : activeIds) {
+            if (hardInDegree.get(id) == 0) {
+                hardQueue.add(id);
+            }
+        }
+        int processedCount = 0;
+        while (!hardQueue.isEmpty()) {
+            String currentId = hardQueue.poll();
+            processedCount++;
+            for (String dependentId : hardAdj.getOrDefault(currentId, List.of())) {
+                if (hardInDegree.merge(dependentId, -1, Integer::sum) == 0) {
+                    hardQueue.add(dependentId);
+                }
+            }
+        }
+
+        if (processedCount < activeIds.size()) {
+            Set<String> unresolved = new LinkedHashSet<>();
+            for (String id : activeIds) {
+                if (hardInDegree.get(id) > 0) {
+                    unresolved.add(id);
+                }
+            }
+            Set<String> cycleMembers = findHardCycleMembers(unresolved);
+            for (String id : cycleMembers) {
+                ManagedModule cyclic = modules.get(id);
+                if (cyclic != null && cyclic.state != ModuleState.FAILED) {
+                    cyclic.fail(new IllegalStateException(
+                            "Circular dependency detected involving module '" + id + "'"));
+                    LOGGER.error("Module '{}' failed: circular dependency detected", id);
+                }
+            }
+            // Downstream modules that only depend on a cyclic module fail due to their required dependency
+            propagateHardDependencyFailures();
+        }
+
+        // 3. Build final acyclic graph: all hard edges + non-cycle-forming softDepends edges
+        Set<String> validIds = new LinkedHashSet<>();
+        Map<String, Set<String>> combinedAdj = new HashMap<>();
+        Map<String, Integer> combinedInDegree = new HashMap<>();
+        for (ManagedModule managed : modules.values()) {
+            if (managed.state != ModuleState.FAILED) {
+                String id = managed.descriptor.id();
+                validIds.add(id);
+                combinedAdj.put(id, new LinkedHashSet<>());
+                combinedInDegree.put(id, 0);
+            }
+        }
+
+        for (String id : validIds) {
+            ManagedModule managed = Objects.requireNonNull(modules.get(id));
+            for (String depId : managed.descriptor.depends()) {
+                if (validIds.contains(depId) && combinedAdj.get(depId).add(id)) {
+                    combinedInDegree.merge(id, 1, Integer::sum);
+                }
+            }
+        }
+
+        for (String id : validIds) {
+            ManagedModule managed = Objects.requireNonNull(modules.get(id));
+            for (String softDepId : managed.descriptor.softDepends()) {
+                if (!validIds.contains(softDepId) || softDepId.equals(id)) {
+                    continue;
+                }
+                if (combinedAdj.get(softDepId).contains(id)) {
+                    continue;
+                }
+                // Only add soft edge (softDepId -> id) if it does not introduce a cycle
+                if (!isReachable(id, softDepId, combinedAdj)) {
+                    combinedAdj.get(softDepId).add(id);
+                    combinedInDegree.merge(id, 1, Integer::sum);
+                } else {
+                    LOGGER.debug("Ignoring cyclic soft dependency '{}' -> '{}'", id, softDepId);
+                }
+            }
+        }
+
+        // 4. Kahn's topological sort on the guaranteed-acyclic combined graph
+        Deque<String> queue = new ArrayDeque<>();
+        for (String id : validIds) {
+            if (combinedInDegree.get(id) == 0) {
+                queue.add(id);
+            }
+        }
+        List<ManagedModule> ordered = new ArrayList<>(validIds.size());
+        while (!queue.isEmpty()) {
+            String currentId = queue.poll();
+            ManagedModule current = modules.get(currentId);
+            if (current != null) {
+                ordered.add(current);
+            }
+            for (String dependentId : combinedAdj.getOrDefault(currentId, Set.of())) {
+                if (combinedInDegree.merge(dependentId, -1, Integer::sum) == 0) {
+                    queue.add(dependentId);
+                }
+            }
+        }
+        return ordered;
+    }
+
+    private void propagateHardDependencyFailures() {
+        boolean changed = true;
+        while (changed) {
+            changed = false;
+            for (ManagedModule managed : modules.values()) {
+                if (managed.state == ModuleState.FAILED) {
+                    continue;
+                }
+                for (String depId : managed.descriptor.depends()) {
+                    ManagedModule dep = modules.get(depId);
+                    if (dep == null) {
+                        managed.fail(new IllegalStateException(
+                                "Missing required dependency '" + depId + "' for module '"
+                                        + managed.descriptor.id() + "'"));
+                        LOGGER.error("Module '{}' failed: missing required dependency '{}'",
+                                managed.descriptor.id(), depId);
+                        changed = true;
+                        break;
+                    }
+                    if (dep.state == ModuleState.FAILED) {
+                        managed.fail(new IllegalStateException(
+                                "Required dependency '" + depId + "' failed to load"));
+                        LOGGER.error("Module '{}' failed: required dependency '{}' failed",
+                                managed.descriptor.id(), depId);
+                        changed = true;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Uses Tarjan's strongly connected components algorithm on hard dependency
+     * edges among {@code unresolved} nodes to identify exact cycle members
+     * (SCC size > 1 or self-loop), distinguishing them from acyclic downstream
+     * dependents.
+     */
+    private Set<String> findHardCycleMembers(Set<String> unresolved) {
+        Map<String, Integer> indexMap = new HashMap<>();
+        Map<String, Integer> lowLink = new HashMap<>();
+        Set<String> onStack = new HashSet<>();
+        Deque<String> stack = new ArrayDeque<>();
+        Set<String> cycleMembers = new LinkedHashSet<>();
+        int[] nextIndex = {0};
+
+        for (String id : unresolved) {
+            if (!indexMap.containsKey(id)) {
+                tarjanDfs(id, unresolved, indexMap, lowLink, onStack, stack, cycleMembers, nextIndex);
+            }
+        }
+        return cycleMembers;
+    }
+
+    private void tarjanDfs(
+            String node,
+            Set<String> unresolved,
+            Map<String, Integer> indexMap,
+            Map<String, Integer> lowLink,
+            Set<String> onStack,
+            Deque<String> stack,
+            Set<String> cycleMembers,
+            int[] nextIndex) {
+        int idx = nextIndex[0]++;
+        indexMap.put(node, idx);
+        lowLink.put(node, idx);
+        stack.push(node);
+        onStack.add(node);
+
+        ManagedModule managed = Objects.requireNonNull(modules.get(node));
+        for (String depId : managed.descriptor.depends()) {
+            if (!unresolved.contains(depId)) {
+                continue;
+            }
+            if (!indexMap.containsKey(depId)) {
+                tarjanDfs(depId, unresolved, indexMap, lowLink, onStack, stack, cycleMembers, nextIndex);
+                lowLink.put(node, Math.min(lowLink.get(node), lowLink.get(depId)));
+            } else if (onStack.contains(depId)) {
+                lowLink.put(node, Math.min(lowLink.get(node), indexMap.get(depId)));
+            }
+        }
+
+        if (lowLink.get(node).equals(indexMap.get(node))) {
+            List<String> component = new ArrayList<>();
+            while (true) {
+                String w = stack.pop();
+                onStack.remove(w);
+                component.add(w);
+                if (w.equals(node)) {
+                    break;
+                }
+            }
+            if (component.size() > 1) {
+                cycleMembers.addAll(component);
+            } else if (component.size() == 1) {
+                String single = component.getFirst();
+                if (Objects.requireNonNull(modules.get(single)).descriptor.depends().contains(single)) {
+                    cycleMembers.add(single);
+                }
+            }
+        }
+    }
+
+    private static boolean isReachable(String start, String target, Map<String, Set<String>> adj) {
+        if (start.equals(target)) {
+            return true;
+        }
+        Set<String> visited = new HashSet<>();
+        Deque<String> queue = new ArrayDeque<>();
+        visited.add(start);
+        queue.add(start);
+        while (!queue.isEmpty()) {
+            String cur = queue.poll();
+            for (String next : adj.getOrDefault(cur, Set.of())) {
+                if (next.equals(target)) {
+                    return true;
+                }
+                if (visited.add(next)) {
+                    queue.add(next);
+                }
+            }
+        }
+        return false;
+    }
+
+    private void loadModule(ManagedModule managed) {
+        try {
+            if (managed.instance == null) {
+                if (managed.jarPath == null) {
+                    throw new IllegalStateException("JAR path missing for module " + managed.descriptor.id());
+                }
+                List<ModuleClassLoader> depLoaders = collectDependencyLoaders(managed.descriptor);
+                ModuleClassLoader classLoader = new ModuleClassLoader(
+                        managed.descriptor.id(),
+                        managed.jarPath.toUri().toURL(),
+                        parentClassLoader,
+                        depLoaders);
+                managed.classLoader = classLoader;
+                Class<?> rawClass = Class.forName(managed.descriptor.mainClass(), true, classLoader);
+                if (!MailBoxModule.class.isAssignableFrom(rawClass)) {
+                    throw new IllegalArgumentException(
+                            "Main class '" + managed.descriptor.mainClass() + "' does not implement MailBoxModule");
+                }
+                managed.instance = (MailBoxModule) rawClass.getDeclaredConstructor().newInstance();
+            }
+            managed.context = createContext(managed);
+            managed.instance.onLoad(managed.context);
+            managed.loaded = true;
+            managed.state = ModuleState.LOADED;
+            LOGGER.info("Loaded module '{}' v{} ({})",
+                    managed.descriptor.id(), managed.descriptor.version(), managed.source);
+        } catch (Throwable t) {
+            closeScopedEventBus(managed);
+            managed.loaded = false;
+            managed.fail(t);
+            closeClassLoader(managed);
+            LOGGER.error("Failed to load module '{}'", managed.descriptor.id(), t);
+        }
+    }
+
+    private boolean enableModule(ManagedModule managed, boolean rethrowOnFailure) {
+        if (managed.instance == null || !managed.loaded) {
+            return false;
+        }
+        try {
+            if (managed.context == null || managed.scopedEventBus == null || managed.scopedEventBus.isClosed()) {
+                managed.context = createContext(managed);
+            }
+            managed.failureCause = null;
+            managed.instance.onEnable(managed.context);
+            managed.state = ModuleState.ENABLED;
+            enableOrder.remove(managed.descriptor.id());
+            enableOrder.add(managed.descriptor.id());
+            LOGGER.info("Enabled module '{}' v{}", managed.descriptor.id(), managed.descriptor.version());
+            return true;
+        } catch (Throwable t) {
+            closeScopedEventBus(managed);
+            managed.fail(t);
+            LOGGER.error("Failed to enable module '{}'", managed.descriptor.id(), t);
+            if (rethrowOnFailure) {
+                throw new IllegalStateException(
+                        "Failed to enable module '" + managed.descriptor.id() + "': "
+                                + (t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName()),
+                        t);
+            }
+            return false;
+        }
+    }
+
+    private void disableModule(ManagedModule managed) {
+        managed.disabling = true;
+        try {
+            if (managed.instance != null) {
+                managed.instance.onDisable();
+            }
+        } catch (Throwable t) {
+            LOGGER.error("Error while disabling module '{}'", managed.descriptor.id(), t);
+        } finally {
+            closeScopedEventBus(managed);
+            managed.state = ModuleState.DISABLED;
+            managed.disabling = false;
+            enableOrder.remove(managed.descriptor.id());
+            LOGGER.info("Disabled module '{}'", managed.descriptor.id());
+        }
+    }
+
+    private ModuleContext createContext(ManagedModule managed) {
+        ScopedEventBus scoped = new ScopedEventBus(rootEventBus);
+        managed.scopedEventBus = scoped;
+        Path dataDir = modulesDirectory.resolve(managed.descriptor.id());
+        Logger moduleLogger = LoggerFactory.getLogger("MailBox/Module/" + managed.descriptor.id());
+        return new ModuleContextImpl(
+                managed.descriptor,
+                apiSupplier,
+                scoped,
+                this,
+                dataDir,
+                moduleLogger,
+                platform);
+    }
+
+    private static void closeScopedEventBus(ManagedModule managed) {
+        if (managed.scopedEventBus != null) {
+            managed.scopedEventBus.close();
+            managed.scopedEventBus = null;
+        }
+        managed.context = null;
+    }
+
+    private List<ModuleClassLoader> collectDependencyLoaders(ModuleDescriptor descriptor) {
+        List<ModuleClassLoader> loaders = new ArrayList<>();
+        Set<String> depIds = new LinkedHashSet<>(descriptor.depends());
+        depIds.addAll(descriptor.softDepends());
+        for (String depId : depIds) {
+            ManagedModule dep = modules.get(depId);
+            if (dep != null && dep.classLoader != null) {
+                loaders.add(dep.classLoader);
+            }
+        }
+        return loaders;
+    }
+
+    private @Nullable String findNotLoadedDependency(ModuleDescriptor descriptor) {
+        for (String depId : descriptor.depends()) {
+            ManagedModule dep = modules.get(depId);
+            if (dep == null || !dep.loaded) {
+                return depId;
+            }
+        }
+        return null;
+    }
+
+    private @Nullable String findNotEnabledDependency(ModuleDescriptor descriptor) {
+        for (String depId : descriptor.depends()) {
+            ManagedModule dep = modules.get(depId);
+            if (dep == null || dep.state != ModuleState.ENABLED || dep.disabling) {
+                return depId;
+            }
+        }
+        return null;
+    }
+
+    private List<String> findEnabledDependents(String moduleId) {
+        List<String> dependents = new ArrayList<>();
+        for (ManagedModule candidate : modules.values()) {
+            if (candidate.state == ModuleState.ENABLED
+                    && !candidate.disabling
+                    && candidate.descriptor.depends().contains(moduleId)) {
+                dependents.add(candidate.descriptor.id());
+            }
+        }
+        return dependents;
+    }
+
+    private ManagedModule requireModule(String id) {
+        ManagedModule managed = modules.get(id.toLowerCase(Locale.ROOT));
+        if (managed == null) {
+            throw new IllegalArgumentException("Unknown module: " + id);
+        }
+        return managed;
+    }
+
+    private static void closeClassLoader(ManagedModule managed) {
+        if (managed.classLoader != null) {
+            try {
+                managed.classLoader.close();
+            } catch (IOException e) {
+                LOGGER.warn("Failed to close class loader for module '{}'", managed.descriptor.id(), e);
+            }
+            managed.classLoader = null;
+        }
+    }
+
+    private static final class ManagedModule implements ModuleContainer {
+        final ModuleDescriptor descriptor;
+        final ModuleSource source;
+        final @Nullable Path jarPath;
+        @Nullable MailBoxModule instance;
+        @Nullable ModuleClassLoader classLoader;
+        @Nullable ScopedEventBus scopedEventBus;
+        @Nullable ModuleContext context;
+        boolean loaded;
+        boolean disabling;
+        ModuleState state = ModuleState.DISCOVERED;
+        @Nullable Throwable failureCause;
+
+        ManagedModule(
+                ModuleDescriptor descriptor,
+                ModuleSource source,
+                @Nullable Path jarPath,
+                @Nullable MailBoxModule instance) {
+            this.descriptor = descriptor;
+            this.source = source;
+            this.jarPath = jarPath;
+            this.instance = instance;
+        }
+
+        void fail(Throwable cause) {
+            this.state = ModuleState.FAILED;
+            this.failureCause = cause;
+        }
+
+        @Override
+        public ModuleDescriptor descriptor() {
+            return descriptor;
+        }
+
+        @Override
+        public Optional<MailBoxModule> module() {
+            return Optional.ofNullable(instance);
+        }
+
+        @Override
+        public ModuleState state() {
+            return state;
+        }
+
+        @Override
+        public ModuleSource source() {
+            return source;
+        }
+
+        @Override
+        public @Nullable Throwable failureCause() {
+            return failureCause;
+        }
+    }
+
+    private static final class ModuleContextImpl implements ModuleContext {
+        private final ModuleDescriptor descriptor;
+        private final Supplier<MailBoxAPI> apiSupplier;
+        private final EventBus events;
+        private final ModuleManager modules;
+        private final Path dataDirectory;
+        private final Logger logger;
+        private final String platform;
+
+        ModuleContextImpl(
+                ModuleDescriptor descriptor,
+                Supplier<MailBoxAPI> apiSupplier,
+                EventBus events,
+                ModuleManager modules,
+                Path dataDirectory,
+                Logger logger,
+                String platform) {
+            this.descriptor = descriptor;
+            this.apiSupplier = apiSupplier;
+            this.events = events;
+            this.modules = modules;
+            this.dataDirectory = dataDirectory;
+            this.logger = logger;
+            this.platform = platform;
+        }
+
+        @Override
+        public ModuleDescriptor descriptor() {
+            return descriptor;
+        }
+
+        @Override
+        public MailBoxAPI api() {
+            return Objects.requireNonNull(apiSupplier.get(), "MailBoxAPI is not initialized");
+        }
+
+        @Override
+        public EventBus events() {
+            return events;
+        }
+
+        @Override
+        public ModuleManager modules() {
+            return modules;
+        }
+
+        @Override
+        public Path dataDirectory() {
+            return dataDirectory;
+        }
+
+        @Override
+        public Logger logger() {
+            return logger;
+        }
+
+        @Override
+        public String platform() {
+            return platform;
+        }
+    }
+}

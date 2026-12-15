@@ -2,6 +2,7 @@
 java = "25"
 paper-api = "26.3.build.+"
 adventure = "5.2.0"
+slf4j = "2.0.17"
 h2 = "2.5.252"
 mysql = "26.10.0"
 configurate = "4.2.0"
@@ -27,6 +28,7 @@ hangar = "0.+"
 paper-api = { module = "io.papermc.paper:paper-api", version.ref = "paper-api" }
 adventure-api = { module = "net.kyori:adventure-api", version.ref = "adventure" }
 adventure-nbt = { module = "net.kyori:adventure-nbt", version.ref = "adventure" }
+slf4j-api = { module = "org.slf4j:slf4j-api", version.ref = "slf4j" }
 jspecify = { module = "org.jspecify:jspecify", version.ref = "jspecify" }
 h2 = { module = "com.h2database:h2", version.ref = "h2" }
 mysql = { module = "com.mysql:mysql-connector-j", version.ref = "mysql" }

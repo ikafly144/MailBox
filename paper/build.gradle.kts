@@ -105,7 +105,8 @@ paper {
                 "mailbox.inbox.others" to true,
                 "mailbox.inbox.others.manage" to true,
                 "mailbox.cod.fee.bypass" to true,
-                "mailbox.mailto.namespace.*" to true
+                "mailbox.mailto.namespace.*" to true,
+                "mailbox.module" to true
             )
         }
         register("mailBox.default") {
