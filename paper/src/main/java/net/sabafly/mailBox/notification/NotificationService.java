@@ -1,293 +1,324 @@
 package net.sabafly.mailBox.notification;
 
-import net.kyori.adventure.key.Key;
-import net.kyori.adventure.sound.Sound;
 import net.kyori.adventure.text.Component;
-import net.kyori.adventure.text.minimessage.tag.Tag;
-import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;
+import net.kyori.adventure.text.format.NamedTextColor;
 import net.sabafly.mailBox.configuration.Config;
-import net.sabafly.mailBox.configuration.Config.NotificationConfig.Mode;
 import net.sabafly.mailBox.configuration.Messages;
 import net.sabafly.mailBox.database.Database;
-import net.sabafly.mailBox.utils.PlaceholderUtils;
-import net.sabafly.mailBox.utils.ThreadUtils;
+import net.sabafly.mailBox.ui.core.ScreenNavigator;
+import net.sabafly.mailBox.service.AsyncExecutor;
 import org.bukkit.entity.Player;
-import org.bukkit.plugin.Plugin;
 import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
-import java.util.function.BiConsumer;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Supplier;
 
 /**
- * Coordinates mail notifications across chat and optional PacketEvents toast popups,
- * automatically falling back to chat when toasts are unavailable or fail.
+ * Coordinates mail notifications across registered {@link NotificationChannel}s
+ * using server-level channel toggles, per-player preferences, and channel
+ * defaults. Each enabled channel executes independently with no fallback.
  */
 @NullMarked
 public class NotificationService {
 
-    private static final Sound NEW_MAIL_SOUND = Sound.sound()
-            .type(Key.key("minecraft", "ui.toast.in"))
-            .build();
-    private static final Sound SUMMARY_CLICK_SOUND = Sound.sound()
-            .type(Key.key("minecraft", "ui.button.click"))
-            .pitch(2)
-            .build();
+    private static final Logger LOGGER = LoggerFactory.getLogger(NotificationService.class);
 
-    public enum NotificationKind {
-        NEW_MAIL,
-        UNREAD_MAIL,
-        UNRECEIVED_ATTACHMENT,
-        PENDING_COD_MAIL
+    /**
+     * Persistence abstraction for per-player notification channel preferences.
+     */
+    public interface PreferenceStore {
+        PreferenceStore EMPTY = new PreferenceStore() {
+            @Override
+            public CompletableFuture<Map<String, Boolean>> getPreferences(UUID playerId) {
+                return CompletableFuture.completedFuture(Map.of());
+            }
+
+            @Override
+            public CompletableFuture<Void> setPreference(UUID playerId, String channelId, boolean enabled) {
+                return CompletableFuture.completedFuture(null);
+            }
+        };
+
+        CompletableFuture<Map<String, Boolean>> getPreferences(UUID playerId);
+
+        CompletableFuture<Void> setPreference(UUID playerId, String channelId, boolean enabled);
+
+        static PreferenceStore database(Database database, AsyncExecutor executor) {
+            Objects.requireNonNull(database, "database");
+            Objects.requireNonNull(executor, "executor");
+            return new PreferenceStore() {
+                @Override
+                public CompletableFuture<Map<String, Boolean>> getPreferences(UUID playerId) {
+                    return executor.supplyAsync(() -> database.getUserNotificationPreferences(playerId));
+                }
+
+                @Override
+                public CompletableFuture<Void> setPreference(UUID playerId, String channelId, boolean enabled) {
+                    return executor.runAsync(() -> database.setUserNotificationPreference(playerId, channelId, enabled));
+                }
+            };
+        }
     }
 
-    @FunctionalInterface
-    public interface DelayedPlayerRunner {
-        void runDelayed(Player player, int delayTicks, Runnable task);
-    }
-
-    @FunctionalInterface
-    public interface CountMessageRenderer {
-        Component render(Player player, String template, long count);
-    }
-
-    @FunctionalInterface
-    public interface HelpMessageRenderer {
-        Component render(Player player, String template, String command);
-    }
-
-    private record PendingNotification(
-            NotificationKind kind,
-            long count,
-            String chatTemplate,
-            String toastTemplate,
-            Sound chatSound,
-            Config.ToastEntryConfig toastEntry,
-            boolean wantToast,
-            boolean wantChat) {
+    /**
+     * Snapshot of a channel's effective state for a specific player.
+     */
+    public record ChannelStatus(
+            NotificationChannel channel,
+            boolean enabled,
+            boolean serverAllowed) {
     }
 
     private final Supplier<Config> configSupplier;
     private final Supplier<Messages> messagesSupplier;
-    private final Supplier<ToastNotifier> toastNotifierSupplier;
-    private final BiConsumer<Player, Runnable> syncRunner;
-    private final DelayedPlayerRunner delayedRunner;
-    private final CountMessageRenderer countRenderer;
-    private final HelpMessageRenderer helpRenderer;
-
-    public NotificationService(
-            Plugin plugin,
-            Supplier<Config> configSupplier,
-            Supplier<Messages> messagesSupplier,
-            Supplier<ToastNotifier> toastNotifierSupplier) {
-        this(
-                configSupplier,
-                messagesSupplier,
-                toastNotifierSupplier,
-                ThreadUtils::runSync,
-                (player, delayTicks, task) -> {
-                    if (delayTicks > 0) {
-                        player.getScheduler().runDelayed(plugin, _ -> task.run(), null, delayTicks);
-                    } else {
-                        ThreadUtils.runSync(player, task);
-                    }
-                },
-                (player, template, count) -> PlaceholderUtils.deserialize(
-                        player,
-                        template,
-                        TagResolver.builder().tag("count", Tag.inserting(Component.text(count))).build())
-                        .asComponent(),
-                (player, template, command) -> PlaceholderUtils.deserialize(
-                        player,
-                        template,
-                        TagResolver.builder().tag("command", Tag.inserting(Component.text(command))).build())
-                        .asComponent());
-    }
+    private final Supplier<List<NotificationChannel>> channelsSupplier;
+    private final PreferenceStore preferenceStore;
 
     public NotificationService(
             Supplier<Config> configSupplier,
             Supplier<Messages> messagesSupplier,
-            Supplier<ToastNotifier> toastNotifierSupplier,
-            BiConsumer<Player, Runnable> syncRunner,
-            DelayedPlayerRunner delayedRunner,
-            CountMessageRenderer countRenderer,
-            HelpMessageRenderer helpRenderer) {
+            Supplier<List<NotificationChannel>> channelsSupplier,
+            PreferenceStore preferenceStore) {
         this.configSupplier = Objects.requireNonNull(configSupplier, "configSupplier");
         this.messagesSupplier = Objects.requireNonNull(messagesSupplier, "messagesSupplier");
-        this.toastNotifierSupplier = Objects.requireNonNull(toastNotifierSupplier, "toastNotifierSupplier");
-        this.syncRunner = Objects.requireNonNull(syncRunner, "syncRunner");
-        this.delayedRunner = Objects.requireNonNull(delayedRunner, "delayedRunner");
-        this.countRenderer = Objects.requireNonNull(countRenderer, "countRenderer");
-        this.helpRenderer = Objects.requireNonNull(helpRenderer, "helpRenderer");
+        this.channelsSupplier = Objects.requireNonNull(channelsSupplier, "channelsSupplier");
+        this.preferenceStore = Objects.requireNonNull(preferenceStore, "preferenceStore");
+    }
+
+    /**
+     * Resolves whether {@code channel} is effectively enabled for a player given
+     * the server config and the player's stored preferences.
+     * <p>
+     * Precedence: server config ({@code false} forces disabled) &gt; player
+     * preference &gt; {@link NotificationChannel#defaultEnabled()}.
+     */
+    public boolean isEffectivelyEnabled(
+            NotificationChannel channel,
+            Config cfg,
+            Map<String, Boolean> playerPreferences) {
+        if (!channel.isAvailable()) {
+            return false;
+        }
+        if (!cfg.notification.channel(channel.id()).enabled) {
+            return false;
+        }
+        Boolean userPref = lookupPreference(playerPreferences, channel.id());
+        if (userPref != null) {
+            return userPref;
+        }
+        return channel.defaultEnabled();
+    }
+
+    /**
+     * Returns the current status of all available channels that are permitted by
+     * server configuration for {@code playerId}.
+     */
+    public CompletableFuture<List<ChannelStatus>> listChannelStatuses(UUID playerId) {
+        Objects.requireNonNull(playerId, "playerId");
+        Config cfg = configSupplier.get();
+        List<NotificationChannel> channels = channelsSupplier.get();
+        return preferenceStore.getPreferences(playerId).thenApply(prefs -> {
+            List<ChannelStatus> result = new ArrayList<>();
+            for (NotificationChannel channel : channels) {
+                if (!channel.isAvailable()) {
+                    continue;
+                }
+                boolean serverAllowed = cfg.notification.channel(channel.id()).enabled;
+                if (!serverAllowed) {
+                    continue;
+                }
+                boolean enabled = isEffectivelyEnabled(channel, cfg, prefs);
+                result.add(new ChannelStatus(channel, enabled, true));
+            }
+            return Collections.unmodifiableList(result);
+        });
+    }
+
+    /**
+     * Requests enabling {@code channelId} for {@code player}, invoking the
+     * channel's {@link NotificationChannel#requestEnable} registration flow if
+     * defined.
+     */
+    public CompletableFuture<NotificationChannel.ActivationResult> requestEnableChannel(
+            Player player,
+            String channelId,
+            @Nullable ScreenNavigator navigator) {
+        Objects.requireNonNull(player, "player");
+        Objects.requireNonNull(channelId, "channelId");
+        Config cfg = configSupplier.get();
+        Optional<NotificationChannel> opt = findChannel(channelId);
+        if (opt.isEmpty() || !opt.get().isAvailable()) {
+            return CompletableFuture.completedFuture(
+                    NotificationChannel.ActivationResult.denied(
+                            Component.text("Notification channel not found or unavailable: " + channelId, NamedTextColor.RED)));
+        }
+        NotificationChannel channel = opt.get();
+        if (!cfg.notification.channel(channel.id()).enabled) {
+            return CompletableFuture.completedFuture(
+                    NotificationChannel.ActivationResult.denied(
+                            Component.text("Notification channel is disabled by server configuration: " + channel.id(), NamedTextColor.RED)));
+        }
+
+        UUID playerId = player.getUniqueId();
+        String canonicalId = channel.id().toLowerCase(Locale.ROOT);
+        NotificationChannel.ActivationContext context = new NotificationChannel.ActivationContext() {
+            @Override
+            public Player player() {
+                return player;
+            }
+
+            @Override
+            public Optional<ScreenNavigator> navigator() {
+                return Optional.ofNullable(navigator);
+            }
+
+            @Override
+            public CompletableFuture<Void> completeActivation() {
+                return preferenceStore.setPreference(playerId, canonicalId, true);
+            }
+        };
+
+        CompletableFuture<NotificationChannel.ActivationResult> flow;
+        try {
+            flow = channel.requestEnable(context);
+        } catch (Throwable t) {
+            LOGGER.warn("Notification channel '{}' requestEnable failed for {}", canonicalId, playerId, t);
+            return CompletableFuture.completedFuture(
+                    NotificationChannel.ActivationResult.denied(
+                            Component.text("Failed to enable notification channel: " + t.getMessage(), NamedTextColor.RED)));
+        }
+        if (flow == null) {
+            return CompletableFuture.completedFuture(NotificationChannel.ActivationResult.denied(null));
+        }
+        return flow.thenCompose(result -> {
+            if (result.status() == NotificationChannel.ActivationResult.Status.ACTIVATED) {
+                return preferenceStore.setPreference(playerId, canonicalId, true).thenApply(_ -> result);
+            }
+            return CompletableFuture.completedFuture(result);
+        });
+    }
+
+    /**
+     * Disables {@code channelId} for {@code player}, persists the preference,
+     * and notifies the channel's {@link NotificationChannel#onDisableForPlayer}.
+     */
+    public CompletableFuture<Boolean> disableChannel(Player player, String channelId) {
+        Objects.requireNonNull(player, "player");
+        Objects.requireNonNull(channelId, "channelId");
+        Optional<NotificationChannel> opt = findChannel(channelId);
+        if (opt.isEmpty()) {
+            return CompletableFuture.completedFuture(false);
+        }
+        NotificationChannel channel = opt.get();
+        String canonicalId = channel.id().toLowerCase(Locale.ROOT);
+        return preferenceStore.setPreference(player.getUniqueId(), canonicalId, false)
+                .thenApply(_ -> {
+                    try {
+                        channel.onDisableForPlayer(player);
+                    } catch (Throwable t) {
+                        LOGGER.warn("Notification channel '{}' onDisableForPlayer failed for {}",
+                                canonicalId, player.getUniqueId(), t);
+                    }
+                    return true;
+                });
     }
 
     public void notifyNewMail(Player player, int count) {
         if (count <= 0) {
             return;
         }
-        Config cfg = configSupplier.get();
-        Messages msg = messagesSupplier.get();
-        ToastNotifier notifier = toastNotifierSupplier.get();
-        PendingNotification item = buildNotification(NotificationKind.NEW_MAIL, count, cfg, msg, notifier);
+        dispatch(player, List.of(new MailNotification(NotificationKind.NEW_MAIL, count, false)));
+    }
 
-        syncRunner.accept(player, () -> {
-            if (!player.isOnline()) {
-                return;
+    public void notifyLogin(Player player, Database.LoginNotificationSummary summary, int unreadNotifications) {
+        List<MailNotification> notifications = new ArrayList<>(4);
+        if (unreadNotifications > 0) {
+            notifications.add(new MailNotification(NotificationKind.NEW_MAIL, unreadNotifications, true));
+        }
+        if (summary.unreadMails() > 0) {
+            notifications.add(new MailNotification(NotificationKind.UNREAD_MAIL, summary.unreadMails(), true));
+        }
+        if (summary.unclaimedAttachments() > 0) {
+            notifications.add(new MailNotification(
+                    NotificationKind.UNRECEIVED_ATTACHMENT, summary.unclaimedAttachments(), true));
+        }
+        if (summary.pendingCodMails() > 0) {
+            notifications.add(new MailNotification(NotificationKind.PENDING_COD_MAIL, summary.pendingCodMails(), true));
+        }
+        if (notifications.isEmpty()) {
+            return;
+        }
+        dispatch(player, notifications);
+    }
+
+    private void dispatch(Player player, List<MailNotification> notifications) {
+        Config cfg = configSupplier.get();
+        List<NotificationChannel> channels = channelsSupplier.get();
+        if (channels.isEmpty()) {
+            return;
+        }
+        preferenceStore.getPreferences(player.getUniqueId()).whenComplete((prefs, err) -> {
+            Map<String, Boolean> resolvedPrefs = (err == null && prefs != null) ? prefs : Map.of();
+            if (err != null) {
+                LOGGER.warn("Failed to load notification preferences for {}, falling back to defaults",
+                        player.getUniqueId(), err);
             }
-            boolean toastSent = false;
-            if (item.wantToast()) {
-                Component title = countRenderer.render(player, item.toastTemplate(), item.count());
-                toastSent = notifier.sendToast(player, title, item.toastEntry().icon, item.toastEntry().frame);
-            }
-            boolean sendChat = item.wantChat() || !toastSent;
-            if (sendChat) {
-                player.sendMessage(countRenderer.render(player, item.chatTemplate(), item.count()));
-                if (!toastSent) {
-                    player.playSound(item.chatSound());
+            for (NotificationChannel channel : channels) {
+                if (!isEffectivelyEnabled(channel, cfg, resolvedPrefs)) {
+                    continue;
                 }
-                player.sendMessage(helpRenderer.render(player, msg.howToOpenMail, "/mail"));
+                Config.ChannelConfig channelCfg = cfg.notification.channel(channel.id());
+                List<MailNotification> filtered = notifications.stream()
+                        .filter(n -> channelCfg.isKindEnabled(n.kind()))
+                        .toList();
+                if (filtered.isEmpty()) {
+                    continue;
+                }
+                try {
+                    if (filtered.size() == 1 && !filtered.getFirst().loginSummary()) {
+                        channel.send(player, filtered.getFirst());
+                    } else {
+                        channel.sendBatch(player, filtered);
+                    }
+                } catch (Throwable t) {
+                    LOGGER.warn("Notification channel '{}' failed to deliver to {}",
+                            channel.id(), player.getUniqueId(), t);
+                }
             }
         });
     }
 
-    public void notifyLogin(Player player, Database.LoginNotificationSummary summary, int unreadNotifications) {
-        Config cfg = configSupplier.get();
-        Messages msg = messagesSupplier.get();
-        ToastNotifier notifier = toastNotifierSupplier.get();
-
-        List<PendingNotification> items = new ArrayList<>(4);
-        if (summary.unreadMails() > 0) {
-            items.add(buildNotification(NotificationKind.UNREAD_MAIL, summary.unreadMails(), cfg, msg, notifier));
-        }
-        if (summary.unclaimedAttachments() > 0) {
-            items.add(buildNotification(
-                    NotificationKind.UNRECEIVED_ATTACHMENT, summary.unclaimedAttachments(), cfg, msg, notifier));
-        }
-        if (summary.pendingCodMails() > 0) {
-            items.add(buildNotification(NotificationKind.PENDING_COD_MAIL, summary.pendingCodMails(), cfg, msg, notifier));
-        }
-        if (unreadNotifications > 0) {
-            items.add(buildNotification(NotificationKind.NEW_MAIL, unreadNotifications, cfg, msg, notifier));
-        }
-        if (items.isEmpty()) {
-            return;
-        }
-
-        List<PendingNotification> chatItems = items.stream().filter(PendingNotification::wantChat).toList();
-        List<PendingNotification> toastItems = items.stream().filter(PendingNotification::wantToast).toList();
-
-        if (!chatItems.isEmpty()) {
-            syncRunner.accept(player, () -> {
-                if (!player.isOnline()) {
-                    return;
-                }
-                for (PendingNotification item : chatItems) {
-                    player.sendMessage(countRenderer.render(player, item.chatTemplate(), item.count()));
-                    // Client automatically plays UI_TOAST_IN when displaying an advancement toast
-                    if (item.kind() != NotificationKind.NEW_MAIL || !item.wantToast()) {
-                        player.playSound(item.chatSound());
-                    }
-                }
-                player.sendMessage(helpRenderer.render(player, msg.howToOpenMail, "/mail"));
-            });
-        }
-
-        if (!toastItems.isEmpty()) {
-            int delayTicks = cfg.notification != null && cfg.notification.toast != null
-                    ? Math.max(0, cfg.notification.toast.loginDelayTicks)
-                    : 0;
-            Runnable toastTask = () -> {
-                if (!player.isOnline()) {
-                    return;
-                }
-                boolean fallbackChatSent = false;
-                for (PendingNotification item : toastItems) {
-                    Component title = countRenderer.render(player, item.toastTemplate(), item.count());
-                    boolean sent = notifier.sendToast(player, title, item.toastEntry().icon, item.toastEntry().frame);
-                    if (!sent && !item.wantChat()) {
-                        player.sendMessage(countRenderer.render(player, item.chatTemplate(), item.count()));
-                        player.playSound(item.chatSound());
-                        fallbackChatSent = true;
-                    }
-                }
-                if (fallbackChatSent && chatItems.isEmpty()) {
-                    player.sendMessage(helpRenderer.render(player, msg.howToOpenMail, "/mail"));
-                }
-            };
-            if (delayTicks > 0) {
-                delayedRunner.runDelayed(player, delayTicks, toastTask);
-            } else {
-                syncRunner.accept(player, toastTask);
+    private Optional<NotificationChannel> findChannel(String channelId) {
+        String normalized = channelId.trim().toLowerCase(Locale.ROOT);
+        for (NotificationChannel channel : channelsSupplier.get()) {
+            if (channel.id().equalsIgnoreCase(normalized)) {
+                return Optional.of(channel);
             }
         }
+        return Optional.empty();
     }
 
-    private PendingNotification buildNotification(
-            NotificationKind kind,
-            long count,
-            Config cfg,
-            Messages msg,
-            ToastNotifier notifier) {
-        Config.NotificationConfig notifCfg = cfg.notification != null ? cfg.notification : new Config.NotificationConfig();
-        Mode mode = notifCfg.mode != null ? notifCfg.mode : Mode.BOTH;
-        Config.ToastConfig toastCfg = notifCfg.toast != null ? notifCfg.toast : new Config.ToastConfig();
-        Config.ToastEntryConfig entry = entryFor(toastCfg, kind);
-
-        boolean wantToast = (mode == Mode.TOAST || mode == Mode.BOTH)
-                && toastCfg.enabled
-                && entry.enabled
-                && notifier.isAvailable();
-        boolean wantChat = (mode == Mode.CHAT || mode == Mode.BOTH) || !wantToast;
-
-        return switch (kind) {
-            case NEW_MAIL -> new PendingNotification(
-                    kind,
-                    count,
-                    msg.newMail,
-                    msg.toastNewMail,
-                    NEW_MAIL_SOUND,
-                    entry,
-                    wantToast,
-                    wantChat);
-            case UNREAD_MAIL -> new PendingNotification(
-                    kind,
-                    count,
-                    msg.unreadMail,
-                    msg.toastUnreadMail,
-                    SUMMARY_CLICK_SOUND,
-                    entry,
-                    wantToast,
-                    wantChat);
-            case UNRECEIVED_ATTACHMENT -> new PendingNotification(
-                    kind,
-                    count,
-                    msg.unreceivedAttachment,
-                    msg.toastUnreceivedAttachment,
-                    SUMMARY_CLICK_SOUND,
-                    entry,
-                    wantToast,
-                    wantChat);
-            case PENDING_COD_MAIL -> new PendingNotification(
-                    kind,
-                    count,
-                    msg.pendingCodMail,
-                    msg.toastPendingCodMail,
-                    SUMMARY_CLICK_SOUND,
-                    entry,
-                    wantToast,
-                    wantChat);
-        };
-    }
-
-    private static Config.ToastEntryConfig entryFor(Config.ToastConfig toastCfg, NotificationKind kind) {
-        Config.ToastEntryConfig entry = switch (kind) {
-            case NEW_MAIL -> toastCfg.newMail;
-            case UNREAD_MAIL -> toastCfg.unreadMail;
-            case UNRECEIVED_ATTACHMENT -> toastCfg.unreceivedAttachment;
-            case PENDING_COD_MAIL -> toastCfg.pendingCodMail;
-        };
-        return entry != null ? entry : new Config.ToastEntryConfig();
+    private static @Nullable Boolean lookupPreference(Map<String, Boolean> prefs, String channelId) {
+        Boolean exact = prefs.get(channelId);
+        if (exact != null) {
+            return exact;
+        }
+        for (Map.Entry<String, Boolean> entry : prefs.entrySet()) {
+            if (entry.getKey() != null && entry.getKey().equalsIgnoreCase(channelId)) {
+                return entry.getValue();
+            }
+        }
+        return null;
     }
 }

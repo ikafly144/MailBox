@@ -2,20 +2,22 @@ package net.sabafly.mailBox.notification;
 
 import net.kyori.adventure.sound.Sound;
 import net.kyori.adventure.text.Component;
-import net.kyori.adventure.text.minimessage.MiniMessage;
-import net.kyori.adventure.text.minimessage.tag.Tag;
-import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;
 import net.sabafly.mailBox.configuration.Config;
 import net.sabafly.mailBox.configuration.Messages;
 import net.sabafly.mailBox.database.Database;
 import org.bukkit.entity.Player;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -24,168 +26,270 @@ import static org.mockito.Mockito.*;
 
 class NotificationServiceTest {
 
-    private Config config;
-    private Messages messages;
-    private AtomicReference<ToastNotifier> notifierRef;
-    private List<ToastCall> toastCalls;
-    private AtomicInteger lastDelayedTicks;
-    private List<Runnable> delayedTasks;
-    private NotificationService service;
-    private Player player;
+    private static final class InMemoryPreferenceStore implements NotificationService.PreferenceStore {
+        private final Map<UUID, Map<String, Boolean>> data = new ConcurrentHashMap<>();
 
-    private record ToastCall(String title, String icon, ToastFrame frame) {
+        @Override
+        public CompletableFuture<Map<String, Boolean>> getPreferences(UUID playerId) {
+            return CompletableFuture.completedFuture(new HashMap<>(data.getOrDefault(playerId, Map.of())));
+        }
+
+        @Override
+        public CompletableFuture<Void> setPreference(UUID playerId, String channelId, boolean enabled) {
+            data.computeIfAbsent(playerId, _ -> new ConcurrentHashMap<>())
+                    .put(channelId.toLowerCase(Locale.ROOT), enabled);
+            return CompletableFuture.completedFuture(null);
+        }
+
+        Boolean get(UUID playerId, String channelId) {
+            return data.getOrDefault(playerId, Map.of()).get(channelId.toLowerCase(Locale.ROOT));
+        }
     }
 
-    @BeforeEach
-    void setUp() {
-        config = new Config();
-        messages = new Messages();
-        toastCalls = new ArrayList<>();
-        delayedTasks = new ArrayList<>();
-        lastDelayedTicks = new AtomicInteger(-1);
-        notifierRef = new AtomicReference<>(ToastNotifier.NO_OP);
-
-        player = Mockito.mock(Player.class);
+    private static Player mockOnlinePlayer() {
+        Player player = Mockito.mock(Player.class);
+        when(player.getUniqueId()).thenReturn(UUID.randomUUID());
         when(player.isOnline()).thenReturn(true);
-
-        service = new NotificationService(
-                () -> config,
-                () -> messages,
-                notifierRef::get,
-                (_, task) -> task.run(),
-                (_, ticks, task) -> {
-                    lastDelayedTicks.set(ticks);
-                    delayedTasks.add(task);
-                },
-                (_, template, count) -> MiniMessage.miniMessage().deserialize(
-                        template,
-                        TagResolver.builder().tag("count", Tag.inserting(Component.text(count))).build()),
-                (_, template, command) -> MiniMessage.miniMessage().deserialize(
-                        template,
-                        TagResolver.builder().tag("command", Tag.inserting(Component.text(command))).build()));
-    }
-
-    private ToastNotifier availableNotifier(boolean succeed) {
-        return new ToastNotifier() {
-            @Override
-            public boolean isAvailable() {
-                return true;
-            }
-
-            @Override
-            public boolean sendToast(Player p, Component title, String iconKey, ToastFrame frame) {
-                toastCalls.add(new ToastCall(
-                        MiniMessage.miniMessage().serialize(title),
-                        iconKey,
-                        frame));
-                return succeed;
-            }
-        };
+        return player;
     }
 
     @Test
-    void bothModeSendsChatAndToastAndSuppressesDuplicateToastSound() {
-        config.notification.mode = Config.NotificationConfig.Mode.BOTH;
-        notifierRef.set(availableNotifier(true));
+    void dispatchesIndependentlyAcrossEnabledChannelsWithoutFallbackOnFailure() {
+        Config cfg = new Config();
+        Messages msg = new Messages();
+        Player player = mockOnlinePlayer();
+        var store = new InMemoryPreferenceStore();
 
+        List<MailNotification> receivedByChat = new ArrayList<>();
+        NotificationChannel chat = new NotificationChannel() {
+            @Override
+            public String id() { return "chat"; }
+            @Override
+            public Component displayName() { return Component.text("Chat"); }
+            @Override
+            public boolean isAvailable() { return true; }
+            @Override
+            public boolean defaultEnabled() { return false; } // off by default
+            @Override
+            public void send(Player p, MailNotification n) { receivedByChat.add(n); }
+        };
+
+        NotificationChannel failingToast = new NotificationChannel() {
+            @Override
+            public String id() { return "toast"; }
+            @Override
+            public Component displayName() { return Component.text("Toast"); }
+            @Override
+            public boolean isAvailable() { return true; }
+            @Override
+            public boolean defaultEnabled() { return true; }
+            @Override
+            public void send(Player p, MailNotification n) { throw new RuntimeException("boom"); }
+        };
+
+        var service = new NotificationService(() -> cfg, () -> msg, () -> List.of(chat, failingToast), store);
         service.notifyNewMail(player, 2);
 
-        assertEquals(1, toastCalls.size());
-        assertEquals("writable_book", toastCalls.getFirst().icon());
-        assertEquals(ToastFrame.TASK, toastCalls.getFirst().frame());
-        // Chat message + howToOpenMail
-        verify(player, times(2)).sendMessage(any(Component.class));
-        // Client plays toast sound itself, so server skips UI_TOAST_IN
-        verify(player, never()).playSound(any(Sound.class));
+        // Failing toast must NOT fall back to disabled chat channel
+        assertTrue(receivedByChat.isEmpty());
     }
 
     @Test
-    void toastModeWithAvailableNotifierSuppressesChat() {
-        config.notification.mode = Config.NotificationConfig.Mode.TOAST;
-        notifierRef.set(availableNotifier(true));
+    void respectsPrecedenceServerConfigOverPlayerPreferenceOverChannelDefault() {
+        Config cfg = new Config();
+        cfg.notification.channels.put("discord", new Config.ChannelConfig(true));
+        cfg.notification.channels.put("blocked", new Config.ChannelConfig(false));
+        Messages msg = new Messages();
+        Player player = mockOnlinePlayer();
+        var store = new InMemoryPreferenceStore();
 
-        service.notifyNewMail(player, 3);
+        List<String> deliveries = new ArrayList<>();
+        NotificationChannel optInDiscord = stubChannel("discord", false, true, deliveries);
+        NotificationChannel blocked = stubChannel("blocked", true, true, deliveries);
+        NotificationChannel chat = stubChannel("chat", true, true, deliveries);
 
-        assertEquals(1, toastCalls.size());
-        verify(player, never()).sendMessage(any(Component.class));
-        verify(player, never()).playSound(any(Sound.class));
-    }
+        var service = new NotificationService(() -> cfg, () -> msg, () -> List.of(chat, optInDiscord, blocked), store);
 
-    @Test
-    void toastModeFallsBackToChatWhenPacketEventsAbsent() {
-        config.notification.mode = Config.NotificationConfig.Mode.TOAST;
-        notifierRef.set(ToastNotifier.NO_OP);
+        // Initially: chat (default true) sends; discord (default false) and blocked (server false) do not
+        service.notifyNewMail(player, 1);
+        assertEquals(List.of("chat"), deliveries);
+
+        // Player disables chat and enables discord
+        deliveries.clear();
+        store.setPreference(player.getUniqueId(), "chat", false).join();
+        store.setPreference(player.getUniqueId(), "discord", true).join();
+        store.setPreference(player.getUniqueId(), "blocked", true).join();
 
         service.notifyNewMail(player, 1);
+        // Server-disabled channel remains blocked even with player preference = true
+        assertEquals(List.of("discord"), deliveries);
+    }
 
-        assertTrue(toastCalls.isEmpty());
+    @Test
+    void perKindChannelConfigFiltersLoginNotificationsIndependently() {
+        Config cfg = new Config();
+        Config.ChannelConfig chatCfg = new Config.ChannelConfig(true);
+        chatCfg.unreadMail = false;
+        cfg.notification.channels.put("chat", chatCfg);
+
+        Messages msg = new Messages();
+        Player player = mockOnlinePlayer();
+        var store = new InMemoryPreferenceStore();
+
+        List<NotificationKind> receivedKinds = new ArrayList<>();
+        NotificationChannel chat = new NotificationChannel() {
+            @Override
+            public String id() { return "chat"; }
+            @Override
+            public Component displayName() { return Component.text("Chat"); }
+            @Override
+            public boolean isAvailable() { return true; }
+            @Override
+            public void send(Player p, MailNotification n) { receivedKinds.add(n.kind()); }
+            @Override
+            public void sendBatch(Player p, List<MailNotification> ns) {
+                ns.forEach(n -> receivedKinds.add(n.kind()));
+            }
+        };
+
+        var service = new NotificationService(() -> cfg, () -> msg, () -> List.of(chat), store);
+        service.notifyLogin(player, new Database.LoginNotificationSummary(3, 2, 1), 0);
+
+        assertEquals(List.of(NotificationKind.UNRECEIVED_ATTACHMENT, NotificationKind.PENDING_COD_MAIL), receivedKinds);
+    }
+
+    @Test
+    void requestEnableSupportsActivatedPendingAndDeniedFlowsAndDisableHook() {
+        Config cfg = new Config();
+        cfg.notification.channels.put("instant", new Config.ChannelConfig(true));
+        cfg.notification.channels.put("discord", new Config.ChannelConfig(true));
+        cfg.notification.channels.put("denied", new Config.ChannelConfig(true));
+        cfg.notification.channels.put("server_off", new Config.ChannelConfig(false));
+
+        Messages msg = new Messages();
+        Player player = mockOnlinePlayer();
+        var store = new InMemoryPreferenceStore();
+
+        AtomicBoolean disabledHookCalled = new AtomicBoolean(false);
+        NotificationChannel instant = new NotificationChannel() {
+            @Override
+            public String id() { return "instant"; }
+            @Override
+            public Component displayName() { return Component.text("Instant"); }
+            @Override
+            public boolean isAvailable() { return true; }
+            @Override
+            public boolean defaultEnabled() { return false; }
+            @Override
+            public void send(Player p, MailNotification n) {}
+            @Override
+            public void onDisableForPlayer(Player p) { disabledHookCalled.set(true); }
+        };
+
+        AtomicReference<NotificationChannel.ActivationContext> pendingContext = new AtomicReference<>();
+        NotificationChannel discord = new NotificationChannel() {
+            @Override
+            public String id() { return "discord"; }
+            @Override
+            public Component displayName() { return Component.text("Discord"); }
+            @Override
+            public boolean isAvailable() { return true; }
+            @Override
+            public boolean defaultEnabled() { return false; }
+            @Override
+            public void send(Player p, MailNotification n) {}
+            @Override
+            public CompletableFuture<ActivationResult> requestEnable(ActivationContext context) {
+                pendingContext.set(context);
+                return CompletableFuture.completedFuture(
+                        ActivationResult.pending(Component.text("Click link to verify Discord")));
+            }
+        };
+
+        NotificationChannel denied = new NotificationChannel() {
+            @Override
+            public String id() { return "denied"; }
+            @Override
+            public Component displayName() { return Component.text("Denied"); }
+            @Override
+            public boolean isAvailable() { return true; }
+            @Override
+            public boolean defaultEnabled() { return false; }
+            @Override
+            public void send(Player p, MailNotification n) {}
+            @Override
+            public CompletableFuture<ActivationResult> requestEnable(ActivationContext context) {
+                return CompletableFuture.completedFuture(
+                        ActivationResult.denied(Component.text("Missing permission")));
+            }
+        };
+
+        NotificationChannel serverOff = stubChannel("server_off", false, true, new ArrayList<>());
+
+        var service = new NotificationService(
+                () -> cfg,
+                () -> msg,
+                () -> List.of(instant, discord, denied, serverOff),
+                store);
+
+        // 1. Instant activation persists immediately
+        var r1 = service.requestEnableChannel(player, "instant", null).join();
+        assertEquals(NotificationChannel.ActivationResult.Status.ACTIVATED, r1.status());
+        assertEquals(Boolean.TRUE, store.get(player.getUniqueId(), "instant"));
+
+        // 2. Pending registration flow does NOT enable until completeActivation() is called
+        var r2 = service.requestEnableChannel(player, "discord", null).join();
+        assertEquals(NotificationChannel.ActivationResult.Status.PENDING, r2.status());
+        assertNull(store.get(player.getUniqueId(), "discord"));
+        assertNotNull(pendingContext.get());
+        pendingContext.get().completeActivation().join();
+        assertEquals(Boolean.TRUE, store.get(player.getUniqueId(), "discord"));
+
+        // 3. Denied channel stays unset
+        var r3 = service.requestEnableChannel(player, "denied", null).join();
+        assertEquals(NotificationChannel.ActivationResult.Status.DENIED, r3.status());
+        assertNull(store.get(player.getUniqueId(), "denied"));
+
+        // 4. Server-disabled channel is denied
+        var r4 = service.requestEnableChannel(player, "server_off", null).join();
+        assertEquals(NotificationChannel.ActivationResult.Status.DENIED, r4.status());
+
+        // 5. Disable invokes hook and persists false
+        assertTrue(service.disableChannel(player, "instant").join());
+        assertEquals(Boolean.FALSE, store.get(player.getUniqueId(), "instant"));
+        assertTrue(disabledHookCalled.get());
+    }
+
+    @Test
+    void chatNotificationChannelSendsMessageSoundAndHelp() {
+        Messages msg = new Messages();
+        Player player = mockOnlinePlayer();
+
+        var chat = new ChatNotificationChannel(
+                () -> msg,
+                (_, r) -> r.run(),
+                (_, tpl, count) -> Component.text(tpl + ":" + count),
+                (_, tpl, cmd) -> Component.text(tpl + ":" + cmd));
+
+        chat.send(player, new MailNotification(NotificationKind.NEW_MAIL, 3, false));
+
         verify(player, times(2)).sendMessage(any(Component.class));
         verify(player, times(1)).playSound(any(Sound.class));
     }
 
-    @Test
-    void toastModeFallsBackToChatWhenSendToastFailsAtRuntime() {
-        config.notification.mode = Config.NotificationConfig.Mode.TOAST;
-        notifierRef.set(availableNotifier(false));
-
-        service.notifyNewMail(player, 1);
-
-        assertEquals(1, toastCalls.size());
-        verify(player, times(2)).sendMessage(any(Component.class));
-        verify(player, times(1)).playSound(any(Sound.class));
-    }
-
-    @Test
-    void chatModeNeverInvokesToastNotifierEvenWhenAvailable() {
-        config.notification.mode = Config.NotificationConfig.Mode.CHAT;
-        notifierRef.set(availableNotifier(true));
-
-        service.notifyNewMail(player, 4);
-
-        assertTrue(toastCalls.isEmpty());
-        verify(player, times(2)).sendMessage(any(Component.class));
-        verify(player, times(1)).playSound(any(Sound.class));
-    }
-
-    @Test
-    void perTypeToastToggleSkipsDisabledTypeWhileSendingOthers() {
-        config.notification.mode = Config.NotificationConfig.Mode.BOTH;
-        config.notification.toast.unreadMail.enabled = false;
-        notifierRef.set(availableNotifier(true));
-
-        var summary = new Database.LoginNotificationSummary(2, 1, 1);
-        service.notifyLogin(player, summary, 1);
-
-        // Chat sent immediately: 3 summary + 1 newMail + 1 howToOpenMail = 5 messages
-        verify(player, times(5)).sendMessage(any(Component.class));
-        assertEquals(20, lastDelayedTicks.get());
-        assertEquals(1, delayedTasks.size());
-        assertTrue(toastCalls.isEmpty());
-
-        delayedTasks.getFirst().run();
-        // Only unreceivedAttachment, pendingCodMail, and newMail (unreadMail was disabled)
-        assertEquals(3, toastCalls.size());
-        assertEquals(List.of("chest", "gold_ingot", "writable_book"),
-                toastCalls.stream().map(ToastCall::icon).toList());
-    }
-
-    @Test
-    void notifyLoginSchedulesToastsAndFallsBackOnRuntimeFailureInToastMode() {
-        config.notification.mode = Config.NotificationConfig.Mode.TOAST;
-        config.notification.toast.loginDelayTicks = 30;
-        notifierRef.set(availableNotifier(false));
-
-        var summary = new Database.LoginNotificationSummary(1, 0, 1);
-        service.notifyLogin(player, summary, 0);
-
-        verify(player, never()).sendMessage(any(Component.class));
-        assertEquals(30, lastDelayedTicks.get());
-        assertEquals(1, delayedTasks.size());
-
-        delayedTasks.getFirst().run();
-        assertEquals(2, toastCalls.size());
-        // 2 fallback chat messages + 1 howToOpenMail
-        verify(player, times(3)).sendMessage(any(Component.class));
-        verify(player, times(2)).playSound(any(Sound.class));
+    private static NotificationChannel stubChannel(
+            String id, boolean defaultEnabled, boolean available, List<String> deliveries) {
+        return new NotificationChannel() {
+            @Override
+            public String id() { return id; }
+            @Override
+            public Component displayName() { return Component.text(id); }
+            @Override
+            public boolean isAvailable() { return available; }
+            @Override
+            public boolean defaultEnabled() { return defaultEnabled; }
+            @Override
+            public void send(Player p, MailNotification n) { deliveries.add(id); }
+        };
     }
 }

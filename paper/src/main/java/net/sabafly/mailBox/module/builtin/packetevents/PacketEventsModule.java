@@ -3,7 +3,6 @@ package net.sabafly.mailBox.module.builtin.packetevents;
 import net.sabafly.mailBox.MailBox;
 import net.sabafly.mailBox.module.extension.ExtensionRegistration;
 import net.sabafly.mailBox.module.extension.ModuleExtensions;
-import net.sabafly.mailBox.notification.ToastNotifier;
 import net.sabafly.mailBox.utils.ThreadUtils;
 import net.sabafly.mailbox.api.module.MailBoxModule;
 import net.sabafly.mailbox.api.module.ModuleContext;
@@ -11,11 +10,13 @@ import net.sabafly.mailbox.api.module.ModuleDescriptor;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
 
 /**
- * Built-in module that registers PacketEvents toast notifications into
+ * Built-in module that registers the PacketEvents toast
+ * {@link net.sabafly.mailBox.notification.NotificationChannel} into
  * {@link ModuleExtensions}.
  */
 @NullMarked
@@ -27,7 +28,9 @@ public final class PacketEventsModule implements MailBoxModule {
     private final ModuleExtensions extensions;
     private final Object stateLock = new Object();
     private boolean active;
-    private @Nullable ExtensionRegistration notifierRegistration;
+    private @Nullable Path configFile;
+    private @Nullable PacketEventsToastChannel channel;
+    private @Nullable ExtensionRegistration channelRegistration;
 
     public PacketEventsModule(MailBox plugin, ModuleExtensions extensions) {
         this.plugin = Objects.requireNonNull(plugin, "plugin");
@@ -36,7 +39,7 @@ public final class PacketEventsModule implements MailBoxModule {
 
     public static ModuleDescriptor descriptor(String version, List<String> authors) {
         return ModuleDescriptor.builder(ID, "PacketEvents Integration", version)
-                .description("Enables toast notifications via PacketEvents")
+                .description("Registers toast notification channel via PacketEvents")
                 .authors(authors)
                 .platforms(List.of("paper"))
                 .build();
@@ -44,8 +47,11 @@ public final class PacketEventsModule implements MailBoxModule {
 
     @Override
     public void onEnable(ModuleContext context) {
+        Path cfgPath = context.dataDirectory().resolve("config.yml");
+        ToastChannelConfig toastConfig = ToastChannelConfig.loadOrCreate(cfgPath);
         synchronized (stateLock) {
             active = true;
+            configFile = cfgPath;
         }
         ThreadUtils.runSync(() -> {
             synchronized (stateLock) {
@@ -57,28 +63,43 @@ public final class PacketEventsModule implements MailBoxModule {
                 return;
             }
             try {
-                ToastNotifier notifier = new PacketEventsToastNotifier();
-                if (notifier.isAvailable()) {
+                PacketEventsToastChannel toastChannel =
+                        new PacketEventsToastChannel(plugin, MailBox::messages, toastConfig);
+                if (toastChannel.isAvailable()) {
                     synchronized (stateLock) {
                         if (!active) {
                             return;
                         }
-                        if (notifierRegistration != null) {
-                            notifierRegistration.unregister();
+                        if (channelRegistration != null) {
+                            channelRegistration.unregister();
                         }
-                        notifierRegistration = extensions.registerToastNotifier(notifier);
+                        channel = toastChannel;
+                        channelRegistration = extensions.registerNotificationChannel(toastChannel);
                     }
-                    context.logger().info("PacketEvents found! Toast notifications enabled.");
+                    context.logger().info("PacketEvents found! Toast notification channel ('toast') enabled.");
                 } else {
                     context.logger().warn(
-                            "PacketEvents plugin is present but not initialized. Falling back to chat notifications.");
+                            "PacketEvents plugin is present but not initialized. Toast channel unavailable.");
                 }
             } catch (Throwable t) {
                 context.logger().error(
-                        "Failed to initialize PacketEvents toast notifications. Falling back to chat notifications.",
+                        "Failed to initialize PacketEvents toast notification channel.",
                         t);
             }
         });
+    }
+
+    @Override
+    public void onReload() {
+        Path path;
+        PacketEventsToastChannel ch;
+        synchronized (stateLock) {
+            path = configFile;
+            ch = channel;
+        }
+        if (path != null && ch != null) {
+            ch.updateConfig(ToastChannelConfig.loadOrCreate(path));
+        }
     }
 
     @Override
@@ -86,8 +107,9 @@ public final class PacketEventsModule implements MailBoxModule {
         ExtensionRegistration reg;
         synchronized (stateLock) {
             active = false;
-            reg = notifierRegistration;
-            notifierRegistration = null;
+            reg = channelRegistration;
+            channelRegistration = null;
+            channel = null;
         }
         if (reg != null) {
             reg.unregister();

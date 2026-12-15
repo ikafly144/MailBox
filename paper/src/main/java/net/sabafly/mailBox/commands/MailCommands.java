@@ -25,6 +25,10 @@ import net.sabafly.mailbox.api.module.ModuleDescriptor;
 import net.sabafly.mailbox.api.module.ModuleState;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.sabafly.mailBox.MailBox;
+import net.sabafly.mailBox.notification.NotificationService;
+import net.sabafly.mailBox.notification.NotificationChannel;
+import java.util.Locale;
+import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import net.sabafly.mailbox.api.attachment.CurrencyId;
 import net.sabafly.mailBox.module.extension.ResolvedCurrency;
 import java.math.BigDecimal;
@@ -99,6 +103,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                         return Command.SINGLE_SUCCESS;
                                                                 }))
                                                 .then(buildModuleNode())
+                                                .then(buildNotifyNode())
                                                 .then(Commands.literal("template")
                                                                 .requires(context -> context.getSender()
                                                                                 .hasPermission("mailbox.template"))
@@ -844,6 +849,170 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                         MailBox.uiManager().openCompose(player, user);
                                                         return Command.SINGLE_SUCCESS;
                                                 }));
+        }
+
+
+        private static LiteralArgumentBuilder<CommandSourceStack> buildNotifyNode() {
+                return Commands.literal("notify")
+                                .requires(ctx -> ctx.getExecutor() instanceof Player)
+                                .executes(context -> {
+                                        if (!(context.getSource().getExecutor() instanceof Player player)) {
+                                                throw ERROR_PLAYER_REQUIRED.create();
+                                        }
+                                        MailBox.uiManager().openNotificationSettings(player);
+                                        return Command.SINGLE_SUCCESS;
+                                })
+                                .then(Commands.literal("list")
+                                                .executes(context -> {
+                                                        if (!(context.getSource().getExecutor() instanceof Player player)) {
+                                                                throw ERROR_PLAYER_REQUIRED.create();
+                                                        }
+                                                        var msg = messages();
+                                                        MailBox.notificationService().listChannelStatuses(player.getUniqueId())
+                                                                        .whenComplete((statuses, err) -> ThreadUtils.runSync(player, () -> {
+                                                                                if (err != null) {
+                                                                                        player.sendMessage(Component.text(UiManager.describeError(err), NamedTextColor.RED));
+                                                                                        return;
+                                                                                }
+                                                                                if (statuses.isEmpty()) {
+                                                                                        player.sendMessage(miniMessage().deserialize(msg.notifySettingsEmpty));
+                                                                                        return;
+                                                                                }
+                                                                                player.sendMessage(miniMessage().deserialize(msg.notifyListHeader));
+                                                                                for (NotificationService.ChannelStatus status : statuses) {
+                                                                                        Component state = status.enabled()
+                                                                                                        ? miniMessage().deserialize(msg.notifyStateOn)
+                                                                                                        : miniMessage().deserialize(msg.notifyStateOff);
+                                                                                        player.sendMessage(miniMessage().deserialize(
+                                                                                                        msg.notifyListEntry,
+                                                                                                        Placeholder.component("state", state),
+                                                                                                        Placeholder.component("channel", status.channel().displayName()),
+                                                                                                        Placeholder.unparsed("id", status.channel().id())));
+                                                                                }
+                                                                        }));
+                                                        return Command.SINGLE_SUCCESS;
+                                                }))
+                                .then(Commands.literal("enable")
+                                                .then(notifyChannelArgument()
+                                                                .executes(context -> {
+                                                                        if (!(context.getSource().getExecutor() instanceof Player player)) {
+                                                                                throw ERROR_PLAYER_REQUIRED.create();
+                                                                        }
+                                                                        String channelId = context.getArgument("channel", String.class);
+                                                                        executeNotifyEnable(player, channelId);
+                                                                        return Command.SINGLE_SUCCESS;
+                                                                })))
+                                .then(Commands.literal("disable")
+                                                .then(notifyChannelArgument()
+                                                                .executes(context -> {
+                                                                        if (!(context.getSource().getExecutor() instanceof Player player)) {
+                                                                                throw ERROR_PLAYER_REQUIRED.create();
+                                                                        }
+                                                                        String channelId = context.getArgument("channel", String.class);
+                                                                        executeNotifyDisable(player, channelId);
+                                                                        return Command.SINGLE_SUCCESS;
+                                                                })))
+                                .then(Commands.literal("toggle")
+                                                .then(notifyChannelArgument()
+                                                                .executes(context -> {
+                                                                        if (!(context.getSource().getExecutor() instanceof Player player)) {
+                                                                                throw ERROR_PLAYER_REQUIRED.create();
+                                                                        }
+                                                                        String channelId = context.getArgument("channel", String.class);
+                                                                        MailBox.notificationService().listChannelStatuses(player.getUniqueId())
+                                                                                        .whenComplete((statuses, err) -> ThreadUtils.runSync(player, () -> {
+                                                                                                if (err != null) {
+                                                                                                        player.sendMessage(Component.text(UiManager.describeError(err), NamedTextColor.RED));
+                                                                                                        return;
+                                                                                                }
+                                                                                                var match = statuses.stream()
+                                                                                                                .filter(s -> s.channel().id().equalsIgnoreCase(channelId))
+                                                                                                                .findFirst();
+                                                                                                if (match.isEmpty()) {
+                                                                                                        player.sendMessage(miniMessage().deserialize(
+                                                                                                                        messages().notifyUnknownChannel,
+                                                                                                                        Placeholder.unparsed("channel", channelId)));
+                                                                                                        return;
+                                                                                                }
+                                                                                                if (match.get().enabled()) {
+                                                                                                        executeNotifyDisable(player, channelId);
+                                                                                                } else {
+                                                                                                        executeNotifyEnable(player, channelId);
+                                                                                                }
+                                                                                        }));
+                                                                        return Command.SINGLE_SUCCESS;
+                                                                })));
+        }
+
+        private static RequiredArgumentBuilder<CommandSourceStack, String> notifyChannelArgument() {
+                return Commands.argument("channel", StringArgumentType.word())
+                                .suggests((_, builder) -> {
+                                        String remaining = builder.getRemainingLowerCase();
+                                        var cfg = MailBox.config();
+                                        MailBox.tryExtensions().ifPresent(ext -> {
+                                                for (NotificationChannel channel : ext.availableNotificationChannels()) {
+                                                        if (cfg.notification.channel(channel.id()).enabled
+                                                                        && channel.id().toLowerCase(Locale.ROOT).startsWith(remaining)) {
+                                                                builder.suggest(channel.id());
+                                                        }
+                                                }
+                                        });
+                                        return builder.buildFuture();
+                                });
+        }
+
+        private static void executeNotifyEnable(Player player, String channelId) {
+                var msg = messages();
+                MailBox.notificationService().requestEnableChannel(player, channelId, null)
+                                .whenComplete((result, err) -> ThreadUtils.runSync(player, () -> {
+                                        if (err != null) {
+                                                player.sendMessage(Component.text(UiManager.describeError(err), NamedTextColor.RED));
+                                                return;
+                                        }
+                                        Component channelName = MailBox.tryExtensions()
+                                                        .flatMap(ext -> ext.notificationChannel(channelId))
+                                                        .map(NotificationChannel::displayName)
+                                                        .orElse(Component.text(channelId));
+                                        Component response = switch (result.status()) {
+                                                case ACTIVATED -> result.message() != null
+                                                                ? result.message()
+                                                                : miniMessage().deserialize(msg.notifyChannelEnabled,
+                                                                                Placeholder.component("channel", channelName));
+                                                case PENDING -> result.message() != null
+                                                                ? result.message()
+                                                                : miniMessage().deserialize(msg.notifyChannelPending,
+                                                                                Placeholder.component("channel", channelName));
+                                                case DENIED -> result.message() != null
+                                                                ? result.message()
+                                                                : miniMessage().deserialize(msg.notifyChannelDenied,
+                                                                                Placeholder.component("channel", channelName));
+                                        };
+                                        player.sendMessage(response);
+                                }));
+        }
+
+        private static void executeNotifyDisable(Player player, String channelId) {
+                var msg = messages();
+                MailBox.notificationService().disableChannel(player, channelId)
+                                .whenComplete((found, err) -> ThreadUtils.runSync(player, () -> {
+                                        if (err != null) {
+                                                player.sendMessage(Component.text(UiManager.describeError(err), NamedTextColor.RED));
+                                                return;
+                                        }
+                                        if (!Boolean.TRUE.equals(found)) {
+                                                player.sendMessage(miniMessage().deserialize(
+                                                                msg.notifyUnknownChannel,
+                                                                Placeholder.unparsed("channel", channelId)));
+                                                return;
+                                        }
+                                        Component channelName = MailBox.tryExtensions()
+                                                        .flatMap(ext -> ext.notificationChannel(channelId))
+                                                        .map(NotificationChannel::displayName)
+                                                        .orElse(Component.text(channelId));
+                                        player.sendMessage(miniMessage().deserialize(
+                                                        msg.notifyChannelDisabled,
+                                                        Placeholder.component("channel", channelName)));
+                                }));
         }
 
         private static LiteralArgumentBuilder<CommandSourceStack> buildModuleNode() {

@@ -15,6 +15,7 @@ import net.sabafly.mailBox.module.builtin.packetevents.PacketEventsModule;
 import net.sabafly.mailBox.module.builtin.placeholderapi.PlaceholderApiModule;
 import net.sabafly.mailBox.module.builtin.vault.VaultModule;
 import net.sabafly.mailBox.module.extension.ModuleExtensions;
+import net.sabafly.mailBox.notification.ChatNotificationChannel;
 import net.sabafly.mailBox.notification.NotificationService;
 import net.sabafly.mailBox.schedule.ScheduleManager;
 import net.sabafly.mailBox.service.AsyncExecutor;
@@ -92,11 +93,12 @@ public final class MailBox extends JavaPlugin {
         this.database.setup();
 
         this.statsCache = new PlayerMailStatsCache(this.database, this.asyncExecutor, MailBox::config);
+        this.extensions.registerNotificationChannel(new ChatNotificationChannel(MailBox::messages));
         this.notificationService = new NotificationService(
-                this,
                 MailBox::config,
                 MailBox::messages,
-                this.extensions::toastNotifier);
+                this.extensions::availableNotificationChannels,
+                NotificationService.PreferenceStore.database(this.database, this.asyncExecutor));
 
         var eventBus = new EventBusImpl();
         var userService = new UserServiceImpl(this.database, this.asyncExecutor);
@@ -238,6 +240,10 @@ public final class MailBox extends JavaPlugin {
 
     public static MailBoxAPI api() {
         return Objects.requireNonNull(getInstance().api, "MailBoxAPI is not initialized");
+    }
+
+    public static NotificationService notificationService() {
+        return Objects.requireNonNull(getInstance().notificationService, "NotificationService is not initialized");
     }
 
     public static UiManager uiManager() {

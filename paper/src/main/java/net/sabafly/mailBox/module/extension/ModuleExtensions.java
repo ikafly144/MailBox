@@ -1,6 +1,6 @@
 package net.sabafly.mailBox.module.extension;
 
-import net.sabafly.mailBox.notification.ToastNotifier;
+import net.sabafly.mailBox.notification.NotificationChannel;
 import net.sabafly.mailbox.api.attachment.CurrencyId;
 import org.bukkit.OfflinePlayer;
 import org.jspecify.annotations.NullMarked;
@@ -17,7 +17,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Thread-safe registry of module-provided service abstractions and UI/command
@@ -30,7 +29,7 @@ public final class ModuleExtensions {
 
     private final CopyOnWriteArrayList<EconomyProvider> economyProviders = new CopyOnWriteArrayList<>();
     private final CopyOnWriteArrayList<PlaceholderResolver> placeholderResolvers = new CopyOnWriteArrayList<>();
-    private final AtomicReference<ToastNotifier> toastNotifier = new AtomicReference<>(ToastNotifier.NO_OP);
+    private final CopyOnWriteArrayList<NotificationChannel> notificationChannels = new CopyOnWriteArrayList<>();
     private final CopyOnWriteArrayList<AttachmentUiContributor> attachmentUiContributors = new CopyOnWriteArrayList<>();
     private final CopyOnWriteArrayList<AttachmentCommandContributor> attachmentCommandContributors =
             new CopyOnWriteArrayList<>();
@@ -47,10 +46,6 @@ public final class ModuleExtensions {
         return resolveCurrency(null).isPresent();
     }
 
-    /**
-     * @return the highest-priority currently available {@link EconomyProvider},
-     *         or {@link EconomyProvider#NO_OP} if none is available
-     */
     public EconomyProvider primaryEconomy() {
         return economyProviders.stream()
                 .filter(EconomyProvider::isAvailable)
@@ -58,9 +53,6 @@ public final class ModuleExtensions {
                 .orElse(EconomyProvider.NO_OP);
     }
 
-    /**
-     * Looks up the highest-priority available provider owning {@code namespace}.
-     */
     public Optional<EconomyProvider> economyByNamespace(String namespace) {
         Objects.requireNonNull(namespace, "namespace");
         String normalized = namespace.trim().toLowerCase(Locale.ROOT);
@@ -70,11 +62,6 @@ public final class ModuleExtensions {
                 .max(Comparator.comparingInt(EconomyProvider::priority));
     }
 
-    /**
-     * Resolves a {@link CurrencyId} to a {@link ResolvedCurrency}.
-     * When {@code currencyId} is {@code null}, resolves the primary economy
-     * provider's default currency.
-     */
     public Optional<ResolvedCurrency> resolveCurrency(@Nullable CurrencyId currencyId) {
         if (currencyId == null) {
             EconomyProvider primary = primaryEconomy();
@@ -91,10 +78,6 @@ public final class ModuleExtensions {
                 .map(p -> new ResolvedCurrency(p, currencyId));
     }
 
-    /**
-     * Lists all distinct currencies currently offered across all available
-     * economy providers, ordered by provider priority descending.
-     */
     public List<ResolvedCurrency> availableCurrencies() {
         List<EconomyProvider> sorted = economyProviders.stream()
                 .filter(EconomyProvider::isAvailable)
@@ -122,11 +105,6 @@ public final class ModuleExtensions {
         return placeholderResolvers.stream().anyMatch(PlaceholderResolver::isAvailable);
     }
 
-    /**
-     * Applies all available {@link PlaceholderResolver}s in descending
-     * {@link PlaceholderResolver#priority()} order. Failures in individual
-     * resolvers are logged and isolated so remaining resolvers still run.
-     */
     public String resolvePlaceholders(OfflinePlayer player, String text) {
         Objects.requireNonNull(player, "player");
         Objects.requireNonNull(text, "text");
@@ -151,16 +129,41 @@ public final class ModuleExtensions {
         return current;
     }
 
-    // ---- Toast notifier ----
+    // ---- Notification channels ----
 
-    public ExtensionRegistration registerToastNotifier(ToastNotifier notifier) {
-        Objects.requireNonNull(notifier, "notifier");
-        toastNotifier.set(notifier);
-        return () -> toastNotifier.compareAndSet(notifier, ToastNotifier.NO_OP);
+    public ExtensionRegistration registerNotificationChannel(NotificationChannel channel) {
+        Objects.requireNonNull(channel, "channel");
+        notificationChannels.add(channel);
+        return () -> notificationChannels.removeIf(existing -> existing == channel);
     }
 
-    public ToastNotifier toastNotifier() {
-        return toastNotifier.get();
+    /**
+     * Returns all registered {@link NotificationChannel}s deduplicated by
+     * lowercase {@link NotificationChannel#id()} (highest priority wins on
+     * collision) and ordered by priority descending.
+     */
+    public List<NotificationChannel> notificationChannels() {
+        List<NotificationChannel> sorted = new ArrayList<>(notificationChannels);
+        sorted.sort(Comparator.comparingInt(NotificationChannel::priority).reversed());
+        Map<String, NotificationChannel> byId = new LinkedHashMap<>();
+        for (NotificationChannel channel : sorted) {
+            byId.putIfAbsent(channel.id().toLowerCase(Locale.ROOT), channel);
+        }
+        return List.copyOf(byId.values());
+    }
+
+    public List<NotificationChannel> availableNotificationChannels() {
+        return notificationChannels().stream()
+                .filter(NotificationChannel::isAvailable)
+                .toList();
+    }
+
+    public Optional<NotificationChannel> notificationChannel(String id) {
+        Objects.requireNonNull(id, "id");
+        String normalized = id.trim().toLowerCase(Locale.ROOT);
+        return notificationChannels().stream()
+                .filter(c -> c.id().equalsIgnoreCase(normalized))
+                .findFirst();
     }
 
     // ---- Attachment UI contributors ----

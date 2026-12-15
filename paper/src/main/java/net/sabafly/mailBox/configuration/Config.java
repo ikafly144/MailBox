@@ -5,7 +5,9 @@ import net.sabafly.mailBox.configuration.type.DurationOrDisabled;
 import net.sabafly.mailBox.database.Database;
 import net.sabafly.mailBox.database.impl.H2;
 import net.sabafly.mailBox.database.impl.MySQL;
-import net.sabafly.mailBox.notification.ToastFrame;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import net.sabafly.mailBox.notification.NotificationKind;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.Range;
 import org.spongepowered.configurate.objectmapping.ConfigSerializable;
@@ -108,41 +110,54 @@ public class Config extends BaseConfig {
 
     @ConfigSerializable
     public static class NotificationConfig extends BaseConfig {
-        public Mode mode = Mode.BOTH;
+        public Map<String, ChannelConfig> channels = defaultChannels();
 
-        public enum Mode {
-            CHAT,
-            TOAST,
-            BOTH
+        private static Map<String, ChannelConfig> defaultChannels() {
+            Map<String, ChannelConfig> map = new LinkedHashMap<>();
+            map.put("chat", new ChannelConfig(true));
+            map.put("toast", new ChannelConfig(true));
+            return map;
         }
 
-        public ToastConfig toast = new ToastConfig();
+        public ChannelConfig channel(String channelId) {
+            if (channels == null || channelId == null) {
+                return new ChannelConfig(true);
+            }
+            ChannelConfig exact = channels.get(channelId);
+            if (exact != null) {
+                return exact;
+            }
+            for (Map.Entry<String, ChannelConfig> entry : channels.entrySet()) {
+                if (entry.getKey() != null && entry.getKey().equalsIgnoreCase(channelId)) {
+                    return entry.getValue() != null ? entry.getValue() : new ChannelConfig(true);
+                }
+            }
+            return new ChannelConfig(true);
+        }
     }
 
     @ConfigSerializable
-    public static class ToastConfig extends BaseConfig {
+    public static class ChannelConfig extends BaseConfig {
         public boolean enabled = true;
-        @Range(from = 0, to = 200)
-        public int loginDelayTicks = 20;
-        public ToastEntryConfig newMail = new ToastEntryConfig(true, "writable_book", ToastFrame.TASK);
-        public ToastEntryConfig unreadMail = new ToastEntryConfig(true, "book", ToastFrame.TASK);
-        public ToastEntryConfig unreceivedAttachment = new ToastEntryConfig(true, "chest", ToastFrame.GOAL);
-        public ToastEntryConfig pendingCodMail = new ToastEntryConfig(true, "gold_ingot", ToastFrame.GOAL);
-    }
+        public boolean newMail = true;
+        public boolean unreadMail = true;
+        public boolean unreceivedAttachment = true;
+        public boolean pendingCodMail = true;
 
-    @ConfigSerializable
-    public static class ToastEntryConfig extends BaseConfig {
-        public boolean enabled = true;
-        public String icon = "writable_book";
-        public ToastFrame frame = ToastFrame.TASK;
-
-        public ToastEntryConfig() {
+        public ChannelConfig() {
         }
 
-        public ToastEntryConfig(boolean enabled, String icon, ToastFrame frame) {
+        public ChannelConfig(boolean enabled) {
             this.enabled = enabled;
-            this.icon = icon;
-            this.frame = frame;
+        }
+
+        public boolean isKindEnabled(NotificationKind kind) {
+            return switch (kind) {
+                case NEW_MAIL -> newMail;
+                case UNREAD_MAIL -> unreadMail;
+                case UNRECEIVED_ATTACHMENT -> unreceivedAttachment;
+                case PENDING_COD_MAIL -> pendingCodMail;
+            };
         }
     }
 

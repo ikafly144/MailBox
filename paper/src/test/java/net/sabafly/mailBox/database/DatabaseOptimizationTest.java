@@ -356,12 +356,10 @@ class DatabaseOptimizationTest {
         assertEquals(0L, config.database.pool.leakDetectionThresholdMs);
 
         assertNotNull(config.notification);
-        assertEquals(Config.NotificationConfig.Mode.BOTH, config.notification.mode);
-        assertNotNull(config.notification.toast);
-        assertTrue(config.notification.toast.enabled);
-        assertEquals(20, config.notification.toast.loginDelayTicks);
-        assertTrue(config.notification.toast.newMail.enabled);
-        assertEquals("writable_book", config.notification.toast.newMail.icon);
+        assertNotNull(config.notification.channels);
+        assertTrue(config.notification.channel("chat").enabled);
+        assertTrue(config.notification.channel("chat").newMail);
+        assertTrue(config.notification.channel("toast").enabled);
         assertNotNull(config.placeholder);
         assertEquals(10, config.placeholder.cacheTtlSeconds);
         assertEquals("∞", config.placeholder.unlimitedSymbol);

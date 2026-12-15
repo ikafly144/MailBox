@@ -269,6 +269,11 @@ public class InboxDialogScreen extends DialogScreen {
                         this.state = currentState.enterSelectionMode();
                         refresh();
                     }));
+            actions.add(DialogBuilderHelper.button(
+                    miniMessage().deserialize(msg.notifySettingsButton),
+                    BUTTON_WIDTH,
+                    (_, _) -> navigator.push(new NotificationSettingsDialogScreen(
+                            viewer, navigator, MailBox.notificationService()))));
         } else if (canManageOthers()) {
             actions.add(DialogBuilderHelper.button(
                     miniMessage().deserialize(msg.adminSendSystemButton),

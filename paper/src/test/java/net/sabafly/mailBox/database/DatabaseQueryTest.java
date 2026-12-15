@@ -362,4 +362,22 @@ class DatabaseQueryTest {
                 database.deleteMailTemplate(loadedTemplate);
                 assertTrue(database.getTemplateMetadata(template.id()).isEmpty());
         }
+
+    @Test
+    void notificationPreferencesPersistUpdateAndClear() {
+        UUID userId = UUID.randomUUID();
+        assertTrue(database.getUserNotificationPreferences(userId).isEmpty());
+
+        database.setUserNotificationPreference(userId, "chat", false);
+        database.setUserNotificationPreference(userId, "Toast", true);
+        var prefs = database.getUserNotificationPreferences(userId);
+        assertEquals(Boolean.FALSE, prefs.get("chat"));
+        assertEquals(Boolean.TRUE, prefs.get("toast"));
+
+        database.setUserNotificationPreference(userId, "chat", true);
+        assertEquals(Boolean.TRUE, database.getUserNotificationPreferences(userId).get("chat"));
+
+        assertTrue(database.clearUserNotificationPreference(userId, "toast"));
+        assertFalse(database.getUserNotificationPreferences(userId).containsKey("toast"));
+    }
 }

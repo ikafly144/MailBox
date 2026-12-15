@@ -1,7 +1,9 @@
 package net.sabafly.mailBox.module.extension;
 
 import net.sabafly.mailBox.mail.attachments.CurrencyAttachment;
-import net.sabafly.mailBox.notification.ToastNotifier;
+import net.kyori.adventure.text.Component;
+import net.sabafly.mailBox.notification.MailNotification;
+import net.sabafly.mailBox.notification.NotificationChannel;
 import net.sabafly.mailBox.database.impl.Base;
 import net.sabafly.mailbox.api.attachment.AttachmentType;
 import net.sabafly.mailbox.api.attachment.CurrencyId;
@@ -134,20 +136,41 @@ class ModuleExtensionsTest {
     }
 
     @Test
-    void toastNotifierUnregisterUsesCompareAndSet() {
+    void notificationChannelsDeduplicateByPriorityAndUnregisterCleanly() {
         var extensions = new ModuleExtensions();
-        ToastNotifier first = Mockito.mock(ToastNotifier.class);
-        ToastNotifier second = Mockito.mock(ToastNotifier.class);
+        NotificationChannel lowChat = stubChannel("chat", 0, true);
+        NotificationChannel highChat = stubChannel("chat", 10, true);
+        NotificationChannel toast = stubChannel("toast", 5, true);
 
-        ExtensionRegistration firstReg = extensions.registerToastNotifier(first);
-        ExtensionRegistration secondReg = extensions.registerToastNotifier(second);
+        ExtensionRegistration lowReg = extensions.registerNotificationChannel(lowChat);
+        ExtensionRegistration highReg = extensions.registerNotificationChannel(highChat);
+        ExtensionRegistration toastReg = extensions.registerNotificationChannel(toast);
 
-        // Unregistering first must NOT clear second
-        firstReg.unregister();
-        assertSame(second, extensions.toastNotifier());
+        assertEquals(2, extensions.availableNotificationChannels().size());
+        assertSame(highChat, extensions.notificationChannel("chat").orElseThrow());
+        assertSame(toast, extensions.notificationChannel("toast").orElseThrow());
 
-        secondReg.unregister();
-        assertSame(ToastNotifier.NO_OP, extensions.toastNotifier());
+        highReg.unregister();
+        assertSame(lowChat, extensions.notificationChannel("chat").orElseThrow());
+
+        lowReg.unregister();
+        toastReg.unregister();
+        assertTrue(extensions.availableNotificationChannels().isEmpty());
+    }
+
+    private static NotificationChannel stubChannel(String id, int priority, boolean available) {
+        return new NotificationChannel() {
+            @Override
+            public String id() { return id; }
+            @Override
+            public Component displayName() { return Component.text(id); }
+            @Override
+            public int priority() { return priority; }
+            @Override
+            public boolean isAvailable() { return available; }
+            @Override
+            public void send(Player player, MailNotification notification) {}
+        };
     }
 
     @Test
