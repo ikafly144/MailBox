@@ -88,13 +88,21 @@ public class ConfigLoader implements LegacyConfigMigrator {
                         dirty = true;
                     }
 
-                    if (dirty) {
-                        loader.save(root);
-                    }
                     this.config = root.get(Config.class, new Config());
+                    if (dirty) {
+                        try {
+                            loader.save(root);
+                        } catch (Exception e) {
+                            logger.error("Failed to save migrated config.yml", e);
+                        }
+                    }
                 } else {
                     this.config = new Config();
-                    loader.save(loader.createNode().set(Config.class, this.config));
+                    try {
+                        loader.save(loader.createNode().set(Config.class, this.config));
+                    } catch (Exception e) {
+                        logger.error("Failed to save default config.yml", e);
+                    }
                 }
                 Locale locale = Locale.fromString(this.config.locale);
                 localeManager.loadLocale(locale);

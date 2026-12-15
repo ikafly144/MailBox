@@ -106,6 +106,11 @@ class ConfigMigrationTest {
         assertFalse(root.node("notification", "channels", "toast", "enabled").getBoolean(true));
         assertFalse(root.node("notification", "channels", "toast", "new-mail").getBoolean(true));
 
+        // In-memory config is updated immediately before reload()
+        assertFalse(loader.config().notification.channel("toast").enabled);
+        assertFalse(loader.config().notification.channel("toast").newMail);
+        assertTrue(loader.config().notification.channel("chat").enabled);
+
         // Subsequent reload preserves the disabled toast flag instead of reverting to default true
         loader.reload();
         assertFalse(loader.config().notification.channel("toast").enabled);
@@ -132,5 +137,31 @@ class ConfigMigrationTest {
 
         assertFalse(loader.config().notification.channel("chat").enabled);
         assertTrue(loader.config().notification.channel("toast").enabled);
+    }
+
+    @Test
+    void reloadAppliesLoadedConfigAndLocaleEvenWhenWriteBackFails(@TempDir Path tempDir) throws Exception {
+        Path coreConfig = tempDir.resolve("config.yml");
+        String legacyYaml = """
+                locale: en
+                database:
+                  type: MYSQL
+                  database: custom_mailbox
+                notification:
+                  mode: CHAT
+                """;
+        Files.writeString(coreConfig, legacyYaml);
+        coreConfig.toFile().setReadOnly();
+        try {
+            ConfigLoader loader = new ConfigLoader(tempDir);
+            loader.reload();
+
+            assertEquals(Config.DatabaseConfig.Type.MYSQL, loader.config().database.type);
+            assertEquals("custom_mailbox", loader.config().database.database);
+            assertTrue(loader.config().notification.channel("chat").enabled);
+            assertFalse(loader.config().notification.channel("toast").enabled);
+        } finally {
+            coreConfig.toFile().setWritable(true);
+        }
     }
 }

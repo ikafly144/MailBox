@@ -101,11 +101,19 @@ public final class VaultEconomyProvider implements EconomyProvider {
 
     @Override
     public Set<String> currencies() {
-        if (!economy.hasMultiCurrencySupport()) {
-            return Set.of(defaultCurrency());
-        }
         CurrencyMapping mapping = buildCurrencyMapping();
+        if (!economy.hasMultiCurrencySupport()) {
+            if (mapping.defaultKey().equals(FALLBACK_DEFAULT_CURRENCY) && mappingFile != null
+                    && !mapping.keyToRaw().containsKey(FALLBACK_DEFAULT_CURRENCY)) {
+                return Set.of();
+            }
+            return Set.of(mapping.defaultKey());
+        }
         if (mapping.listedKeys().isEmpty()) {
+            if (mapping.defaultKey().equals(FALLBACK_DEFAULT_CURRENCY) && mappingFile != null
+                    && !mapping.keyToRaw().containsKey(FALLBACK_DEFAULT_CURRENCY)) {
+                return Set.of();
+            }
             return Set.of(mapping.defaultKey());
         }
         return mapping.listedKeys();
@@ -211,16 +219,21 @@ public final class VaultEconomyProvider implements EconomyProvider {
                 // Sort newly discovered raw names so initial assignment does not depend on
                 // the underlying economy plugin's collection iteration order.
                 Collections.sort(newlyDiscovered);
+                Map<String, String> candidateRawToKey = new LinkedHashMap<>(persistedRawToKey);
+                Map<String, String> candidateKeyToRaw = new LinkedHashMap<>(persistedKeyToRaw);
                 for (String raw : newlyDiscovered) {
                     String base = normalizeCurrencyKey(raw);
-                    String assignedKey = !persistedKeyToRaw.containsKey(base)
+                    String assignedKey = !candidateKeyToRaw.containsKey(base)
                             ? base
-                            : disambiguateKey(base, raw, persistedKeyToRaw.keySet());
-                    persistedRawToKey.put(raw, assignedKey);
-                    persistedKeyToRaw.put(assignedKey, raw);
+                            : disambiguateKey(base, raw, candidateKeyToRaw.keySet());
+                    candidateRawToKey.put(raw, assignedKey);
+                    candidateKeyToRaw.put(assignedKey, raw);
                 }
-                if (mappingFile != null) {
-                    savePersistedMappings(mappingFile);
+                if (mappingFile == null || savePersistedMappings(mappingFile, candidateRawToKey)) {
+                    persistedRawToKey.clear();
+                    persistedRawToKey.putAll(candidateRawToKey);
+                    persistedKeyToRaw.clear();
+                    persistedKeyToRaw.putAll(candidateKeyToRaw);
                 }
             }
 
@@ -281,7 +294,7 @@ public final class VaultEconomyProvider implements EconomyProvider {
         }
     }
 
-    private void savePersistedMappings(Path file) {
+    private boolean savePersistedMappings(Path file, Map<String, String> rawToKey) {
         try {
             Path parent = file.getParent();
             if (parent != null) {
@@ -297,7 +310,7 @@ public final class VaultEconomyProvider implements EconomyProvider {
                         .build();
                 CommentedConfigurationNode root = loader.createNode();
                 CommentedConfigurationNode currenciesNode = root.node("currencies");
-                for (Map.Entry<String, String> entry : persistedRawToKey.entrySet()) {
+                for (Map.Entry<String, String> entry : rawToKey.entrySet()) {
                     currenciesNode.node(entry.getKey()).set(entry.getValue());
                 }
                 loader.save(root);
@@ -306,11 +319,13 @@ public final class VaultEconomyProvider implements EconomyProvider {
                 } catch (AtomicMoveNotSupportedException e) {
                     Files.move(tempFile, file, StandardCopyOption.REPLACE_EXISTING);
                 }
+                return true;
             } finally {
                 Files.deleteIfExists(tempFile);
             }
         } catch (Exception e) {
             LOGGER.warn("Failed to persist Vault currency mappings to {}", file, e);
+            return false;
         }
     }
 

@@ -8,6 +8,7 @@ import org.bukkit.entity.Player;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicReference;
 import org.mockito.Mockito;
@@ -193,5 +194,37 @@ class VaultEconomyProviderTest {
         for (String key : p1.currencies()) {
             assertEquals(p1.currencyNamePlural(key), p2.currencyNamePlural(key));
         }
+    }
+
+    @Test
+    void doesNotExposeUnsavedCurrencyIdsWhenPersistFailsAndRetriesAfterRecovery(@TempDir Path tempDir)
+            throws Exception {
+        // Make parent path a regular file so createDirectories / saving fails initially
+        Path blockingFile = tempDir.resolve("blocked");
+        Files.writeString(blockingFile, "not-a-directory");
+        Path mappingFile = blockingFile.resolve("currencies.yml");
+
+        Economy economy = Mockito.mock(Economy.class);
+        when(economy.isEnabled()).thenReturn(true);
+        when(economy.hasMultiCurrencySupport()).thenReturn(true);
+        when(economy.getDefaultCurrency("MailBox")).thenReturn("Gold_Coins");
+        when(economy.currencies()).thenReturn(List.of("Gold_Coins"));
+
+        var provider = new VaultEconomyProvider(economy, "MailBox", mappingFile);
+        assertTrue(provider.currencies().isEmpty(),
+                "Unsaved currency IDs must not be exposed when persistence fails");
+
+        // Recover storage location: subsequent lookup must retry and persist
+        Files.delete(blockingFile);
+        assertEquals(Set.of("gold_coins"), provider.currencies());
+        assertEquals("gold_coins", provider.defaultCurrency());
+        assertTrue(Files.exists(mappingFile));
+
+        // After restart with "Gold Coins" added, persisted "Gold_Coins" -> "gold_coins" wins
+        when(economy.currencies()).thenReturn(List.of("Gold Coins", "Gold_Coins"));
+        var reloaded = new VaultEconomyProvider(economy, "MailBox", mappingFile);
+        assertEquals("gold_coins", reloaded.defaultCurrency());
+        assertTrue(reloaded.currencies().contains("gold_coins"));
+        assertEquals(2, reloaded.currencies().size());
     }
 }
