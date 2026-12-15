@@ -97,7 +97,7 @@ public final class MailBox extends JavaPlugin {
         this.notificationService = new NotificationService(
                 MailBox::config,
                 MailBox::messages,
-                this.extensions::availableNotificationChannels,
+                this.extensions::notificationChannels,
                 NotificationService.PreferenceStore.database(this.database, this.asyncExecutor));
 
         var eventBus = new EventBusImpl();
@@ -164,7 +164,7 @@ public final class MailBox extends JavaPlugin {
                 new PlaceholderApiModule(this, Objects.requireNonNull(this.statsCache), this.extensions));
         manager.registerBuiltin(
                 PacketEventsModule.descriptor(pluginVersion, pluginAuthors),
-                new PacketEventsModule(this, this.extensions));
+                new PacketEventsModule(this, this.extensions, this.config));
     }
 
     @Override

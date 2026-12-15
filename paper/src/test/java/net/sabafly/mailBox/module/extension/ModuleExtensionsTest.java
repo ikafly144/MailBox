@@ -217,6 +217,30 @@ class ModuleExtensionsTest {
     }
 
     @Test
+    void duplicateRegistrationUnregistersOnlyItsOwnHandleAndEnforcesChannelIdLength() {
+        ModuleExtensions extensions = new ModuleExtensions();
+        EconomyProvider vault = stubEconomy("vault", 0, "default", Set.of("default"), "$");
+
+        // Register, unregister, re-register same instance, then call old handle unregister()
+        var r1 = extensions.registerEconomyProvider(vault);
+        r1.unregister();
+        var r2 = extensions.registerEconomyProvider(vault);
+        r1.unregister(); // must NOT remove r2
+        assertTrue(extensions.hasAvailableEconomy());
+        r2.unregister();
+        assertFalse(extensions.hasAvailableEconomy());
+
+        // Channel ID length validation (64 allowed, 65 rejected)
+        String id64 = "a".repeat(NotificationChannel.MAX_ID_LENGTH);
+        String id65 = "a".repeat(NotificationChannel.MAX_ID_LENGTH + 1);
+        var reg64 = extensions.registerNotificationChannel(stubChannel(id64, 0, true));
+        assertTrue(extensions.notificationChannel(id64).isPresent());
+        reg64.unregister();
+        assertThrows(IllegalArgumentException.class,
+                () -> extensions.registerNotificationChannel(stubChannel(id65, 0, true)));
+    }
+
+    @Test
     void parseAttachmentTypeMapsLegacyVaultValueToCurrency() {
         assertEquals(AttachmentType.CURRENCY, Base.parseAttachmentType("VAULT_VALUE"));
         assertEquals(AttachmentType.CURRENCY, Base.parseAttachmentType("CURRENCY"));

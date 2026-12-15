@@ -27,19 +27,37 @@ public final class ModuleExtensions {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ModuleExtensions.class);
 
-    private final CopyOnWriteArrayList<EconomyProvider> economyProviders = new CopyOnWriteArrayList<>();
-    private final CopyOnWriteArrayList<PlaceholderResolver> placeholderResolvers = new CopyOnWriteArrayList<>();
-    private final CopyOnWriteArrayList<NotificationChannel> notificationChannels = new CopyOnWriteArrayList<>();
-    private final CopyOnWriteArrayList<AttachmentUiContributor> attachmentUiContributors = new CopyOnWriteArrayList<>();
-    private final CopyOnWriteArrayList<AttachmentCommandContributor> attachmentCommandContributors =
+    /**
+     * Identity-distinct wrapper so registering the same instance multiple times
+     * or re-registering after unregistering only ever removes the entry owned
+     * by the specific {@link ExtensionRegistration} handle.
+     */
+    private static final class RegistrationEntry<T> {
+        final T value;
+
+        RegistrationEntry(T value) {
+            this.value = value;
+        }
+    }
+
+    private final CopyOnWriteArrayList<RegistrationEntry<EconomyProvider>> economyProviders =
+            new CopyOnWriteArrayList<>();
+    private final CopyOnWriteArrayList<RegistrationEntry<PlaceholderResolver>> placeholderResolvers =
+            new CopyOnWriteArrayList<>();
+    private final CopyOnWriteArrayList<RegistrationEntry<NotificationChannel>> notificationChannels =
+            new CopyOnWriteArrayList<>();
+    private final CopyOnWriteArrayList<RegistrationEntry<AttachmentUiContributor>> attachmentUiContributors =
+            new CopyOnWriteArrayList<>();
+    private final CopyOnWriteArrayList<RegistrationEntry<AttachmentCommandContributor>> attachmentCommandContributors =
             new CopyOnWriteArrayList<>();
 
     // ---- Economy (namespaced multi-currency) ----
 
     public ExtensionRegistration registerEconomyProvider(EconomyProvider provider) {
         Objects.requireNonNull(provider, "provider");
-        economyProviders.add(provider);
-        return () -> economyProviders.removeIf(existing -> existing == provider);
+        RegistrationEntry<EconomyProvider> entry = new RegistrationEntry<>(provider);
+        economyProviders.add(entry);
+        return () -> economyProviders.remove(entry);
     }
 
     public boolean hasAvailableEconomy() {
@@ -48,6 +66,7 @@ public final class ModuleExtensions {
 
     public EconomyProvider primaryEconomy() {
         return economyProviders.stream()
+                .map(e -> e.value)
                 .filter(EconomyProvider::isAvailable)
                 .max(Comparator.comparingInt(EconomyProvider::priority))
                 .orElse(EconomyProvider.NO_OP);
@@ -57,6 +76,7 @@ public final class ModuleExtensions {
         Objects.requireNonNull(namespace, "namespace");
         String normalized = namespace.trim().toLowerCase(Locale.ROOT);
         return economyProviders.stream()
+                .map(e -> e.value)
                 .filter(EconomyProvider::isAvailable)
                 .filter(p -> p.namespace().equalsIgnoreCase(normalized))
                 .max(Comparator.comparingInt(EconomyProvider::priority));
@@ -71,6 +91,7 @@ public final class ModuleExtensions {
             return Optional.of(new ResolvedCurrency(primary, primary.defaultCurrencyId()));
         }
         return economyProviders.stream()
+                .map(e -> e.value)
                 .filter(EconomyProvider::isAvailable)
                 .filter(p -> p.namespace().equalsIgnoreCase(currencyId.namespace()))
                 .filter(p -> p.supportsCurrency(currencyId.currency()))
@@ -80,6 +101,7 @@ public final class ModuleExtensions {
 
     public List<ResolvedCurrency> availableCurrencies() {
         List<EconomyProvider> sorted = economyProviders.stream()
+                .map(e -> e.value)
                 .filter(EconomyProvider::isAvailable)
                 .sorted(Comparator.comparingInt(EconomyProvider::priority).reversed())
                 .toList();
@@ -97,12 +119,13 @@ public final class ModuleExtensions {
 
     public ExtensionRegistration registerPlaceholderResolver(PlaceholderResolver resolver) {
         Objects.requireNonNull(resolver, "resolver");
-        placeholderResolvers.add(resolver);
-        return () -> placeholderResolvers.removeIf(existing -> existing == resolver);
+        RegistrationEntry<PlaceholderResolver> entry = new RegistrationEntry<>(resolver);
+        placeholderResolvers.add(entry);
+        return () -> placeholderResolvers.remove(entry);
     }
 
     public boolean hasAvailablePlaceholderResolver() {
-        return placeholderResolvers.stream().anyMatch(PlaceholderResolver::isAvailable);
+        return placeholderResolvers.stream().map(e -> e.value).anyMatch(PlaceholderResolver::isAvailable);
     }
 
     public String resolvePlaceholders(OfflinePlayer player, String text) {
@@ -112,6 +135,7 @@ public final class ModuleExtensions {
             return text;
         }
         List<PlaceholderResolver> ordered = placeholderResolvers.stream()
+                .map(e -> e.value)
                 .filter(PlaceholderResolver::isAvailable)
                 .sorted(Comparator.comparingInt(PlaceholderResolver::priority).reversed())
                 .toList();
@@ -133,8 +157,19 @@ public final class ModuleExtensions {
 
     public ExtensionRegistration registerNotificationChannel(NotificationChannel channel) {
         Objects.requireNonNull(channel, "channel");
-        notificationChannels.add(channel);
-        return () -> notificationChannels.removeIf(existing -> existing == channel);
+        String rawId = channel.id();
+        if (rawId == null || rawId.trim().isEmpty()) {
+            throw new IllegalArgumentException("NotificationChannel id must not be null or blank");
+        }
+        String normalizedId = rawId.trim().toLowerCase(Locale.ROOT);
+        if (normalizedId.length() > NotificationChannel.MAX_ID_LENGTH) {
+            throw new IllegalArgumentException(
+                    "NotificationChannel id '" + normalizedId + "' exceeds maximum length of "
+                            + NotificationChannel.MAX_ID_LENGTH);
+        }
+        RegistrationEntry<NotificationChannel> entry = new RegistrationEntry<>(channel);
+        notificationChannels.add(entry);
+        return () -> notificationChannels.remove(entry);
     }
 
     /**
@@ -143,11 +178,14 @@ public final class ModuleExtensions {
      * collision) and ordered by priority descending.
      */
     public List<NotificationChannel> notificationChannels() {
-        List<NotificationChannel> sorted = new ArrayList<>(notificationChannels);
+        List<NotificationChannel> sorted = new ArrayList<>(notificationChannels.size());
+        for (RegistrationEntry<NotificationChannel> entry : notificationChannels) {
+            sorted.add(entry.value);
+        }
         sorted.sort(Comparator.comparingInt(NotificationChannel::priority).reversed());
         Map<String, NotificationChannel> byId = new LinkedHashMap<>();
         for (NotificationChannel channel : sorted) {
-            byId.putIfAbsent(channel.id().toLowerCase(Locale.ROOT), channel);
+            byId.putIfAbsent(channel.id().trim().toLowerCase(Locale.ROOT), channel);
         }
         return List.copyOf(byId.values());
     }
@@ -162,7 +200,7 @@ public final class ModuleExtensions {
         Objects.requireNonNull(id, "id");
         String normalized = id.trim().toLowerCase(Locale.ROOT);
         return notificationChannels().stream()
-                .filter(c -> c.id().equalsIgnoreCase(normalized))
+                .filter(c -> c.id().trim().equalsIgnoreCase(normalized))
                 .findFirst();
     }
 
@@ -170,12 +208,16 @@ public final class ModuleExtensions {
 
     public ExtensionRegistration registerAttachmentUiContributor(AttachmentUiContributor contributor) {
         Objects.requireNonNull(contributor, "contributor");
-        attachmentUiContributors.add(contributor);
-        return () -> attachmentUiContributors.removeIf(existing -> existing == contributor);
+        RegistrationEntry<AttachmentUiContributor> entry = new RegistrationEntry<>(contributor);
+        attachmentUiContributors.add(entry);
+        return () -> attachmentUiContributors.remove(entry);
     }
 
     public List<AttachmentUiContributor> attachmentUiContributors() {
-        List<AttachmentUiContributor> list = new ArrayList<>(attachmentUiContributors);
+        List<AttachmentUiContributor> list = new ArrayList<>(attachmentUiContributors.size());
+        for (RegistrationEntry<AttachmentUiContributor> entry : attachmentUiContributors) {
+            list.add(entry.value);
+        }
         list.sort(Comparator.comparingInt(AttachmentUiContributor::priority).reversed());
         return List.copyOf(list);
     }
@@ -184,12 +226,16 @@ public final class ModuleExtensions {
 
     public ExtensionRegistration registerAttachmentCommandContributor(AttachmentCommandContributor contributor) {
         Objects.requireNonNull(contributor, "contributor");
-        attachmentCommandContributors.add(contributor);
-        return () -> attachmentCommandContributors.removeIf(existing -> existing == contributor);
+        RegistrationEntry<AttachmentCommandContributor> entry = new RegistrationEntry<>(contributor);
+        attachmentCommandContributors.add(entry);
+        return () -> attachmentCommandContributors.remove(entry);
     }
 
     public List<AttachmentCommandContributor> attachmentCommandContributors() {
-        List<AttachmentCommandContributor> list = new ArrayList<>(attachmentCommandContributors);
+        List<AttachmentCommandContributor> list = new ArrayList<>(attachmentCommandContributors.size());
+        for (RegistrationEntry<AttachmentCommandContributor> entry : attachmentCommandContributors) {
+            list.add(entry.value);
+        }
         list.sort(Comparator.comparingInt(AttachmentCommandContributor::priority).reversed());
         return List.copyOf(list);
     }

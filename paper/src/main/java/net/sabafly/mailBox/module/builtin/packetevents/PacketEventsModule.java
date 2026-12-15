@@ -1,6 +1,7 @@
 package net.sabafly.mailBox.module.builtin.packetevents;
 
 import net.sabafly.mailBox.MailBox;
+import net.sabafly.mailBox.configuration.LegacyConfigMigrator;
 import net.sabafly.mailBox.module.extension.ExtensionRegistration;
 import net.sabafly.mailBox.module.extension.ModuleExtensions;
 import net.sabafly.mailBox.utils.ThreadUtils;
@@ -26,6 +27,7 @@ public final class PacketEventsModule implements MailBoxModule {
 
     private final MailBox plugin;
     private final ModuleExtensions extensions;
+    private final LegacyConfigMigrator legacyConfigMigrator;
     private final Object stateLock = new Object();
     private boolean active;
     private @Nullable Path configFile;
@@ -33,8 +35,16 @@ public final class PacketEventsModule implements MailBoxModule {
     private @Nullable ExtensionRegistration channelRegistration;
 
     public PacketEventsModule(MailBox plugin, ModuleExtensions extensions) {
+        this(plugin, extensions, LegacyConfigMigrator.NO_OP);
+    }
+
+    public PacketEventsModule(
+            MailBox plugin,
+            ModuleExtensions extensions,
+            LegacyConfigMigrator legacyConfigMigrator) {
         this.plugin = Objects.requireNonNull(plugin, "plugin");
         this.extensions = Objects.requireNonNull(extensions, "extensions");
+        this.legacyConfigMigrator = Objects.requireNonNull(legacyConfigMigrator, "legacyConfigMigrator");
     }
 
     public static ModuleDescriptor descriptor(String version, List<String> authors) {
@@ -48,7 +58,7 @@ public final class PacketEventsModule implements MailBoxModule {
     @Override
     public void onEnable(ModuleContext context) {
         Path cfgPath = context.dataDirectory().resolve("config.yml");
-        ToastChannelConfig toastConfig = ToastChannelConfig.loadOrCreate(cfgPath);
+        ToastChannelConfig toastConfig = ToastChannelConfig.loadOrMigrate(cfgPath, legacyConfigMigrator);
         synchronized (stateLock) {
             active = true;
             configFile = cfgPath;

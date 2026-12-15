@@ -35,6 +35,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 
 import static net.kyori.adventure.text.minimessage.MiniMessage.miniMessage;
@@ -53,6 +55,7 @@ public final class PacketEventsToastChannel implements NotificationChannel {
     private final Plugin plugin;
     private final Supplier<Messages> messagesSupplier;
     private volatile ToastChannelConfig channelConfig;
+    private final ConcurrentHashMap<UUID, AtomicLong> playerGenerations = new ConcurrentHashMap<>();
 
     public PacketEventsToastChannel(
             Plugin plugin,
@@ -94,9 +97,25 @@ public final class PacketEventsToastChannel implements NotificationChannel {
     }
 
     @Override
+    public void onDisableForPlayer(Player player) {
+        invalidateScheduledFor(player.getUniqueId());
+    }
+
+    long currentGeneration(UUID playerId) {
+        AtomicLong counter = playerGenerations.get(playerId);
+        return counter != null ? counter.get() : 0L;
+    }
+
+    void invalidateScheduledFor(UUID playerId) {
+        playerGenerations.computeIfAbsent(playerId, _ -> new AtomicLong()).incrementAndGet();
+    }
+
+    @Override
     public void send(Player player, MailNotification notification) {
+        UUID playerId = player.getUniqueId();
+        long scheduledGeneration = currentGeneration(playerId);
         ThreadUtils.runSync(player, () -> {
-            if (!player.isOnline()) {
+            if (!player.isOnline() || currentGeneration(playerId) != scheduledGeneration) {
                 return;
             }
             sendSingleToast(player, notification);
@@ -108,12 +127,17 @@ public final class PacketEventsToastChannel implements NotificationChannel {
         if (notifications.isEmpty()) {
             return;
         }
+        UUID playerId = player.getUniqueId();
+        long scheduledGeneration = currentGeneration(playerId);
         int delayTicks = Math.max(0, channelConfig.loginDelayTicks);
         Runnable task = () -> {
-            if (!player.isOnline()) {
+            if (!player.isOnline() || currentGeneration(playerId) != scheduledGeneration) {
                 return;
             }
             for (MailNotification notification : notifications) {
+                if (currentGeneration(playerId) != scheduledGeneration) {
+                    return;
+                }
                 sendSingleToast(player, notification);
             }
         };

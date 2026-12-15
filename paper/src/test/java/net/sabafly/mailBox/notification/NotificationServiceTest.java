@@ -261,6 +261,105 @@ class NotificationServiceTest {
     }
 
     @Test
+    void disableInvalidatesPendingAndDelayedActivationRequests() {
+        Config cfg = new Config();
+        Messages msg = new Messages();
+        InMemoryPreferenceStore store = new InMemoryPreferenceStore();
+        Player player = mockOnlinePlayer();
+
+        AtomicReference<NotificationChannel.ActivationContext> pendingCtx = new AtomicReference<>();
+        CompletableFuture<NotificationChannel.ActivationResult> delayedFlow = new CompletableFuture<>();
+        NotificationChannel pendingChannel = new NotificationChannel() {
+            @Override public String id() { return "discord"; }
+            @Override public Component displayName() { return Component.text("Discord"); }
+            @Override public boolean isAvailable() { return true; }
+            @Override public boolean defaultEnabled() { return false; }
+            @Override public void send(Player p, MailNotification n) {}
+            @Override public CompletableFuture<ActivationResult> requestEnable(ActivationContext context) {
+                pendingCtx.set(context);
+                return CompletableFuture.completedFuture(ActivationResult.pending(null));
+            }
+        };
+        NotificationChannel delayedChannel = new NotificationChannel() {
+            @Override public String id() { return "delayed"; }
+            @Override public Component displayName() { return Component.text("Delayed"); }
+            @Override public boolean isAvailable() { return true; }
+            @Override public boolean defaultEnabled() { return false; }
+            @Override public void send(Player p, MailNotification n) {}
+            @Override public CompletableFuture<ActivationResult> requestEnable(ActivationContext context) {
+                return delayedFlow;
+            }
+        };
+
+        var service = new NotificationService(() -> cfg, () -> msg, () -> List.of(pendingChannel, delayedChannel), store);
+
+        // Pending request followed by disable -> stale completeActivation() must NOT re-enable
+        assertEquals(NotificationChannel.ActivationResult.Status.PENDING,
+                service.requestEnableChannel(player, "discord", null).join().status());
+        assertTrue(service.disableChannel(player, "discord").join());
+        assertEquals(Boolean.FALSE, store.get(player.getUniqueId(), "discord"));
+        pendingCtx.get().completeActivation().join();
+        assertEquals(Boolean.FALSE, store.get(player.getUniqueId(), "discord"));
+
+        // A fresh request started AFTER disable can enable normally
+        assertEquals(NotificationChannel.ActivationResult.Status.PENDING,
+                service.requestEnableChannel(player, "discord", null).join().status());
+        pendingCtx.get().completeActivation().join();
+        assertEquals(Boolean.TRUE, store.get(player.getUniqueId(), "discord"));
+
+        // Delayed ACTIVATED flow invalidated by disable must NOT re-enable
+        CompletableFuture<NotificationChannel.ActivationResult> enableFuture =
+                service.requestEnableChannel(player, "delayed", null);
+        assertTrue(service.disableChannel(player, "delayed").join());
+        delayedFlow.complete(NotificationChannel.ActivationResult.activated());
+        assertEquals(NotificationChannel.ActivationResult.Status.DENIED, enableFuture.join().status());
+        assertEquals(Boolean.FALSE, store.get(player.getUniqueId(), "delayed"));
+    }
+
+    @Test
+    void allowsDisablingUnavailableChannelIsolatesAvailabilityExceptionsAndSkipsOnLoadError() {
+        Config cfg = new Config();
+        Messages msg = new Messages();
+        InMemoryPreferenceStore store = new InMemoryPreferenceStore();
+        Player player = mockOnlinePlayer();
+
+        NotificationChannel unavailable = stubChannel("offline_ch", true, false, new ArrayList<>());
+        NotificationChannel throwingAvail = new NotificationChannel() {
+            @Override public String id() { return "broken_avail"; }
+            @Override public Component displayName() { return Component.text("Broken"); }
+            @Override public boolean isAvailable() { throw new RuntimeException("boom"); }
+            @Override public void send(Player p, MailNotification n) {}
+        };
+        List<String> goodReceived = new ArrayList<>();
+        NotificationChannel good = stubChannel("good", true, true, goodReceived);
+
+        var service = new NotificationService(
+                () -> cfg, () -> msg, () -> List.of(unavailable, throwingAvail, good), store);
+
+        // Temporarily unavailable registered channel can still be disabled
+        assertTrue(service.disableChannel(player, "offline_ch").join());
+        assertEquals(Boolean.FALSE, store.get(player.getUniqueId(), "offline_ch"));
+
+        // Throwing isAvailable() on one channel does not block delivery to subsequent channels
+        service.notifyNewMail(player, 2);
+        assertEquals(1, goodReceived.size());
+
+        // Failed preference load must NOT fall back to defaults (preserves opt-outs)
+        NotificationService.PreferenceStore failingStore = new NotificationService.PreferenceStore() {
+            @Override public CompletableFuture<Map<String, Boolean>> getPreferences(UUID playerId) {
+                return CompletableFuture.failedFuture(new RuntimeException("DB down"));
+            }
+            @Override public CompletableFuture<Void> setPreference(UUID playerId, String channelId, boolean enabled) {
+                return CompletableFuture.completedFuture(null);
+            }
+        };
+        goodReceived.clear();
+        var failingService = new NotificationService(() -> cfg, () -> msg, () -> List.of(good), failingStore);
+        failingService.notifyNewMail(player, 1);
+        assertTrue(goodReceived.isEmpty());
+    }
+
+    @Test
     void chatNotificationChannelSendsMessageSoundAndHelp() {
         Messages msg = new Messages();
         Player player = mockOnlinePlayer();

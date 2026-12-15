@@ -380,4 +380,33 @@ class DatabaseQueryTest {
         assertTrue(database.clearUserNotificationPreference(userId, "toast"));
         assertFalse(database.getUserNotificationPreferences(userId).containsKey("toast"));
     }
+
+    @Test
+    void concurrentFirstTimeNotificationPreferenceWritesSucceed() throws Exception {
+        UUID userId = UUID.randomUUID();
+        int threads = 8;
+        var startLatch = new java.util.concurrent.CountDownLatch(1);
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(threads);
+        try {
+            List<java.util.concurrent.Future<?>> futures = new java.util.ArrayList<>();
+            for (int i = 0; i < threads; i++) {
+                final boolean value = (i % 2 == 0);
+                futures.add(pool.submit(() -> {
+                    try {
+                        startLatch.await();
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                    database.setUserNotificationPreference(userId, "chat", value);
+                }));
+            }
+            startLatch.countDown();
+            for (var f : futures) {
+                f.get();
+            }
+            assertTrue(database.getUserNotificationPreferences(userId).containsKey("chat"));
+        } finally {
+            pool.shutdownNow();
+        }
+    }
 }

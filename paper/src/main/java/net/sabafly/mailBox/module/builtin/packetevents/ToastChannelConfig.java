@@ -1,13 +1,19 @@
 package net.sabafly.mailBox.module.builtin.packetevents;
 
+import net.sabafly.mailBox.configuration.LegacyConfigMigrator;
 import net.sabafly.mailBox.notification.NotificationKind;
 import org.jspecify.annotations.NullMarked;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.spongepowered.configurate.CommentedConfigurationNode;
 import org.spongepowered.configurate.objectmapping.ConfigSerializable;
 import org.spongepowered.configurate.yaml.NodeStyle;
 import org.spongepowered.configurate.yaml.YamlConfigurationLoader;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.Locale;
 
 /**
  * Module-scoped configuration for PacketEvents toast notifications, stored in
@@ -16,6 +22,9 @@ import java.nio.file.Path;
 @NullMarked
 @ConfigSerializable
 public class ToastChannelConfig {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(ToastChannelConfig.class);
+    private static final List<String> LEGACY_TOAST_PATH = List.of("notification", "toast");
 
     public int loginDelayTicks = 20;
     public Entry newMail = new Entry("writable_book", ToastFrame.TASK);
@@ -33,6 +42,15 @@ public class ToastChannelConfig {
     }
 
     public static ToastChannelConfig loadOrCreate(Path file) {
+        return loadOrMigrate(file, LegacyConfigMigrator.NO_OP);
+    }
+
+    /**
+     * Loads the module config from {@code file} if it already exists; otherwise
+     * attempts to claim legacy {@code notification.toast} display settings via
+     * {@code migrator} before persisting the new file.
+     */
+    public static ToastChannelConfig loadOrMigrate(Path file, LegacyConfigMigrator migrator) {
         try {
             Files.createDirectories(file.getParent());
             YamlConfigurationLoader loader = YamlConfigurationLoader.builder()
@@ -40,17 +58,64 @@ public class ToastChannelConfig {
                     .nodeStyle(NodeStyle.BLOCK)
                     .build();
             if (!Files.exists(file)) {
-                ToastChannelConfig defaults = new ToastChannelConfig();
-                var node = loader.createNode();
-                node.set(ToastChannelConfig.class, defaults);
-                loader.save(node);
-                return defaults;
+                ToastChannelConfig initial = new ToastChannelConfig();
+                boolean migrated = migrator.migrateSection(LEGACY_TOAST_PATH, legacyNode -> {
+                    applyLegacyNode(initial, legacyNode);
+                    return save(loader, initial);
+                });
+                if (!migrated) {
+                    save(loader, initial);
+                } else {
+                    LOGGER.info("Migrated legacy 'notification.toast' settings to {}", file.getFileName());
+                }
+                return initial;
             }
             var node = loader.load();
             ToastChannelConfig loaded = node.get(ToastChannelConfig.class);
             return loaded != null ? loaded : new ToastChannelConfig();
         } catch (Exception e) {
+            LOGGER.warn("Failed to load toast channel config from {}", file, e);
             return new ToastChannelConfig();
+        }
+    }
+
+    private static boolean save(YamlConfigurationLoader loader, ToastChannelConfig config) {
+        try {
+            var node = loader.createNode();
+            node.set(ToastChannelConfig.class, config);
+            loader.save(node);
+            return true;
+        } catch (Exception e) {
+            LOGGER.error("Failed to save toast channel config", e);
+            return false;
+        }
+    }
+
+    private static void applyLegacyNode(ToastChannelConfig target, CommentedConfigurationNode legacyToast) {
+        if (!legacyToast.node("login-delay-ticks").virtual()) {
+            target.loginDelayTicks = legacyToast.node("login-delay-ticks").getInt(target.loginDelayTicks);
+        }
+        applyLegacyEntry(target.newMail, legacyToast.node("new-mail"));
+        applyLegacyEntry(target.unreadMail, legacyToast.node("unread-mail"));
+        applyLegacyEntry(target.unreceivedAttachment, legacyToast.node("unreceived-attachment"));
+        applyLegacyEntry(target.pendingCodMail, legacyToast.node("pending-cod-mail"));
+    }
+
+    private static void applyLegacyEntry(Entry target, CommentedConfigurationNode entryNode) {
+        if (entryNode.virtual()) {
+            return;
+        }
+        String icon = entryNode.node("icon").getString();
+        if (icon != null && !icon.isBlank()) {
+            target.icon = icon;
+        }
+        String rawFrame = entryNode.node("frame").getString();
+        if (rawFrame != null && !rawFrame.isBlank()) {
+            try {
+                target.frame = ToastFrame.valueOf(rawFrame.trim().toUpperCase(Locale.ROOT));
+            } catch (IllegalArgumentException ignored) {
+                // Keep default frame if legacy value is unrecognized
+            }
         }
     }
 

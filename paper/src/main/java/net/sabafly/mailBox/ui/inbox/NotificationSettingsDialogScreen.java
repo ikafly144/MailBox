@@ -100,13 +100,17 @@ public final class NotificationSettingsDialogScreen extends DialogScreen {
 
     private void handleDisable(NotificationChannel channel, Messages msg) {
         notificationService.disableChannel(viewer, channel.id())
-                .whenComplete((_, err) -> ThreadUtils.runSync(viewer, () -> {
+                .whenComplete((disabled, err) -> ThreadUtils.runSync(viewer, () -> {
                     if (err != null) {
                         statusBanner = Component.text(UiManager.describeError(err), NamedTextColor.RED);
-                    } else {
+                    } else if (Boolean.TRUE.equals(disabled)) {
                         statusBanner = miniMessage().deserialize(
                                 msg.notifyChannelDisabled,
                                 Placeholder.component("channel", channel.displayName()));
+                    } else {
+                        statusBanner = miniMessage().deserialize(
+                                msg.notifyUnknownChannel,
+                                Placeholder.unparsed("channel", channel.id()));
                     }
                     if (navigator.current().orElse(null) == this) {
                         refresh();

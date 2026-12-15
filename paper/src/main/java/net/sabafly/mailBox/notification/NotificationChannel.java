@@ -25,7 +25,14 @@ import java.util.concurrent.CompletableFuture;
 public interface NotificationChannel {
 
     /**
-     * @return stable lowercase identifier (e.g. {@code "chat"}, {@code "toast"}, {@code "discord"})
+     * Maximum length of a normalized channel identifier (matches the
+     * {@code VARCHAR(64)} persistence column for user notification preferences).
+     */
+    int MAX_ID_LENGTH = 64;
+
+    /**
+     * @return stable non-blank lowercase identifier up to {@value #MAX_ID_LENGTH}
+     *         characters after trimming (e.g. {@code "chat"}, {@code "toast"}, {@code "discord"})
      */
     String id();
 

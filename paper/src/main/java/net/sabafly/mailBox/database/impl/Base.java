@@ -2407,21 +2407,40 @@ public abstract class Base implements Database {
         Objects.requireNonNull(channelId, "channelId");
         String userIdStr = userId.toString();
         String normalizedChannel = channelId.trim().toLowerCase(Locale.ROOT);
-        try {
-            runInTransaction(conn -> {
-                int updated = runner.execute(conn,
-                        "UPDATE mailbox_user_notification_preferences SET enabled = ? WHERE user_id = ? AND channel_id = ?",
-                        enabled, userIdStr, normalizedChannel);
-                if (updated == 0) {
-                    runner.execute(conn,
-                            "INSERT INTO mailbox_user_notification_preferences (user_id, channel_id, enabled) VALUES (?, ?, ?)",
-                            userIdStr, normalizedChannel, enabled);
+        final int maxAttempts = 3;
+        for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+            try {
+                runInTransaction(conn -> {
+                    int updated = runner.execute(conn,
+                            "UPDATE mailbox_user_notification_preferences SET enabled = ? WHERE user_id = ? AND channel_id = ?",
+                            enabled, userIdStr, normalizedChannel);
+                    if (updated == 0) {
+                        runner.execute(conn,
+                                "INSERT INTO mailbox_user_notification_preferences (user_id, channel_id, enabled) VALUES (?, ?, ?)",
+                                userIdStr, normalizedChannel, enabled);
+                    }
+                });
+                return;
+            } catch (SQLException e) {
+                if (isUniqueConstraintViolation(e) && attempt < maxAttempts) {
+                    continue;
                 }
-            });
-        } catch (SQLException e) {
-            LOGGER.error("Failed to set notification preference for user {} channel {}", userId, normalizedChannel, e);
-            throw MailException.databaseError("Failed to set notification preference", e);
+                LOGGER.error("Failed to set notification preference for user {} channel {}", userId, normalizedChannel, e);
+                throw MailException.databaseError("Failed to set notification preference", e);
+            }
         }
+    }
+
+    private static boolean isUniqueConstraintViolation(SQLException e) {
+        SQLException current = e;
+        while (current != null) {
+            String state = current.getSQLState();
+            if (state != null && (state.equals("23505") || state.equals("23000"))) {
+                return true;
+            }
+            current = current.getNextException();
+        }
+        return false;
     }
 
     @Override
