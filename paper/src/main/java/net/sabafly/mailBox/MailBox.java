@@ -104,7 +104,13 @@ public final class MailBox extends JavaPlugin {
                 MailBox::config,
                 MailBox::isVaultEnabled,
                 this.statsCache::invalidateAndRefresh);
-        var templateService = new TemplateServiceImpl(this.database, this.asyncExecutor, mailService);
+        var templateService = new TemplateServiceImpl(
+                this.database,
+                this.asyncExecutor,
+                mailService,
+                MailBox::config,
+                MailBox::isVaultEnabled,
+                this.statsCache::invalidateAndRefresh);
         this.uiManager = new UiManager(this, userService, mailService, templateService);
         this.uiManager.register();
 
@@ -115,7 +121,7 @@ public final class MailBox extends JavaPlugin {
                 this, mailService, this.notificationService, this.statsCache::invalidateAndRefresh);
         this.scheduleManager.start();
 
-        new PlayerListener(this.scheduleManager, this.statsCache).register(this);
+        new PlayerListener(this.scheduleManager, this.statsCache, templateService).register(this);
         new MailCommands(this, mailService).registerCommands();
 
         if (!currentVersion().isStable()) {

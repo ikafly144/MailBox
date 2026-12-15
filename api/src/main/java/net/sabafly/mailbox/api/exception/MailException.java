@@ -24,6 +24,7 @@ public class MailException extends RuntimeException {
         ATTACHMENT_UNCLAIMABLE,
         TEMPLATE_NOT_FOUND,
         TEMPLATE_ALREADY_EXISTS,
+        ANNOUNCEMENT_NOT_FOUND,
         INSUFFICIENT_FUNDS,
         MISSING_REQUIREMENTS,
         PERMISSION_DENIED,
@@ -82,6 +83,10 @@ public class MailException extends RuntimeException {
 
     public static MailException templateAlreadyExists(String subject) {
         return new MailException(ErrorCode.TEMPLATE_ALREADY_EXISTS, "Template already exists: " + subject);
+    }
+
+    public static MailException announcementNotFound(UUID announcementId) {
+        return new MailException(ErrorCode.ANNOUNCEMENT_NOT_FOUND, "Announcement not found: " + announcementId);
     }
 
     public static MailException insufficientFunds(String detail) {

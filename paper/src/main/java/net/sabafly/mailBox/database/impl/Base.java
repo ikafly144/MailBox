@@ -11,6 +11,7 @@ import net.sabafly.mailBox.mail.IAttachment;
 import net.sabafly.mailBox.mail.MailImpl;
 import net.sabafly.mailBox.mail.MailTemplateImpl;
 import net.sabafly.mailBox.mail.SystemMailUser;
+import net.sabafly.mailBox.mail.TemplateAnnouncementImpl;
 import net.sabafly.mailbox.api.attachment.AttachmentType;
 import net.sabafly.mailbox.api.exception.MailException;
 import net.sabafly.mailbox.api.model.CodStatus;
@@ -173,6 +174,52 @@ public abstract class Base implements Database {
             )
             """;
 
+    private static final String CREATE_TABLE_TEMPLATE_ANNOUNCEMENTS = """
+            CREATE TABLE IF NOT EXISTS mailbox_template_announcements (
+                id VARCHAR(36) PRIMARY KEY,
+                template_id VARCHAR(36) DEFAULT NULL REFERENCES mailbox_templates(id) ON DELETE SET NULL,
+                title VARCHAR(255) NOT NULL,
+                content TEXT NOT NULL,
+                sender VARCHAR(36) REFERENCES mailbox_users(uuid) ON DELETE SET NULL,
+                cod_price DOUBLE NOT NULL DEFAULT 0,
+                announced_at TIMESTAMP NOT NULL,
+                end_at TIMESTAMP DEFAULT NULL,
+                cancelled_at TIMESTAMP DEFAULT NULL
+            )
+            """;
+
+    private static final String CREATE_TABLE_ANNOUNCEMENT_ATTACHMENTS = """
+            CREATE TABLE IF NOT EXISTS mailbox_announcement_attachments (
+                id VARCHAR(36),
+                announcement_id VARCHAR(36) REFERENCES mailbox_template_announcements(id) ON DELETE CASCADE,
+                type VARCHAR(255) NOT NULL,
+                name TEXT NOT NULL,
+                received BOOLEAN NOT NULL,
+                preview_item LONGBLOB DEFAULT NULL,
+                data LONGBLOB NOT NULL,
+                expire_duration BIGINT,
+                PRIMARY KEY (id)
+            )
+            """;
+
+    private static final String CREATE_TABLE_ANNOUNCEMENT_METADATA = """
+            CREATE TABLE IF NOT EXISTS mailbox_announcement_metadata (
+                announcement_id VARCHAR(36) NOT NULL REFERENCES mailbox_template_announcements(id) ON DELETE CASCADE,
+                meta_key VARCHAR(255) NOT NULL,
+                meta_value TEXT NOT NULL,
+                PRIMARY KEY (announcement_id, meta_key)
+            )
+            """;
+
+    private static final String CREATE_TABLE_USER_ANNOUNCEMENTS = """
+            CREATE TABLE IF NOT EXISTS mailbox_user_announcements (
+                user_id VARCHAR(36) NOT NULL REFERENCES mailbox_users(uuid) ON DELETE CASCADE,
+                announcement_id VARCHAR(36) NOT NULL REFERENCES mailbox_template_announcements(id) ON DELETE CASCADE,
+                delivered_at TIMESTAMP NOT NULL,
+                PRIMARY KEY (user_id, announcement_id)
+            )
+            """;
+
     protected Base() {
         this(ItemCodec.BUKKIT);
     }
@@ -210,6 +257,10 @@ public abstract class Base implements Database {
             runner.execute(conn, CREATE_TABLE_USER_NOTIFICATION);
             runner.execute(conn, CREATE_TABLE_MAIL_METADATA);
             runner.execute(conn, CREATE_TABLE_TEMPLATE_METADATA);
+            runner.execute(conn, CREATE_TABLE_TEMPLATE_ANNOUNCEMENTS);
+            runner.execute(conn, CREATE_TABLE_ANNOUNCEMENT_ATTACHMENTS);
+            runner.execute(conn, CREATE_TABLE_ANNOUNCEMENT_METADATA);
+            runner.execute(conn, CREATE_TABLE_USER_ANNOUNCEMENTS);
         } catch (SQLException e) {
             LOGGER.error("Failed to create database tables", e);
             throw MailException.databaseError("Failed to create database tables", e);
@@ -301,6 +352,21 @@ public abstract class Base implements Database {
             addIndexIfMissing(conn, meta, catalog, schema, actualTableNames, existingIndexes,
                     "mailbox_user_templates", "idx_mailbox_user_templates_template",
                     "template_id, interval_count, received_time");
+            addIndexIfMissing(conn, meta, catalog, schema, actualTableNames, existingIndexes,
+                    "mailbox_template_announcements", "idx_mailbox_announcements_template",
+                    "template_id, announced_at");
+            addIndexIfMissing(conn, meta, catalog, schema, actualTableNames, existingIndexes,
+                    "mailbox_template_announcements", "idx_mailbox_announcements_active",
+                    "cancelled_at, end_at");
+            addIndexIfMissing(conn, meta, catalog, schema, actualTableNames, existingIndexes,
+                    "mailbox_template_announcements", "idx_mailbox_announcements_announced",
+                    "announced_at");
+            addIndexIfMissing(conn, meta, catalog, schema, actualTableNames, existingIndexes,
+                    "mailbox_announcement_attachments", "idx_mailbox_announcement_attachments_ann",
+                    "announcement_id");
+            addIndexIfMissing(conn, meta, catalog, schema, actualTableNames, existingIndexes,
+                    "mailbox_user_announcements", "idx_mailbox_user_announcements_ann",
+                    "announcement_id");
 
             getOrCreateUser(conn, SystemMailUser.SYSTEM_USER);
         } catch (SQLException e) {
@@ -2392,6 +2458,340 @@ public abstract class Base implements Database {
             LOGGER.error("Failed to count mails by metadata", e);
             throw MailException.databaseError("Failed to count mails by metadata", e);
         }
+    }
+
+    private record RawAnnouncementRow(
+            UUID id,
+            @Nullable UUID templateId,
+            String title,
+            String content,
+            UUID senderId,
+            double codPrice,
+            LocalDateTime announcedAt,
+            @Nullable LocalDateTime endAt,
+            @Nullable LocalDateTime cancelledAt) {
+    }
+
+    @Override
+    public void createTemplateAnnouncement(TemplateAnnouncementImpl announcement) {
+        try {
+            runInTransaction(conn -> {
+                runner.execute(conn,
+                        "INSERT INTO mailbox_template_announcements (id, template_id, title, content, sender, cod_price, announced_at, end_at, cancelled_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        announcement.id().toString(),
+                        announcement.templateId() != null ? announcement.templateId().toString() : null,
+                        announcement.subject(),
+                        announcement.content(),
+                        announcement.sender().id().toString(),
+                        announcement.codPrice(),
+                        Timestamp.valueOf(announcement.announcedAt()),
+                        Optional.ofNullable(announcement.endAt()).map(Timestamp::valueOf).orElse(null),
+                        Optional.ofNullable(announcement.cancelledAt()).map(Timestamp::valueOf).orElse(null));
+                insertMetadataRows(conn, "mailbox_announcement_metadata", "announcement_id",
+                        announcement.id(), announcement.metadata());
+                insertAnnouncementAttachmentsBatch(conn, announcement.id(), announcement.attachmentsInternal());
+            });
+        } catch (SQLException e) {
+            LOGGER.error("Failed to create template announcement: {}", announcement.id(), e);
+            throw MailException.databaseError("Failed to create template announcement", e);
+        }
+    }
+
+    private void insertAnnouncementAttachmentsBatch(
+            Connection conn,
+            UUID announcementId,
+            List<IAttachment<?, ?>> attachments) throws SQLException {
+        if (attachments.isEmpty()) {
+            return;
+        }
+        String annIdStr = announcementId.toString();
+        Object[][] params = new Object[attachments.size()][];
+        for (int i = 0; i < attachments.size(); i++) {
+            IAttachment<?, ?> attachment = attachments.get(i);
+            params[i] = new Object[] {
+                    attachment.getId().toString(),
+                    annIdStr,
+                    attachment.getType().name(),
+                    attachment.getPlainName(),
+                    attachment.opened(),
+                    itemCodec.serialize(attachment.getPreviewItem()),
+                    attachment.serialize(itemCodec),
+                    Optional.ofNullable(attachment.expireDuration()).map(Duration::getSeconds).orElse(0L)
+            };
+        }
+        runner.batch(conn,
+                "INSERT INTO mailbox_announcement_attachments (id, announcement_id, type, name, received, preview_item, data, expire_duration) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                params);
+    }
+
+    @Override
+    public Optional<TemplateAnnouncementImpl> getTemplateAnnouncement(UUID announcementId) {
+        try (Connection conn = getConnection()) {
+            List<TemplateAnnouncementImpl> loaded = loadAnnouncements(
+                    conn,
+                    "SELECT * FROM mailbox_template_announcements WHERE id = ?",
+                    announcementId.toString());
+            return loaded.isEmpty() ? Optional.empty() : Optional.of(loaded.getFirst());
+        } catch (SQLException e) {
+            LOGGER.error("Failed to get template announcement: {}", announcementId, e);
+            throw MailException.databaseError("Failed to get template announcement", e);
+        }
+    }
+
+    @Override
+    public List<TemplateAnnouncementImpl> getTemplateAnnouncements(int page, int pageSize) {
+        int safePage = Math.max(1, page);
+        int safeSize = Math.max(1, pageSize);
+        try (Connection conn = getConnection()) {
+            return loadAnnouncements(
+                    conn,
+                    "SELECT * FROM mailbox_template_announcements ORDER BY announced_at DESC, id ASC LIMIT ? OFFSET ?",
+                    safeSize,
+                    (safePage - 1) * safeSize);
+        } catch (SQLException e) {
+            LOGGER.error("Failed to list template announcements", e);
+            throw MailException.databaseError("Failed to list template announcements", e);
+        }
+    }
+
+    @Override
+    public long countTemplateAnnouncements() {
+        try (Connection conn = getConnection()) {
+            Long count = runner.query(conn, "SELECT COUNT(*) FROM mailbox_template_announcements",
+                    rs -> rs.next() ? rs.getLong(1) : 0L);
+            return count == null ? 0L : count;
+        } catch (SQLException e) {
+            LOGGER.error("Failed to count template announcements", e);
+            throw MailException.databaseError("Failed to count template announcements", e);
+        }
+    }
+
+    @Override
+    public List<TemplateAnnouncementImpl> getTemplateAnnouncementsByTemplate(UUID templateId, int page, int pageSize) {
+        int safePage = Math.max(1, page);
+        int safeSize = Math.max(1, pageSize);
+        try (Connection conn = getConnection()) {
+            return loadAnnouncements(
+                    conn,
+                    "SELECT * FROM mailbox_template_announcements WHERE template_id = ? ORDER BY announced_at DESC, id ASC LIMIT ? OFFSET ?",
+                    templateId.toString(),
+                    safeSize,
+                    (safePage - 1) * safeSize);
+        } catch (SQLException e) {
+            LOGGER.error("Failed to list template announcements for template: {}", templateId, e);
+            throw MailException.databaseError("Failed to list template announcements by template", e);
+        }
+    }
+
+    @Override
+    public long countTemplateAnnouncementsByTemplate(UUID templateId) {
+        try (Connection conn = getConnection()) {
+            Long count = runner.query(conn,
+                    "SELECT COUNT(*) FROM mailbox_template_announcements WHERE template_id = ?",
+                    rs -> rs.next() ? rs.getLong(1) : 0L,
+                    templateId.toString());
+            return count == null ? 0L : count;
+        } catch (SQLException e) {
+            LOGGER.error("Failed to count template announcements for template: {}", templateId, e);
+            throw MailException.databaseError("Failed to count template announcements by template", e);
+        }
+    }
+
+    @Override
+    public List<TemplateAnnouncementImpl> getActiveTemplateAnnouncements(LocalDateTime now) {
+        try (Connection conn = getConnection()) {
+            return loadAnnouncements(
+                    conn,
+                    "SELECT * FROM mailbox_template_announcements WHERE cancelled_at IS NULL AND end_at IS NOT NULL AND end_at > ? ORDER BY announced_at ASC, id ASC",
+                    Timestamp.valueOf(now));
+        } catch (SQLException e) {
+            LOGGER.error("Failed to get active template announcements", e);
+            throw MailException.databaseError("Failed to get active template announcements", e);
+        }
+    }
+
+    @Override
+    public long countActiveTemplateAnnouncementsByTemplate(UUID templateId, LocalDateTime now) {
+        try (Connection conn = getConnection()) {
+            Long count = runner.query(conn,
+                    "SELECT COUNT(*) FROM mailbox_template_announcements WHERE template_id = ? AND cancelled_at IS NULL AND end_at IS NOT NULL AND end_at > ?",
+                    rs -> rs.next() ? rs.getLong(1) : 0L,
+                    templateId.toString(),
+                    Timestamp.valueOf(now));
+            return count == null ? 0L : count;
+        } catch (SQLException e) {
+            LOGGER.error("Failed to count active template announcements for template: {}", templateId, e);
+            throw MailException.databaseError("Failed to count active template announcements", e);
+        }
+    }
+
+    @Override
+    public boolean cancelTemplateAnnouncement(UUID announcementId, LocalDateTime cancelledAt) {
+        try (Connection conn = getConnection()) {
+            int updated = runner.execute(conn,
+                    "UPDATE mailbox_template_announcements SET cancelled_at = ? WHERE id = ? AND cancelled_at IS NULL AND end_at IS NOT NULL AND end_at > ?",
+                    Timestamp.valueOf(cancelledAt),
+                    announcementId.toString(),
+                    Timestamp.valueOf(cancelledAt));
+            return updated > 0;
+        } catch (SQLException e) {
+            LOGGER.error("Failed to cancel template announcement: {}", announcementId, e);
+            throw MailException.databaseError("Failed to cancel template announcement", e);
+        }
+    }
+
+    @Override
+    public boolean tryDeliverAnnouncementMail(MailUser user, TemplateAnnouncementImpl announcement, MailImpl mail) {
+        String userIdStr = user.id().toString();
+        String annIdStr = announcement.id().toString();
+        try {
+            return supplyInTransaction(conn -> {
+                try {
+                    runner.execute(conn,
+                            "INSERT INTO mailbox_user_announcements (user_id, announcement_id, delivered_at) VALUES (?, ?, ?)",
+                            userIdStr,
+                            annIdStr,
+                            Timestamp.from(LocalDateTime.now().atZone(ZoneId.systemDefault()).toInstant()));
+                } catch (SQLException insertEx) {
+                    if (isConstraintViolation(insertEx)) {
+                        return false;
+                    }
+                    throw insertEx;
+                }
+                createMailInTx(conn, mail);
+                return true;
+            });
+        } catch (SQLException e) {
+            LOGGER.error("Failed to deliver announcement mail for user {} announcement {}", user.id(),
+                    announcement.id(), e);
+            throw MailException.databaseError("Failed to deliver announcement mail", e);
+        }
+    }
+
+    @Override
+    public Set<UUID> getDeliveredAnnouncementIds(UUID userId, Collection<UUID> announcementIds) {
+        if (announcementIds.isEmpty()) {
+            return Set.of();
+        }
+        List<UUID> uniqueIds = announcementIds.stream().distinct().toList();
+        Set<UUID> delivered = new HashSet<>();
+        try (Connection conn = getConnection()) {
+            for (List<UUID> chunk : partition(uniqueIds, IN_CLAUSE_CHUNK_SIZE)) {
+                Object[] params = new Object[chunk.size() + 1];
+                params[0] = userId.toString();
+                for (int i = 0; i < chunk.size(); i++) {
+                    params[i + 1] = chunk.get(i).toString();
+                }
+                runner.query(conn,
+                        "SELECT announcement_id FROM mailbox_user_announcements WHERE user_id = ? AND announcement_id IN ("
+                                + placeholders(chunk.size()) + ")",
+                        rs -> {
+                            while (rs.next()) {
+                                String raw = rs.getString("announcement_id");
+                                if (raw != null) {
+                                    delivered.add(UUID.fromString(raw));
+                                }
+                            }
+                            return null;
+                        },
+                        params);
+            }
+            return delivered;
+        } catch (SQLException e) {
+            LOGGER.error("Failed to load delivered announcement IDs for user {}", userId, e);
+            throw MailException.databaseError("Failed to load delivered announcement IDs", e);
+        }
+    }
+
+    private List<TemplateAnnouncementImpl> loadAnnouncements(
+            Connection conn,
+            String sql,
+            Object... params) throws SQLException {
+        List<RawAnnouncementRow> rawRows = runner.query(conn, sql, rs -> {
+            List<RawAnnouncementRow> list = new ArrayList<>();
+            while (rs.next()) {
+                UUID id = UUID.fromString(rs.getString("id"));
+                @Nullable UUID templateId = parseNullableUuid(rs.getString("template_id"));
+                String title = rs.getString("title");
+                String content = rs.getString("content");
+                UUID senderId = sanitizeUUID(parseNullableUuid(rs.getString("sender")));
+                double codPrice = rs.getDouble("cod_price");
+                Timestamp announcedTs = rs.getTimestamp("announced_at");
+                LocalDateTime announcedAt = announcedTs != null
+                        ? LocalDateTime.ofInstant(announcedTs.toInstant(), ZoneId.systemDefault())
+                        : LocalDateTime.now();
+                @Nullable LocalDateTime endAt = Optional.ofNullable(rs.getTimestamp("end_at"))
+                        .map(ts -> LocalDateTime.ofInstant(ts.toInstant(), ZoneId.systemDefault()))
+                        .orElse(null);
+                @Nullable LocalDateTime cancelledAt = Optional.ofNullable(rs.getTimestamp("cancelled_at"))
+                        .map(ts -> LocalDateTime.ofInstant(ts.toInstant(), ZoneId.systemDefault()))
+                        .orElse(null);
+                list.add(new RawAnnouncementRow(id, templateId, title, content, senderId, codPrice,
+                        announcedAt, endAt, cancelledAt));
+            }
+            return list;
+        }, params);
+        if (rawRows == null || rawRows.isEmpty()) {
+            return List.of();
+        }
+        Set<UUID> senderIds = new LinkedHashSet<>();
+        List<UUID> annIds = new ArrayList<>(rawRows.size());
+        for (RawAnnouncementRow row : rawRows) {
+            senderIds.add(row.senderId());
+            annIds.add(row.id());
+        }
+        Map<UUID, MailUser> usersById = loadUsersByIds(conn, senderIds);
+        Map<UUID, List<IAttachment<?, ?>>> attachmentsBatch = loadAttachmentsBatch(
+                conn, "mailbox_announcement_attachments", "announcement_id", annIds, false);
+        Map<UUID, MailMetadata> metadataBatch = loadMetadataBatch(
+                conn, "mailbox_announcement_metadata", "announcement_id", annIds);
+        Map<UUID, Long> deliveredCounts = loadAnnouncementDeliveredCounts(conn, annIds);
+
+        List<TemplateAnnouncementImpl> result = new ArrayList<>(rawRows.size());
+        for (RawAnnouncementRow row : rawRows) {
+            MailUser sender = usersById.getOrDefault(row.senderId(), SystemMailUser.SYSTEM_USER);
+            result.add(new TemplateAnnouncementImpl(
+                    row.id(),
+                    row.templateId(),
+                    row.title(),
+                    row.content(),
+                    sender,
+                    attachmentsBatch.getOrDefault(row.id(), List.of()),
+                    row.codPrice(),
+                    metadataBatch.getOrDefault(row.id(), MailMetadata.empty()),
+                    row.announcedAt(),
+                    row.endAt(),
+                    row.cancelledAt(),
+                    deliveredCounts.getOrDefault(row.id(), 0L)));
+        }
+        return result;
+    }
+
+    private Map<UUID, Long> loadAnnouncementDeliveredCounts(
+            Connection conn,
+            Collection<UUID> announcementIds) throws SQLException {
+        if (announcementIds.isEmpty()) {
+            return Map.of();
+        }
+        List<UUID> uniqueIds = announcementIds.stream().distinct().toList();
+        Map<UUID, Long> counts = new HashMap<>();
+        for (List<UUID> chunk : partition(uniqueIds, IN_CLAUSE_CHUNK_SIZE)) {
+            Object[] params = chunk.stream().map(UUID::toString).toArray();
+            runner.query(conn,
+                    "SELECT announcement_id, COUNT(*) AS cnt FROM mailbox_user_announcements WHERE announcement_id IN ("
+                            + placeholders(chunk.size()) + ") GROUP BY announcement_id",
+                    rs -> {
+                        while (rs.next()) {
+                            String raw = rs.getString("announcement_id");
+                            if (raw != null) {
+                                counts.put(UUID.fromString(raw), rs.getLong("cnt"));
+                            }
+                        }
+                        return null;
+                    },
+                    params);
+        }
+        return counts;
     }
 
     @FunctionalInterface

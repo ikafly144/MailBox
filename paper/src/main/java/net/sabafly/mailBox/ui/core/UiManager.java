@@ -7,11 +7,11 @@ import net.sabafly.mailBox.ui.compose.ComposeDialogScreen;
 import net.sabafly.mailBox.ui.dialog.NoticeDialogScreen;
 import net.sabafly.mailBox.ui.inbox.InboxDialogScreen;
 import net.sabafly.mailBox.ui.inventory.InventoryScreen;
-import net.sabafly.mailBox.ui.template.TemplateListScreen;
+import net.sabafly.mailBox.service.TemplateServiceImpl;
+import net.sabafly.mailBox.ui.template.TemplateListDialogScreen;
 import net.sabafly.mailbox.api.exception.MailException;
 import net.sabafly.mailbox.api.model.MailUser;
 import net.sabafly.mailbox.api.service.MailBoxUI;
-import net.sabafly.mailbox.api.service.TemplateService;
 import net.sabafly.mailbox.api.service.UserService;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -35,14 +35,14 @@ public final class UiManager implements Listener, MailBoxUI {
     private final Plugin plugin;
     private final UserService userService;
     private final MailServiceImpl mailService;
-    private final TemplateService templateService;
+    private final TemplateServiceImpl templateService;
     private final Map<UUID, ScreenNavigator> navigators = new ConcurrentHashMap<>();
 
     public UiManager(
             Plugin plugin,
             UserService userService,
             MailServiceImpl mailService,
-            TemplateService templateService) {
+            TemplateServiceImpl templateService) {
         this.plugin = Objects.requireNonNull(plugin, "plugin");
         this.userService = Objects.requireNonNull(userService, "userService");
         this.mailService = Objects.requireNonNull(mailService, "mailService");
@@ -82,7 +82,7 @@ public final class UiManager implements Listener, MailBoxUI {
 
     public void openTemplates(Player viewer) {
         ScreenNavigator nav = navigator(viewer);
-        nav.openRoot(new TemplateListScreen(viewer, nav, templateService, userService));
+        nav.openRoot(new TemplateListDialogScreen(viewer, nav, templateService, userService));
     }
 
     public void openNotice(Player viewer, Component title, Component content) {

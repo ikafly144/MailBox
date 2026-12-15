@@ -5,6 +5,8 @@ import net.kyori.adventure.util.TriState;
 import net.sabafly.mailBox.mail.IAttachment;
 import net.sabafly.mailBox.mail.MailImpl;
 import net.sabafly.mailBox.mail.MailTemplateImpl;
+import net.sabafly.mailBox.mail.PlayerMailUser;
+import net.sabafly.mailBox.mail.TemplateAnnouncementImpl;
 import net.sabafly.mailbox.api.model.CodStatus;
 import net.sabafly.mailbox.api.model.MailMetadata;
 import net.sabafly.mailbox.api.model.MailUser;
@@ -21,6 +23,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.SortedSet;
 import java.util.UUID;
 
@@ -48,6 +51,13 @@ public interface Database {
     boolean isUserExists(UUID uuid);
 
     List<MailUser> getAllUsers();
+
+    default List<PlayerMailUser> getAllPlayerUsers() {
+        return getAllUsers().stream()
+                .filter(PlayerMailUser.class::isInstance)
+                .map(PlayerMailUser.class::cast)
+                .toList();
+    }
 
     Map<UUID, MailUser> getUsersByIds(Collection<UUID> ids);
 
@@ -183,6 +193,28 @@ public interface Database {
     boolean existsMailTemplateBySubject(String subject);
 
     List<MailTemplateImpl> getActiveAutoSendTemplates(LocalDateTime now);
+
+    void createTemplateAnnouncement(TemplateAnnouncementImpl announcement);
+
+    Optional<TemplateAnnouncementImpl> getTemplateAnnouncement(UUID announcementId);
+
+    List<TemplateAnnouncementImpl> getTemplateAnnouncements(int page, int pageSize);
+
+    long countTemplateAnnouncements();
+
+    List<TemplateAnnouncementImpl> getTemplateAnnouncementsByTemplate(UUID templateId, int page, int pageSize);
+
+    long countTemplateAnnouncementsByTemplate(UUID templateId);
+
+    List<TemplateAnnouncementImpl> getActiveTemplateAnnouncements(LocalDateTime now);
+
+    long countActiveTemplateAnnouncementsByTemplate(UUID templateId, LocalDateTime now);
+
+    boolean cancelTemplateAnnouncement(UUID announcementId, LocalDateTime cancelledAt);
+
+    boolean tryDeliverAnnouncementMail(MailUser user, TemplateAnnouncementImpl announcement, MailImpl mail);
+
+    Set<UUID> getDeliveredAnnouncementIds(UUID userId, Collection<UUID> announcementIds);
 
     record UserTemplateKey(UUID userId, UUID templateId, int interval) {
     }
