@@ -29,6 +29,7 @@ public final class MailMetadataKeys {
     public static final String SOURCE_API = "api";
     public static final String SOURCE_TEMPLATE = "template";
     public static final String SOURCE_TEMPLATE_AUTO = "template_auto";
+    public static final String SOURCE_TEMPLATE_ANNOUNCE = "template_announce";
     public static final String SOURCE_COD_PAYOUT = "cod_payout";
     public static final String SOURCE_COD_RETURN = "cod_return";
     public static final String SOURCE_ADMIN = "admin";
@@ -42,6 +43,11 @@ public final class MailMetadataKeys {
      * Auto-send interval index recorded for scheduled template deliveries.
      */
     public static final Key TEMPLATE_INTERVAL = Key.key(NAMESPACE, "template_interval");
+
+    /**
+     * UUID of the {@link TemplateAnnouncement} that generated this mail, when applicable.
+     */
+    public static final Key ANNOUNCEMENT_ID = Key.key(NAMESPACE, "announcement_id");
 
     /**
      * UUID of the original mail to which this mail is a reply.

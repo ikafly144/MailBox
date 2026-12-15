@@ -30,7 +30,13 @@ import net.sabafly.mailBox.mail.PlayerMailUser;
 import net.sabafly.mailBox.mail.SystemMailUser;
 import net.sabafly.mailBox.mail.attachments.AttachmentFactoryImpl;
 import net.sabafly.mailBox.service.MailServiceImpl;
+import net.sabafly.mailBox.ui.core.UiComponents;
+import net.sabafly.mailBox.ui.core.UiManager;
+import net.sabafly.mailBox.utils.DateUtils;
 import net.sabafly.mailBox.utils.EconomyUtils;
+import net.sabafly.mailBox.utils.ThreadUtils;
+import org.bukkit.command.CommandSender;
+import java.time.LocalDateTime;
 import net.sabafly.mailbox.api.attachment.Attachment;
 import net.sabafly.mailbox.api.attachment.AttachmentType;
 import net.sabafly.mailbox.api.model.MailUser;
@@ -504,6 +510,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                                                                                                                                                                         attachment.format())));
                                                                                                                                                         return Command.SINGLE_SUCCESS;
                                                                                                                                                 })))))))
+                                                .then(buildAnnounceNode())
                                                 .then(AdminMailCommands.buildNode(mailService))
                                                 .then(buildInboxNode())
                                                 .build(),
@@ -649,6 +656,79 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                         Placeholder.component("attachment", attachment.format())));
                         return Command.SINGLE_SUCCESS;
                 });
+        }
+
+        private static LiteralArgumentBuilder<CommandSourceStack> buildAnnounceNode() {
+                return Commands.literal("announce")
+                                .requires(context -> context.getSender()
+                                                .hasPermission("mailbox.template.announce"))
+                                .then(Commands.argument("template", new MailTemplateArgumentType())
+                                                .executes(context -> executeAnnounce(
+                                                                context.getSource().getSender(),
+                                                                context.getArgument("template", MailTemplateImpl.class),
+                                                                null))
+                                                .then(Commands.argument("until", StringArgumentType.greedyString())
+                                                                .suggests((_, builder) -> {
+                                                                        String remaining = builder.getRemainingLowerCase();
+                                                                        for (String s : List.of("1h", "12h", "24h", "3d", "7d", "30d")) {
+                                                                                if (s.startsWith(remaining)) {
+                                                                                        builder.suggest(s);
+                                                                                }
+                                                                        }
+                                                                        return builder.buildFuture();
+                                                                })
+                                                                .executes(context -> executeAnnounce(
+                                                                                context.getSource().getSender(),
+                                                                                context.getArgument("template", MailTemplateImpl.class),
+                                                                                context.getArgument("until", String.class)))));
+        }
+
+        private static int executeAnnounce(
+                        CommandSender sender,
+                        MailTemplateImpl template,
+                        @org.jspecify.annotations.Nullable String untilRaw) {
+                var msg = messages();
+                LocalDateTime now = LocalDateTime.now();
+                LocalDateTime endAt;
+                try {
+                        endAt = DateUtils.parseEndAt(untilRaw, now);
+                } catch (IllegalArgumentException e) {
+                        sender.sendMessage(miniMessage().deserialize(
+                                        msg.templateAnnounceInvalidEndAtError,
+                                        Placeholder.unparsed("format", MailBox.config().mail.dateFormat)));
+                        return Command.SINGLE_SUCCESS;
+                }
+                if (endAt != null && !endAt.isAfter(now)) {
+                        sender.sendMessage(miniMessage().deserialize(msg.templateAnnouncePastEndAtError));
+                        return Command.SINGLE_SUCCESS;
+                }
+                MailBox.api().templates().announce(template.id(), endAt).whenComplete((announcement, err) -> {
+                        Runnable replyTask = () -> {
+                                if (err != null) {
+                                        sender.sendMessage(Component.text(
+                                                        UiManager.describeError(err),
+                                                        net.kyori.adventure.text.format.NamedTextColor.RED));
+                                        return;
+                                }
+                                Component base = announcement.endAt() != null
+                                                ? miniMessage().deserialize(
+                                                                msg.templateAnnounceSuccessWithEndAt,
+                                                                Placeholder.unparsed("template", announcement.subject()),
+                                                                Placeholder.unparsed("count", String.valueOf(announcement.deliveredCount())),
+                                                                Placeholder.unparsed("end_at", DateUtils.format(announcement.endAt())))
+                                                : miniMessage().deserialize(
+                                                                msg.templateAnnounceSuccess,
+                                                                Placeholder.unparsed("template", announcement.subject()),
+                                                                Placeholder.unparsed("count", String.valueOf(announcement.deliveredCount())));
+                                sender.sendMessage(base.appendSpace().append(UiComponents.copyableId(announcement.id(), msg)));
+                        };
+                        if (sender instanceof Player player) {
+                                ThreadUtils.runSync(player, replyTask);
+                        } else {
+                                replyTask.run();
+                        }
+                });
+                return Command.SINGLE_SUCCESS;
         }
 
         private static LiteralArgumentBuilder<CommandSourceStack> buildInboxNode() {

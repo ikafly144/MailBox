@@ -96,6 +96,7 @@ paper {
                 "mailbox.template.create" to true,
                 "mailbox.template.delete" to true,
                 "mailbox.template.edit" to true,
+                "mailbox.template.announce" to true,
                 "mailbox.attachment.command" to true,
                 "mailbox.attachment.message" to true,
                 "mailbox.inbox.other" to true,
