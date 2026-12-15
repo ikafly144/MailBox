@@ -4,6 +4,7 @@ import net.sabafly.mailBox.mail.attachments.AttachmentFactoryImpl;
 import net.sabafly.mailbox.api.MailBoxAPI;
 import net.sabafly.mailbox.api.attachment.AttachmentFactory;
 import net.sabafly.mailbox.api.event.EventBus;
+import net.sabafly.mailbox.api.module.ModuleManager;
 import net.sabafly.mailbox.api.service.MailBoxUI;
 import net.sabafly.mailbox.api.service.MailService;
 import net.sabafly.mailbox.api.service.TemplateService;
@@ -21,19 +22,22 @@ public final class MailBoxApiImpl implements MailBoxAPI {
     private final AttachmentFactory attachments;
     private final MailBoxUI ui;
     private final EventBus events;
+    private final ModuleManager modules;
 
     public MailBoxApiImpl(
             UserService users,
             MailService mails,
             TemplateService templates,
             MailBoxUI ui,
-            EventBus events) {
+            EventBus events,
+            ModuleManager modules) {
         this.users = Objects.requireNonNull(users, "users");
         this.mails = Objects.requireNonNull(mails, "mails");
         this.templates = Objects.requireNonNull(templates, "templates");
         this.attachments = new AttachmentFactoryImpl();
         this.ui = Objects.requireNonNull(ui, "ui");
         this.events = Objects.requireNonNull(events, "events");
+        this.modules = Objects.requireNonNull(modules, "modules");
     }
 
     @Override
@@ -64,5 +68,10 @@ public final class MailBoxApiImpl implements MailBoxAPI {
     @Override
     public EventBus events() {
         return events;
+    }
+
+    @Override
+    public ModuleManager modules() {
+        return modules;
     }
 }

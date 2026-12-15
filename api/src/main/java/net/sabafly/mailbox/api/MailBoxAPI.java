@@ -2,6 +2,7 @@ package net.sabafly.mailbox.api;
 
 import net.sabafly.mailbox.api.attachment.AttachmentFactory;
 import net.sabafly.mailbox.api.event.EventBus;
+import net.sabafly.mailbox.api.module.ModuleManager;
 import net.sabafly.mailbox.api.service.MailBoxUI;
 import net.sabafly.mailbox.api.service.MailService;
 import net.sabafly.mailbox.api.service.TemplateService;
@@ -42,4 +43,10 @@ public interface MailBoxAPI {
      * @return platform-independent event bus for MailBox lifecycle events
      */
     EventBus events();
+
+    /**
+     * @return manager for discovering, registering, and controlling MailBox
+     *         modules
+     */
+    ModuleManager modules();
 }

@@ -10,6 +10,10 @@ import net.sabafly.mailBox.configuration.Messages;
 import net.sabafly.mailBox.database.Database;
 import net.sabafly.mailBox.listener.PlayerListener;
 import net.sabafly.mailBox.mail.SystemMailUser;
+import net.sabafly.mailBox.module.ModuleManagerImpl;
+import net.sabafly.mailBox.module.builtin.PacketEventsModule;
+import net.sabafly.mailBox.module.builtin.PlaceholderApiModule;
+import net.sabafly.mailBox.module.builtin.VaultModule;
 import net.sabafly.mailBox.notification.NotificationService;
 import net.sabafly.mailBox.notification.ToastNotifier;
 import net.sabafly.mailBox.schedule.ScheduleManager;
@@ -21,8 +25,6 @@ import net.sabafly.mailBox.service.PlayerMailStatsCache;
 import net.sabafly.mailBox.service.TemplateServiceImpl;
 import net.sabafly.mailBox.service.UserServiceImpl;
 import net.sabafly.mailBox.ui.core.UiManager;
-import net.sabafly.mailBox.utils.EconomyUtils;
-import net.sabafly.mailBox.utils.ThreadUtils;
 import net.sabafly.mailbox.api.MailBoxAPI;
 import net.sabafly.mailbox.api.MailBoxProvider;
 import net.sabafly.mailbox.api.model.SystemUser;
@@ -42,6 +44,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
@@ -60,14 +63,14 @@ public final class MailBox extends JavaPlugin {
     private @Nullable AsyncExecutor asyncExecutor;
     private @Nullable UiManager uiManager;
     private @Nullable MailBoxAPI api;
+    private @Nullable ModuleManagerImpl moduleManager;
     private @Nullable ScheduleManager scheduleManager;
     private @Nullable PlayerMailStatsCache statsCache;
     private @Nullable NotificationService notificationService;
     private final AtomicReference<ToastNotifier> toastNotifier = new AtomicReference<>(ToastNotifier.NO_OP);
-    private @Nullable Runnable placeholderUnregisterAction;
-    private boolean vaultEnabled;
-    private boolean placeholderApiEnabled;
-    private boolean packetEventsEnabled;
+    private @Nullable VaultModule vaultModule;
+    private @Nullable PlaceholderApiModule placeholderApiModule;
+    private @Nullable PacketEventsModule packetEventsModule;
 
     public MailBox(ConfigLoader config) {
         this.config = Objects.requireNonNull(config, "config");
@@ -118,7 +121,27 @@ public final class MailBox extends JavaPlugin {
         this.uiManager = new UiManager(this, userService, mailService, templateService);
         this.uiManager.register();
 
-        this.api = new MailBoxApiImpl(userService, mailService, templateService, this.uiManager, eventBus);
+        this.moduleManager = new ModuleManagerImpl(
+                getDataPath().resolve("modules"),
+                getDataPath().resolve("modules.yml"),
+                "paper",
+                () -> Objects.requireNonNull(this.api, "MailBoxAPI is not initialized"),
+                eventBus,
+                getClass().getClassLoader());
+
+        String pluginVersion = getPluginMeta().getVersion();
+        List<String> pluginAuthors = getPluginMeta().getAuthors();
+        this.vaultModule = new VaultModule(this);
+        this.placeholderApiModule = new PlaceholderApiModule(this, this.statsCache);
+        this.packetEventsModule = new PacketEventsModule(this, this.toastNotifier);
+        this.moduleManager.registerBuiltin(VaultModule.descriptor(pluginVersion, pluginAuthors), this.vaultModule);
+        this.moduleManager.registerBuiltin(
+                PlaceholderApiModule.descriptor(pluginVersion, pluginAuthors), this.placeholderApiModule);
+        this.moduleManager.registerBuiltin(
+                PacketEventsModule.descriptor(pluginVersion, pluginAuthors), this.packetEventsModule);
+
+        this.api = new MailBoxApiImpl(
+                userService, mailService, templateService, this.uiManager, eventBus, this.moduleManager);
         MailBoxProvider.register(this.api);
         getServer().getServicesManager().register(MailBoxAPI.class, this.api, this, ServicePriority.Normal);
 
@@ -138,9 +161,7 @@ public final class MailBox extends JavaPlugin {
             logger().warn("===============================");
         }
 
-        ThreadUtils.runSync(this::loadVault);
-        ThreadUtils.runSync(this::loadPlaceholderAPI);
-        ThreadUtils.runSync(this::loadPacketEvents);
+        this.moduleManager.loadAndEnableAll();
         Bukkit.getAsyncScheduler().runAtFixedRate(this, _ -> updateCheck(), 1, 6L * 60 * 60, TimeUnit.SECONDS);
     }
 
@@ -149,17 +170,14 @@ public final class MailBox extends JavaPlugin {
         if (scheduleManager != null) {
             scheduleManager.stop();
         }
-        if (placeholderUnregisterAction != null) {
-            try {
-                placeholderUnregisterAction.run();
-            } catch (Throwable t) {
-                logger().warn("Failed to unregister PlaceholderAPI expansion", t);
-            }
-            placeholderUnregisterAction = null;
+        if (moduleManager != null) {
+            moduleManager.shutdown();
+            moduleManager = null;
         }
         toastNotifier.set(ToastNotifier.NO_OP);
-        packetEventsEnabled = false;
-        placeholderApiEnabled = false;
+        vaultModule = null;
+        placeholderApiModule = null;
+        packetEventsModule = null;
         if (statsCache != null) {
             statsCache.clear();
         }
@@ -236,81 +254,24 @@ public final class MailBox extends JavaPlugin {
                 }
             }
         }
+        if (plugin.moduleManager != null) {
+            plugin.moduleManager.reloadAll();
+        }
     }
 
     public static boolean isVaultEnabled() {
         MailBox plugin = instance;
-        return plugin != null && plugin.vaultEnabled;
-    }
-
-    private void loadVault() {
-        if (getServer().getPluginManager().getPlugin("Vault") != null) {
-            logger().info("Vault found! Enabling support for it.");
-            try {
-                EconomyUtils.getEconomy();
-            } catch (Exception e) {
-                logger().error("Failed to load Vault economy", e);
-                logger().warn("May be caused by missing economy plugin or incorrect configuration.");
-                return;
-            }
-            vaultEnabled = true;
-        }
+        return plugin != null && plugin.vaultModule != null && plugin.vaultModule.isAvailable();
     }
 
     public static boolean isPlaceholderApiEnabled() {
         MailBox plugin = instance;
-        return plugin != null && plugin.placeholderApiEnabled;
+        return plugin != null && plugin.placeholderApiModule != null && plugin.placeholderApiModule.isAvailable();
     }
 
     public static boolean isPacketEventsEnabled() {
         MailBox plugin = instance;
-        return plugin != null && plugin.packetEventsEnabled;
-    }
-
-    private void loadPlaceholderAPI() {
-        if (getServer().getPluginManager().isPluginEnabled("PlaceholderAPI")) {
-            logger().info("PlaceholderAPI found! Enabling support for it.");
-            placeholderApiEnabled = true;
-            try {
-                if (this.statsCache != null) {
-                    String authors = String.join(", ", getPluginMeta().getAuthors());
-                    String version = getPluginMeta().getVersion();
-                    var expansion = new net.sabafly.mailBox.hook.MailBoxPlaceholderExpansion(
-                            authors, version, this.statsCache, MailBox::config, MailBox::messages);
-                    if (expansion.register()) {
-                        this.placeholderUnregisterAction = expansion::unregister;
-                        logger().info("Registered MailBox PlaceholderAPI expansion (%mailbox_*%).");
-                        for (Player online : Bukkit.getOnlinePlayers()) {
-                            this.statsCache.warmUp(online.getUniqueId());
-                        }
-                    } else {
-                        logger().warn("Failed to register MailBox PlaceholderAPI expansion.");
-                    }
-                }
-            } catch (Throwable t) {
-                logger().error("Failed to register PlaceholderAPI expansion", t);
-            }
-        }
-    }
-
-    private void loadPacketEvents() {
-        if (getServer().getPluginManager().isPluginEnabled("packetevents")) {
-            try {
-                ToastNotifier notifier = new net.sabafly.mailBox.notification.PacketEventsToastNotifier();
-                if (notifier.isAvailable()) {
-                    this.toastNotifier.set(notifier);
-                    this.packetEventsEnabled = true;
-                    logger().info("PacketEvents found! Toast notifications enabled.");
-                } else {
-                    logger().warn(
-                            "PacketEvents plugin is present but not initialized. Falling back to chat notifications.");
-                }
-            } catch (Throwable t) {
-                logger().error(
-                        "Failed to initialize PacketEvents toast notifications. Falling back to chat notifications.",
-                        t);
-            }
-        }
+        return plugin != null && plugin.packetEventsModule != null && plugin.packetEventsModule.isAvailable();
     }
 
     private void updateCheck() {

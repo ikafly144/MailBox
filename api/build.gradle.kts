@@ -6,6 +6,7 @@ plugins {
 dependencies {
     compileOnlyApi(libs.adventure.api)
     compileOnlyApi(libs.adventure.nbt)
+    compileOnlyApi(libs.slf4j.api)
     api(libs.jspecify)
 
     testImplementation(platform(libs.junit.bom))
@@ -13,5 +14,6 @@ dependencies {
     testRuntimeOnly(libs.junit.platform.launcher)
     testImplementation(libs.adventure.api)
     testImplementation(libs.adventure.nbt)
+    testImplementation(libs.slf4j.api)
     testImplementation(libs.mockito.core)
 }
