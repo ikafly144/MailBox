@@ -4,12 +4,13 @@ import net.sabafly.mailbox.api.attachment.CurrencyId;
 import org.bukkit.entity.Player;
 import org.jspecify.annotations.NullMarked;
 
+import java.math.BigDecimal;
 import java.text.DecimalFormat;
 import java.util.Locale;
 import java.util.Set;
 
 /**
- * Namespaced economy provider abstraction.
+ * Namespaced economy provider abstraction using {@link BigDecimal} amounts.
  * <p>
  * Each provider owns a single {@link #namespace()} (for example {@code "vault"}
  * or {@code "coinsengine"}) and may expose one or more currency keys within
@@ -50,22 +51,22 @@ public interface EconomyProvider {
         }
 
         @Override
-        public String format(double amount, String currency) {
+        public String format(BigDecimal amount, String currency) {
             return new DecimalFormat("#.##").format(amount);
         }
 
         @Override
-        public boolean has(Player player, double amount, String currency) {
+        public boolean has(Player player, BigDecimal amount, String currency) {
             return false;
         }
 
         @Override
-        public boolean withdraw(Player player, double amount, String currency) {
+        public boolean withdraw(Player player, BigDecimal amount, String currency) {
             return false;
         }
 
         @Override
-        public boolean deposit(Player player, double amount, String currency) {
+        public boolean deposit(Player player, BigDecimal amount, String currency) {
             return false;
         }
     };
@@ -99,10 +100,11 @@ public interface EconomyProvider {
     Set<String> currencies();
 
     /**
-     * @return {@code true} if {@code currency} is supported within this provider's namespace
+     * @return whether this provider supports the given currency key
      */
     default boolean supportsCurrency(String currency) {
-        return currencies().contains(currency.toLowerCase(Locale.ROOT));
+        String normalized = currency.toLowerCase(Locale.ROOT);
+        return currencies().stream().anyMatch(c -> c.equalsIgnoreCase(normalized));
     }
 
     default CurrencyId defaultCurrencyId() {
@@ -111,31 +113,32 @@ public interface EconomyProvider {
 
     String currencyNamePlural(String currency);
 
-    String format(double amount, String currency);
+    String format(BigDecimal amount, String currency);
 
-    boolean has(Player player, double amount, String currency);
+    boolean has(Player player, BigDecimal amount, String currency);
 
-    boolean withdraw(Player player, double amount, String currency);
+    boolean withdraw(Player player, BigDecimal amount, String currency);
 
-    boolean deposit(Player player, double amount, String currency);
+    boolean deposit(Player player, BigDecimal amount, String currency);
 
+    // Convenience methods targeting defaultCurrency()
     default String currencyNamePlural() {
         return currencyNamePlural(defaultCurrency());
     }
 
-    default String format(double amount) {
+    default String format(BigDecimal amount) {
         return format(amount, defaultCurrency());
     }
 
-    default boolean has(Player player, double amount) {
+    default boolean has(Player player, BigDecimal amount) {
         return has(player, amount, defaultCurrency());
     }
 
-    default boolean withdraw(Player player, double amount) {
+    default boolean withdraw(Player player, BigDecimal amount) {
         return withdraw(player, amount, defaultCurrency());
     }
 
-    default boolean deposit(Player player, double amount) {
+    default boolean deposit(Player player, BigDecimal amount) {
         return deposit(player, amount, defaultCurrency());
     }
 }

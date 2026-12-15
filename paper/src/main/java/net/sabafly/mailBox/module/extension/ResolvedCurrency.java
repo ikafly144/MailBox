@@ -4,6 +4,7 @@ import net.sabafly.mailbox.api.attachment.CurrencyId;
 import org.bukkit.entity.Player;
 import org.jspecify.annotations.NullMarked;
 
+import java.math.BigDecimal;
 import java.util.Objects;
 
 /**
@@ -23,19 +24,35 @@ public record ResolvedCurrency(EconomyProvider provider, CurrencyId id) {
         return provider.currencyNamePlural(id.currency());
     }
 
-    public String format(double amount) {
+    public String format(BigDecimal amount) {
         return provider.format(amount, id.currency());
     }
 
-    public boolean has(Player player, double amount) {
+    public String format(double amount) {
+        return format(BigDecimal.valueOf(amount));
+    }
+
+    public boolean has(Player player, BigDecimal amount) {
         return provider.has(player, amount, id.currency());
     }
 
-    public boolean withdraw(Player player, double amount) {
+    public boolean has(Player player, double amount) {
+        return has(player, BigDecimal.valueOf(amount));
+    }
+
+    public boolean withdraw(Player player, BigDecimal amount) {
         return provider.withdraw(player, amount, id.currency());
     }
 
-    public boolean deposit(Player player, double amount) {
+    public boolean withdraw(Player player, double amount) {
+        return withdraw(player, BigDecimal.valueOf(amount));
+    }
+
+    public boolean deposit(Player player, BigDecimal amount) {
         return provider.deposit(player, amount, id.currency());
+    }
+
+    public boolean deposit(Player player, double amount) {
+        return deposit(player, BigDecimal.valueOf(amount));
     }
 }

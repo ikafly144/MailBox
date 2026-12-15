@@ -1458,9 +1458,16 @@ public abstract class Base implements Database {
         }
     }
 
+    public static AttachmentType parseAttachmentType(String raw) {
+        if ("VAULT_VALUE".equals(raw)) {
+            return AttachmentType.CURRENCY;
+        }
+        return AttachmentType.valueOf(raw);
+    }
+
     private IAttachment<?, ?> deserializeAttachmentRow(ResultSet rs, boolean includeReceiveTime) throws SQLException {
         UUID id = UUID.fromString(rs.getString("id"));
-        AttachmentType type = AttachmentType.valueOf(rs.getString("type"));
+        AttachmentType type = parseAttachmentType(rs.getString("type"));
         String name = rs.getString("name");
         boolean received = rs.getBoolean("received");
         ItemStack previewItem = itemCodec.deserialize(rs.getBytes("preview_item"));

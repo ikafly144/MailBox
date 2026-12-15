@@ -337,7 +337,7 @@ public class ComposeDialogScreen extends DialogScreen {
             return;
         }
         double codPrice = parsedCod.getAsDouble();
-        if (codPrice > 0.0 && state.attachments().stream().anyMatch(a -> a.getType() == AttachmentType.VAULT_VALUE)) {
+        if (codPrice > 0.0 && state.attachments().stream().anyMatch(a -> a.getType() == AttachmentType.CURRENCY)) {
             state.setErrorMessage(miniMessage().deserialize(msg.composeCodVaultAttachmentForbidden));
             refresh();
             return;
@@ -412,7 +412,7 @@ public class ComposeDialogScreen extends DialogScreen {
                 refresh();
                 return;
             }
-            if (state.attachments().stream().anyMatch(a -> a.getType() == AttachmentType.VAULT_VALUE)) {
+            if (state.attachments().stream().anyMatch(a -> a.getType() == AttachmentType.CURRENCY)) {
                 state.setErrorMessage(miniMessage().deserialize(msg.composeCodVaultAttachmentForbidden));
                 refresh();
                 return;

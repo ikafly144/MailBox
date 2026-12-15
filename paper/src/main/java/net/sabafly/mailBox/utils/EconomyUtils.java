@@ -8,6 +8,7 @@ import net.sabafly.mailbox.api.attachment.CurrencyId;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 
+import java.math.BigDecimal;
 import java.text.DecimalFormat;
 import java.util.Optional;
 
@@ -43,10 +44,18 @@ public final class EconomyUtils {
     }
 
     public static String formatSafe(double amount) {
+        return formatSafe(BigDecimal.valueOf(amount), null);
+    }
+
+    public static String formatSafe(BigDecimal amount) {
         return formatSafe(amount, null);
     }
 
     public static String formatSafe(double amount, @Nullable CurrencyId currencyId) {
+        return formatSafe(BigDecimal.valueOf(amount), currencyId);
+    }
+
+    public static String formatSafe(BigDecimal amount, @Nullable CurrencyId currencyId) {
         Optional<ResolvedCurrency> resolved = resolve(currencyId);
         if (resolved.isPresent()) {
             try {

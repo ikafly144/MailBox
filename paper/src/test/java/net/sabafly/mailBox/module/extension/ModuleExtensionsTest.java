@@ -1,7 +1,9 @@
 package net.sabafly.mailBox.module.extension;
 
-import net.sabafly.mailBox.mail.attachments.VaultValueAttachment;
+import net.sabafly.mailBox.mail.attachments.CurrencyAttachment;
 import net.sabafly.mailBox.notification.ToastNotifier;
+import net.sabafly.mailBox.database.impl.Base;
+import net.sabafly.mailbox.api.attachment.AttachmentType;
 import net.sabafly.mailbox.api.attachment.CurrencyId;
 import org.bukkit.OfflinePlayer;
 import org.bukkit.entity.Player;
@@ -9,6 +11,7 @@ import org.bukkit.inventory.ItemStack;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
+import java.math.BigDecimal;
 import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.Set;
@@ -148,25 +151,38 @@ class ModuleExtensionsTest {
     }
 
     @Test
-    void vaultValueAttachmentRoundTripsLegacyAndNamespacedBinaryFormats() {
+    void currencyAttachmentRoundTripsLegacyAndV1BigDecimalBinaryFormats() {
         ItemStack icon = Mockito.mock(ItemStack.class);
 
-        // Legacy 8-byte payload (null currency)
+        // Legacy 8-byte double payload (null currency) decodes cleanly to BigDecimal
         byte[] legacyBytes = ByteBuffer.allocate(8).putDouble(42.5).array();
-        var legacy = VaultValueAttachment.decodePayload(legacyBytes);
-        assertEquals(42.5, legacy.amount(), 0.0001);
+        var legacy = CurrencyAttachment.decodePayload(legacyBytes);
+        assertEquals(0, new BigDecimal("42.5").compareTo(legacy.amount()));
         assertNull(legacy.currency());
-        assertEquals(8, VaultValueAttachment.encodePayload(legacy.amount(), legacy.currency()).length);
 
-        // Namespaced currency payload via VaultValueAttachment#serialize + decodePayload
+        // High-precision v1 BigDecimal + namespaced currency round-trip
         CurrencyId gems = CurrencyId.parse("coinsengine:gems");
-        VaultValueAttachment custom = new VaultValueAttachment("100", false, icon, null, null, 100.0, gems);
+        BigDecimal precise = new BigDecimal("12345678901234567890.123456");
+        CurrencyAttachment custom = new CurrencyAttachment("precise", false, icon, null, null, precise, gems);
         byte[] encoded = custom.serialize();
         assertTrue(encoded.length > 8);
 
-        var decoded = VaultValueAttachment.decodePayload(encoded);
-        assertEquals(100.0, decoded.amount(), 0.0001);
+        var decoded = CurrencyAttachment.decodePayload(encoded);
+        assertEquals(0, precise.compareTo(decoded.amount()));
         assertEquals(gems, decoded.currency());
+
+        // v1 BigDecimal with null currency
+        byte[] defaultEncoded = CurrencyAttachment.encodePayload(new BigDecimal("100"), null);
+        var defaultDecoded = CurrencyAttachment.decodePayload(defaultEncoded);
+        assertEquals(0, new BigDecimal("100").compareTo(defaultDecoded.amount()));
+        assertNull(defaultDecoded.currency());
+    }
+
+    @Test
+    void parseAttachmentTypeMapsLegacyVaultValueToCurrency() {
+        assertEquals(AttachmentType.CURRENCY, Base.parseAttachmentType("VAULT_VALUE"));
+        assertEquals(AttachmentType.CURRENCY, Base.parseAttachmentType("CURRENCY"));
+        assertEquals(AttachmentType.ITEM, Base.parseAttachmentType("ITEM"));
     }
 
     private static EconomyProvider stubEconomy(
@@ -203,22 +219,22 @@ class ModuleExtensionsTest {
             }
 
             @Override
-            public String format(double amount, String currency) {
+            public String format(BigDecimal amount, String currency) {
                 return prefix + ":" + amount + ":" + currency;
             }
 
             @Override
-            public boolean has(Player player, double amount, String currency) {
+            public boolean has(Player player, BigDecimal amount, String currency) {
                 return true;
             }
 
             @Override
-            public boolean withdraw(Player player, double amount, String currency) {
+            public boolean withdraw(Player player, BigDecimal amount, String currency) {
                 return true;
             }
 
             @Override
-            public boolean deposit(Player player, double amount, String currency) {
+            public boolean deposit(Player player, BigDecimal amount, String currency) {
                 return true;
             }
         };

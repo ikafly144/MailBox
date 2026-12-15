@@ -12,7 +12,7 @@ import net.sabafly.mailBox.mail.PlayerMailUser;
 import net.sabafly.mailBox.mail.SystemMailUser;
 import net.sabafly.mailBox.mail.attachments.CommandAttachment;
 import net.sabafly.mailBox.mail.attachments.ItemAttachment;
-import net.sabafly.mailBox.mail.attachments.VaultValueAttachment;
+import net.sabafly.mailBox.mail.attachments.CurrencyAttachment;
 import net.sabafly.mailbox.api.event.MailCodExpireEvent;
 import net.sabafly.mailbox.api.event.MailCodPayEvent;
 import net.sabafly.mailbox.api.event.MailCodRejectEvent;
@@ -39,6 +39,7 @@ import org.mockito.Mockito;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -241,8 +242,8 @@ class MailServiceCodTest {
                 () -> mailService.sendFromPlayer(sellerPlayer, buyerUser, "Empty", "Buy", List.of(), 100.0).join());
 
         // Vault attachment forbidden
-        VaultValueAttachment vaultAtt = new VaultValueAttachment("50", false, dummyIcon, null, Duration.ofDays(7),
-                50.0);
+        CurrencyAttachment vaultAtt = new CurrencyAttachment("50", false, dummyIcon, null, Duration.ofDays(7),
+                new BigDecimal("50.0"));
         assertThrowsMailException(MailException.ErrorCode.COD_INVALID_AMOUNT, () -> mailService
                 .sendFromPlayer(sellerPlayer, buyerUser, "Cash", "Buy", List.of(vaultAtt), 100.0).join());
 

@@ -5,7 +5,7 @@ import net.sabafly.mailBox.database.ItemCodec;
 import net.sabafly.mailBox.mail.attachments.CommandAttachment;
 import net.sabafly.mailBox.mail.attachments.ItemAttachment;
 import net.sabafly.mailBox.mail.attachments.MessageAttachment;
-import net.sabafly.mailBox.mail.attachments.VaultValueAttachment;
+import net.sabafly.mailBox.mail.attachments.CurrencyAttachment;
 import net.sabafly.mailbox.api.attachment.Attachment;
 import net.sabafly.mailbox.api.attachment.AttachmentContent;
 import net.sabafly.mailbox.api.attachment.AttachmentType;
@@ -14,7 +14,7 @@ import net.sabafly.mailbox.api.attachment.ItemContent;
 import net.sabafly.mailbox.api.attachment.MailAttachment;
 import net.sabafly.mailbox.api.attachment.MailItem;
 import net.sabafly.mailbox.api.attachment.MessageContent;
-import net.sabafly.mailbox.api.attachment.VaultValueContent;
+import net.sabafly.mailbox.api.attachment.CurrencyContent;
 import net.sabafly.mailbox.api.paper.PaperMailItems;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
@@ -127,8 +127,8 @@ public interface IAttachment<T extends IAttachment<T, C>, C extends AttachmentCo
         return switch (type) {
             case ITEM ->
                 ItemAttachment.deserialize(uuid, name, received, data, previewItem, receivedTime, expireTime, codec);
-            case VAULT_VALUE ->
-                VaultValueAttachment.deserialize(uuid, name, received, data, previewItem, receivedTime, expireTime);
+            case CURRENCY ->
+                CurrencyAttachment.deserialize(uuid, name, received, data, previewItem, receivedTime, expireTime);
             case COMMAND ->
                 CommandAttachment.deserialize(uuid, name, received, data, previewItem, receivedTime, expireTime);
             case MESSAGE ->
@@ -164,7 +164,7 @@ public interface IAttachment<T extends IAttachment<T, C>, C extends AttachmentCo
                     LocalDateTime.now(),
                     attachment.expireDuration(),
                     messageContent.value());
-            case VaultValueContent vaultContent -> new VaultValueAttachment(
+            case CurrencyContent vaultContent -> new CurrencyAttachment(
                     attachment.name(),
                     false,
                     iconStack,
@@ -203,7 +203,7 @@ public interface IAttachment<T extends IAttachment<T, C>, C extends AttachmentCo
                     null,
                     attachment.expireDuration(),
                     messageContent.value());
-            case VaultValueContent vaultContent -> new VaultValueAttachment(
+            case CurrencyContent vaultContent -> new CurrencyAttachment(
                     attachment.name(),
                     false,
                     iconStack,

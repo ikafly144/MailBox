@@ -8,7 +8,8 @@ import net.sabafly.mailbox.api.attachment.CurrencyId;
 import net.sabafly.mailbox.api.attachment.ItemContent;
 import net.sabafly.mailbox.api.attachment.MailItem;
 import net.sabafly.mailbox.api.attachment.MessageContent;
-import net.sabafly.mailbox.api.attachment.VaultValueContent;
+import java.math.BigDecimal;
+import net.sabafly.mailbox.api.attachment.CurrencyContent;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 
@@ -31,12 +32,7 @@ public class AttachmentFactoryImpl implements AttachmentFactory {
     }
 
     @Override
-    public Attachment.Builder<VaultValueContent> vaultValue(double value) {
-        return VaultValueAttachment.Builder.of(value);
-    }
-
-    @Override
-    public Attachment.Builder<VaultValueContent> vaultValue(double value, @Nullable CurrencyId currency) {
-        return VaultValueAttachment.Builder.of(value, currency);
+    public Attachment.Builder<CurrencyContent> currency(BigDecimal amount, @Nullable CurrencyId currency) {
+        return CurrencyAttachment.Builder.of(amount, currency);
     }
 }

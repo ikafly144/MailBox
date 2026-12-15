@@ -9,7 +9,7 @@ import io.papermc.paper.registry.data.dialog.ActionButton;
 import net.kyori.adventure.text.Component;
 import net.milkbowl.vault.economy.Economy;
 import net.sabafly.mailBox.MailBox;
-import net.sabafly.mailBox.mail.attachments.VaultValueAttachment;
+import net.sabafly.mailBox.mail.attachments.CurrencyAttachment;
 import net.sabafly.mailBox.module.extension.AttachmentCommandContributor;
 import net.sabafly.mailBox.module.extension.AttachmentUiContributor;
 import net.sabafly.mailBox.module.extension.ExtensionRegistration;
@@ -172,7 +172,7 @@ public final class VaultModule implements MailBoxModule {
                                                     context.messages().composeInvalidVaultAmount));
                                             return;
                                         }
-                                        context.addAttachment(VaultValueAttachment.createNew(amount));
+                                        context.addAttachment(CurrencyAttachment.createNew(amount));
                                     } catch (NumberFormatException e) {
                                         context.showError(miniMessage().deserialize(
                                                 context.messages().composeInvalidVaultAmount));
@@ -217,11 +217,11 @@ public final class VaultModule implements MailBoxModule {
                                                 float amount = ctx.getArgument("amount", Float.class);
                                                 String rawCurrency = ctx.getArgument("currency", String.class);
                                                 CurrencyId currencyId = CurrencyId.parse(rawCurrency);
-                                                return support.attachmentFactory().vaultValue(amount, currencyId);
+                                                return support.attachmentFactory().currency(amount, currencyId);
                                             })),
                             ctx -> {
                                 float amount = ctx.getArgument("amount", Float.class);
-                                return support.attachmentFactory().vaultValue(amount);
+                                return support.attachmentFactory().currency(amount);
                             }));
         }
     }

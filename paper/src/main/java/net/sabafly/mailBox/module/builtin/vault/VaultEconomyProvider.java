@@ -5,6 +5,7 @@ import net.sabafly.mailBox.module.extension.EconomyProvider;
 import org.bukkit.entity.Player;
 import org.jspecify.annotations.NullMarked;
 
+import java.math.BigDecimal;
 import java.util.Objects;
 import java.util.Set;
 
@@ -55,22 +56,22 @@ public final class VaultEconomyProvider implements EconomyProvider {
     }
 
     @Override
-    public String format(double amount, String currency) {
-        return economy.format(amount);
+    public String format(BigDecimal amount, String currency) {
+        return economy.format(amount.doubleValue());
     }
 
     @Override
-    public boolean has(Player player, double amount, String currency) {
-        return economy.has(player, amount);
+    public boolean has(Player player, BigDecimal amount, String currency) {
+        return economy.has(player, amount.doubleValue());
     }
 
     @Override
-    public boolean withdraw(Player player, double amount, String currency) {
-        return economy.withdrawPlayer(player, amount).transactionSuccess();
+    public boolean withdraw(Player player, BigDecimal amount, String currency) {
+        return economy.withdrawPlayer(player, amount.doubleValue()).transactionSuccess();
     }
 
     @Override
-    public boolean deposit(Player player, double amount, String currency) {
-        return economy.depositPlayer(player, amount).transactionSuccess();
+    public boolean deposit(Player player, BigDecimal amount, String currency) {
+        return economy.depositPlayer(player, amount.doubleValue()).transactionSuccess();
     }
 }

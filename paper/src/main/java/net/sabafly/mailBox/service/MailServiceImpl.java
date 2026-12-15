@@ -3,6 +3,7 @@ package net.sabafly.mailBox.service;
 import static net.kyori.adventure.text.minimessage.MiniMessage.miniMessage;
 import static net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText;
 
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -34,7 +35,7 @@ import net.sabafly.mailBox.mail.MailImpl;
 import net.sabafly.mailBox.mail.PlayerMailUser;
 import net.sabafly.mailBox.mail.SystemMailUser;
 import net.sabafly.mailBox.mail.attachments.ItemAttachment;
-import net.sabafly.mailBox.mail.attachments.VaultValueAttachment;
+import net.sabafly.mailBox.mail.attachments.CurrencyAttachment;
 import net.sabafly.mailBox.module.extension.ResolvedCurrency;
 import net.sabafly.mailBox.utils.EconomyUtils;
 import net.sabafly.mailBox.utils.PlaceholderUtils;
@@ -105,17 +106,17 @@ public class MailServiceImpl implements MailService {
 
         @Override
         public boolean has(Player player, double amount) {
-          return EconomyUtils.primary().has(player, amount);
+          return EconomyUtils.primary().has(player, BigDecimal.valueOf(amount));
         }
 
         @Override
         public boolean withdraw(Player player, double amount) {
-          return EconomyUtils.primary().withdraw(player, amount);
+          return EconomyUtils.primary().withdraw(player, BigDecimal.valueOf(amount));
         }
 
         @Override
         public boolean deposit(Player player, double amount) {
-          return EconomyUtils.primary().deposit(player, amount);
+          return EconomyUtils.primary().deposit(player, BigDecimal.valueOf(amount));
         }
 
         @Override
@@ -132,7 +133,7 @@ public class MailServiceImpl implements MailService {
 
     static PayoutAttachmentFactory vaultDefault() {
       return (amount, expireDuration) -> {
-        VaultValueAttachment attachment = VaultValueAttachment.createNew(amount);
+        CurrencyAttachment attachment = CurrencyAttachment.createNew(amount);
         attachment.setExpireDuration(expireDuration);
         return attachment;
       };
@@ -382,7 +383,7 @@ public class MailServiceImpl implements MailService {
             "COD mail requires at least one attachment"));
       }
       if (attachments.stream().anyMatch(
-          a -> a.getType() == AttachmentType.VAULT_VALUE)) {
+          a -> a.getType() == AttachmentType.CURRENCY)) {
         return CompletableFuture.failedFuture(MailException.codInvalidAmount(
             "COD mail cannot include currency attachments"));
       }
@@ -434,7 +435,7 @@ public class MailServiceImpl implements MailService {
               List<IAttachment<?, ?>> consumed = new ArrayList<>();
               Map<IAttachment<?, ?>, ResolvedCurrency> attachmentCurrencies = new java.util.IdentityHashMap<>();
               for (IAttachment<?, ?> attachment : attachments) {
-                @Nullable ResolvedCurrency attCurrency = attachment instanceof VaultValueAttachment va
+                @Nullable ResolvedCurrency attCurrency = attachment instanceof CurrencyAttachment va
                     ? EconomyUtils.resolve(va.content().currency()).orElse(null)
                     : null;
                 if (!attachment.consumeRequirement(sender)) {
@@ -528,13 +529,13 @@ public class MailServiceImpl implements MailService {
     for (IAttachment<?, ?> attachment : consumed) {
       if (attachment instanceof ItemAttachment itemAttachment) {
         sender.give(itemAttachment.itemStack().clone());
-      } else if (attachment instanceof VaultValueAttachment vaultAttachment) {
+      } else if (attachment instanceof CurrencyAttachment vaultAttachment) {
         try {
           ResolvedCurrency captured = attachmentCurrencies.get(vaultAttachment);
           if (captured != null) {
             captured.deposit(sender, vaultAttachment.content().amount());
           } else {
-            economyOperations.deposit(sender, vaultAttachment.content().amount());
+            economyOperations.deposit(sender, vaultAttachment.content().amount().doubleValue());
           }
         } catch (Throwable t) {
           net.sabafly.mailBox.MailBox.logger().error("Failed to refund vault attachment ({}) to {}",
@@ -1496,7 +1497,7 @@ public class MailServiceImpl implements MailService {
         return CompletableFuture.failedFuture(
             MailException.missingRequirements("COD mail requires at least one attachment"));
       }
-      if (attachments.stream().anyMatch(a -> a.getType() == AttachmentType.VAULT_VALUE)) {
+      if (attachments.stream().anyMatch(a -> a.getType() == AttachmentType.CURRENCY)) {
         return CompletableFuture.failedFuture(
             MailException.codInvalidAmount("COD mail cannot include currency attachments"));
       }

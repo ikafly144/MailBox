@@ -63,7 +63,7 @@ public record MailDraft(
             if (attachments.isEmpty()) {
                 throw new IllegalArgumentException("COD mail must have at least one attachment");
             }
-            if (attachments.stream().anyMatch(a -> a.type() == AttachmentType.VAULT_VALUE)) {
+            if (attachments.stream().anyMatch(a -> a.type() == AttachmentType.CURRENCY)) {
                 throw new IllegalArgumentException("COD mail cannot contain Vault currency attachments");
             }
         }

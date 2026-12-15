@@ -5,7 +5,7 @@ package net.sabafly.mailbox.api.attachment;
  *
  * @param <V> value type held by this content
  */
-public sealed interface AttachmentContent<V> permits ItemContent, CommandContent, MessageContent, VaultValueContent {
+public sealed interface AttachmentContent<V> permits ItemContent, CommandContent, MessageContent, CurrencyContent {
 
     V value();
 }
