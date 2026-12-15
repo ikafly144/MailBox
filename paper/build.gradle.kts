@@ -199,7 +199,7 @@ runPaper.folia.registerTask {
         modrinth("vaultunlocked", "2.20.3")
         modrinth("luckperms", "v5.5.71-bukkit")
         modrinth("placeholderapi", "2.12.3")
-        modrinth("openeco", "1.7.0")
+        modrinth("emeraldbank", "1.2.5")
         modrinth("packetevents", "2.14.0+spigot")
     }
     minecraftVersion(minecraftVersion)
@@ -210,7 +210,7 @@ tasks.named<RunServer>("runServer") {
         modrinth("vaultunlocked", "2.20.3")
         modrinth("luckperms", "v5.5.71-bukkit")
         modrinth("placeholderapi", "2.12.3")
-        modrinth("openeco", "1.7.0")
+        modrinth("emeraldbank", "1.2.5")
         modrinth("packetevents", "2.14.0+spigot")
     }
     minecraftVersion(minecraftVersion)
