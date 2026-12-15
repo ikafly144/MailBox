@@ -66,10 +66,10 @@ public final class ModuleManifestParser {
             throw new IllegalArgumentException(MANIFEST_FILE + " for module '" + id + "' must specify 'main'");
         }
         String description = optionalString(obj, "description", "");
-        List<String> authors = optionalStringList(obj, "authors");
-        List<String> depends = optionalStringList(obj, "depends");
-        List<String> softDepends = optionalStringList(obj, "softDepends");
-        List<String> platforms = optionalStringList(obj, "platforms");
+        List<String> authors = optionalStringList(obj, "authors", false);
+        List<String> depends = optionalStringList(obj, "depends", false);
+        List<String> softDepends = optionalStringList(obj, "softDepends", false);
+        List<String> platforms = optionalStringList(obj, "platforms", true);
 
         return ModuleDescriptor.builder(id, name, version)
                 .mainClass(main)
@@ -105,7 +105,7 @@ public final class ModuleManifestParser {
         return val.isEmpty() ? defaultValue : val;
     }
 
-    private static List<String> optionalStringList(JsonObject obj, String key) {
+    private static List<String> optionalStringList(JsonObject obj, String key, boolean rejectBlankElements) {
         JsonElement elem = obj.get(key);
         if (elem == null || elem.isJsonNull()) {
             return List.of();
@@ -120,7 +120,12 @@ public final class ModuleManifestParser {
                 throw new IllegalArgumentException(
                         "Elements of '" + key + "' must be strings in " + MANIFEST_FILE);
             }
-            result.add(item.getAsString().trim());
+            String trimmed = item.getAsString().trim();
+            if (rejectBlankElements && trimmed.isEmpty()) {
+                throw new IllegalArgumentException(
+                        "Elements of '" + key + "' must not be blank in " + MANIFEST_FILE);
+            }
+            result.add(trimmed);
         }
         return result;
     }

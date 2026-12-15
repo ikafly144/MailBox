@@ -7,21 +7,24 @@ import net.sabafly.mailbox.api.event.MailBoxEvent;
 import org.jspecify.annotations.NullMarked;
 
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 
 /**
- * {@link EventBus} wrapper scoped to a single module so all subscriptions are
- * cleanly released when the module is disabled.
+ * {@link EventBus} wrapper scoped to a single module lifecycle phase so all
+ * subscriptions are cleanly released and further registrations are rejected
+ * once the scope is closed.
  */
 @NullMarked
 public final class ScopedEventBus implements EventBus {
 
     private final EventBus delegate;
-    private final Set<EventSubscription> subscriptions = ConcurrentHashMap.newKeySet();
+    private final Object lock = new Object();
+    private final Set<TrackedSubscription> subscriptions = new LinkedHashSet<>();
+    private boolean closed;
 
     public ScopedEventBus(EventBus delegate) {
         this.delegate = Objects.requireNonNull(delegate, "delegate");
@@ -32,10 +35,15 @@ public final class ScopedEventBus implements EventBus {
             Class<E> eventType,
             EventPriority priority,
             Consumer<E> listener) {
-        EventSubscription raw = delegate.subscribe(eventType, priority, listener);
-        TrackedSubscription tracked = new TrackedSubscription(raw);
-        subscriptions.add(tracked);
-        return tracked;
+        synchronized (lock) {
+            if (closed) {
+                throw new IllegalStateException("Cannot subscribe to a closed module event scope");
+            }
+            EventSubscription raw = delegate.subscribe(eventType, priority, listener);
+            TrackedSubscription tracked = new TrackedSubscription(raw);
+            subscriptions.add(tracked);
+            return tracked;
+        }
     }
 
     @Override
@@ -43,11 +51,29 @@ public final class ScopedEventBus implements EventBus {
         return delegate.post(event);
     }
 
-    public void unsubscribeAll() {
-        List<EventSubscription> snapshot = new ArrayList<>(subscriptions);
-        subscriptions.clear();
-        for (EventSubscription sub : snapshot) {
-            sub.unsubscribe();
+    /**
+     * Closes this scope and unsubscribes all active subscriptions registered
+     * through it. Any subsequent calls to {@link #subscribe} will throw
+     * {@link IllegalStateException}.
+     */
+    public void close() {
+        List<TrackedSubscription> snapshot;
+        synchronized (lock) {
+            if (closed && subscriptions.isEmpty()) {
+                return;
+            }
+            closed = true;
+            snapshot = new ArrayList<>(subscriptions);
+            subscriptions.clear();
+        }
+        for (TrackedSubscription sub : snapshot) {
+            sub.inner.unsubscribe();
+        }
+    }
+
+    public boolean isClosed() {
+        synchronized (lock) {
+            return closed;
         }
     }
 
@@ -60,7 +86,9 @@ public final class ScopedEventBus implements EventBus {
 
         @Override
         public void unsubscribe() {
-            subscriptions.remove(this);
+            synchronized (lock) {
+                subscriptions.remove(this);
+            }
             inner.unsubscribe();
         }
 

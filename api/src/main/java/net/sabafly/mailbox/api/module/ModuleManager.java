@@ -10,7 +10,8 @@ import java.util.Optional;
 public interface ModuleManager {
 
     /**
-     * @return unmodifiable view of all known module containers
+     * @return an unmodifiable snapshot collection of all known module
+     *         containers at the time of invocation
      */
     Collection<ModuleContainer> all();
 
@@ -29,15 +30,18 @@ public interface ModuleManager {
      * Programmatically registers an external module (for example from another
      * Paper plugin or Fabric mod).
      * <p>
-     * Immediately runs {@link MailBoxModule#onLoad(ModuleContext)} and, unless
-     * disabled by configuration or missing required dependencies,
+     * Runs {@link MailBoxModule#onLoad(ModuleContext)} once all required
+     * dependencies are loaded, and unless disabled by configuration or missing
+     * enabled required dependencies, immediately runs
      * {@link MailBoxModule#onEnable(ModuleContext)}.
      *
      * @param descriptor module metadata
      * @param module     module implementation instance
      * @return registered container
      * @throws IllegalArgumentException if a module with the same ID is already
-     *                                  registered
+     *                                  registered or does not support the
+     *                                  current platform
+     * @throws IllegalStateException    if the manager is shutting down
      */
     ModuleContainer register(ModuleDescriptor descriptor, MailBoxModule module);
 
@@ -46,10 +50,14 @@ public interface ModuleManager {
      *
      * @param id module identifier
      * @return {@code true} if the module transitioned to
-     *         {@link ModuleState#ENABLED}
+     *         {@link ModuleState#ENABLED}, or {@code false} if it was already
+     *         enabled
      * @throws IllegalArgumentException if no module with {@code id} exists
-     * @throws IllegalStateException    if required dependencies are not enabled
-     *                                  or the module cannot be enabled
+     * @throws IllegalStateException    if required dependencies are not
+     *                                  enabled, the module failed to load,
+     *                                  {@link MailBoxModule#onEnable(ModuleContext)}
+     *                                  failed, persistence failed, or the
+     *                                  manager is shutting down
      */
     boolean enable(String id);
 
@@ -59,10 +67,12 @@ public interface ModuleManager {
      *
      * @param id module identifier
      * @return {@code true} if the module transitioned to
-     *         {@link ModuleState#DISABLED}
+     *         {@link ModuleState#DISABLED}, or {@code false} if it was already
+     *         disabled
      * @throws IllegalArgumentException if no module with {@code id} exists
      * @throws IllegalStateException    if another currently enabled module
-     *                                  depends on {@code id}
+     *                                  depends on {@code id} or persistence
+     *                                  failed
      */
     boolean disable(String id);
 

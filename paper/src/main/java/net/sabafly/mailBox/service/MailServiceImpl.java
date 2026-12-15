@@ -493,15 +493,23 @@ public class MailServiceImpl implements MailService {
 
   private void rollbackSendResources(Player sender, double chargedAmount,
       List<IAttachment<?, ?>> consumed) {
-    if (chargedAmount > 0.0 && vaultEnabledSupplier.getAsBoolean()) {
-      economyOperations.deposit(sender, chargedAmount);
+    if (chargedAmount > 0.0) {
+      try {
+        economyOperations.deposit(sender, chargedAmount);
+      } catch (Throwable t) {
+        net.sabafly.mailBox.MailBox.logger().error("Failed to refund mail send fee ({}) to {}", chargedAmount, sender.getUniqueId(), t);
+      }
     }
     for (IAttachment<?, ?> attachment : consumed) {
       if (attachment instanceof ItemAttachment itemAttachment) {
         sender.give(itemAttachment.itemStack().clone());
-      } else if (attachment instanceof VaultValueAttachment vaultAttachment &&
-          vaultEnabledSupplier.getAsBoolean()) {
-        economyOperations.deposit(sender, vaultAttachment.content().amount());
+      } else if (attachment instanceof VaultValueAttachment vaultAttachment) {
+        try {
+          economyOperations.deposit(sender, vaultAttachment.content().amount());
+        } catch (Throwable t) {
+          net.sabafly.mailBox.MailBox.logger().error("Failed to refund vault attachment ({}) to {}",
+              vaultAttachment.content().amount(), sender.getUniqueId(), t);
+        }
       }
     }
   }

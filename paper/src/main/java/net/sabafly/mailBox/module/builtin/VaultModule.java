@@ -10,7 +10,6 @@ import org.jspecify.annotations.NullMarked;
 
 import java.util.List;
 import java.util.Objects;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Built-in module that hooks into Vault for economy support.
@@ -21,7 +20,8 @@ public final class VaultModule implements MailBoxModule {
     public static final String ID = "vault";
 
     private final MailBox plugin;
-    private final AtomicBoolean active = new AtomicBoolean(false);
+    private final Object stateLock = new Object();
+    private boolean active;
     private volatile boolean available;
 
     public VaultModule(MailBox plugin) {
@@ -42,10 +42,14 @@ public final class VaultModule implements MailBoxModule {
 
     @Override
     public void onEnable(ModuleContext context) {
-        active.set(true);
+        synchronized (stateLock) {
+            active = true;
+        }
         ThreadUtils.runSync(() -> {
-            if (!active.get()) {
-                return;
+            synchronized (stateLock) {
+                if (!active) {
+                    return;
+                }
             }
             if (plugin.getServer().getPluginManager().getPlugin("Vault") == null) {
                 return;
@@ -58,7 +62,10 @@ public final class VaultModule implements MailBoxModule {
                 context.logger().warn("May be caused by missing economy plugin or incorrect configuration.");
                 return;
             }
-            if (active.get()) {
+            synchronized (stateLock) {
+                if (!active) {
+                    return;
+                }
                 available = true;
             }
         });
@@ -66,7 +73,9 @@ public final class VaultModule implements MailBoxModule {
 
     @Override
     public void onDisable() {
-        active.set(false);
-        available = false;
+        synchronized (stateLock) {
+            active = false;
+            available = false;
+        }
     }
 }

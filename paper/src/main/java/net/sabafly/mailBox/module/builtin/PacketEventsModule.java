@@ -11,7 +11,6 @@ import org.jspecify.annotations.NullMarked;
 
 import java.util.List;
 import java.util.Objects;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -24,7 +23,8 @@ public final class PacketEventsModule implements MailBoxModule {
 
     private final MailBox plugin;
     private final AtomicReference<ToastNotifier> toastNotifier;
-    private final AtomicBoolean active = new AtomicBoolean(false);
+    private final Object stateLock = new Object();
+    private boolean active;
     private volatile boolean available;
 
     public PacketEventsModule(MailBox plugin, AtomicReference<ToastNotifier> toastNotifier) {
@@ -46,10 +46,14 @@ public final class PacketEventsModule implements MailBoxModule {
 
     @Override
     public void onEnable(ModuleContext context) {
-        active.set(true);
+        synchronized (stateLock) {
+            active = true;
+        }
         ThreadUtils.runSync(() -> {
-            if (!active.get()) {
-                return;
+            synchronized (stateLock) {
+                if (!active) {
+                    return;
+                }
             }
             if (!plugin.getServer().getPluginManager().isPluginEnabled("packetevents")) {
                 return;
@@ -57,11 +61,14 @@ public final class PacketEventsModule implements MailBoxModule {
             try {
                 ToastNotifier notifier = new PacketEventsToastNotifier();
                 if (notifier.isAvailable()) {
-                    if (active.get()) {
+                    synchronized (stateLock) {
+                        if (!active) {
+                            return;
+                        }
                         toastNotifier.set(notifier);
                         available = true;
-                        context.logger().info("PacketEvents found! Toast notifications enabled.");
                     }
+                    context.logger().info("PacketEvents found! Toast notifications enabled.");
                 } else {
                     context.logger().warn(
                             "PacketEvents plugin is present but not initialized. Falling back to chat notifications.");
@@ -76,8 +83,10 @@ public final class PacketEventsModule implements MailBoxModule {
 
     @Override
     public void onDisable() {
-        active.set(false);
-        available = false;
-        toastNotifier.set(ToastNotifier.NO_OP);
+        synchronized (stateLock) {
+            active = false;
+            available = false;
+            toastNotifier.set(ToastNotifier.NO_OP);
+        }
     }
 }

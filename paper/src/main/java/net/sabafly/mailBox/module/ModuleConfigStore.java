@@ -29,6 +29,7 @@ public final class ModuleConfigStore {
 
     private final Path file;
     private final Set<String> disabledModules = new TreeSet<>();
+    private boolean dirty;
 
     public ModuleConfigStore(Path file) {
         this.file = Objects.requireNonNull(file, "file");
@@ -37,6 +38,7 @@ public final class ModuleConfigStore {
 
     public synchronized void load() {
         disabledModules.clear();
+        dirty = false;
         if (!Files.exists(file)) {
             return;
         }
@@ -58,12 +60,25 @@ public final class ModuleConfigStore {
         return disabledModules.contains(moduleId.toLowerCase(Locale.ROOT));
     }
 
+    /**
+     * Updates the disabled flag for {@code moduleId} and persists to disk.
+     * If persistence fails, retains the dirty flag so retrying the same
+     * operation after recovery will flush the pending state, and throws
+     * {@link IllegalStateException}.
+     */
     public synchronized void setDisabled(String moduleId, boolean disabled) {
         String normalized = moduleId.toLowerCase(Locale.ROOT);
         boolean changed = disabled ? disabledModules.add(normalized) : disabledModules.remove(normalized);
         if (changed) {
+            dirty = true;
+        }
+        if (dirty) {
             save();
         }
+    }
+
+    public synchronized boolean isDirty() {
+        return dirty;
     }
 
     public synchronized Set<String> disabledModules() {
@@ -82,8 +97,10 @@ public final class ModuleConfigStore {
                     .comment("Module IDs listed here will remain disabled across server restarts.")
                     .setList(String.class, new ArrayList<>(disabledModules));
             loader.save(root);
+            dirty = false;
         } catch (IOException e) {
             LOGGER.warn("Failed to save {}", file.getFileName(), e);
+            throw new IllegalStateException("Failed to persist " + file.getFileName() + ": " + e.getMessage(), e);
         }
     }
 

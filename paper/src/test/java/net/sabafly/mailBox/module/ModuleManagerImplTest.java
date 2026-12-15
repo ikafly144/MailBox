@@ -16,6 +16,10 @@ import org.mockito.Mockito;
 import javax.tools.JavaCompiler;
 import javax.tools.ToolProvider;
 import java.io.IOException;
+import java.io.StringReader;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import net.sabafly.mailbox.api.event.EventBus;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -342,6 +346,369 @@ class ModuleManagerImplTest {
         manager.disable("ok-reload");
         manager.reloadAll();
         assertEquals(1, reloadCount.get());
+    }
+
+    @Test
+    void allowsSoftDependencyCyclesAndDistinguishesHardCycleMembersFromDownstream() {
+        var eventBus = new EventBusImpl();
+        var manager = createManager(eventBus);
+        List<String> order = new ArrayList<>();
+
+        // Soft-only cycle: soft-a <-> soft-b should BOTH load and enable
+        manager.registerBuiltin(
+                ModuleDescriptor.builder("soft-a", "SoftA", "1.0.0").softDepends(List.of("soft-b")).build(),
+                recordingModule("soft-a", order));
+        manager.registerBuiltin(
+                ModuleDescriptor.builder("soft-b", "SoftB", "1.0.0").softDepends(List.of("soft-a")).build(),
+                recordingModule("soft-b", order));
+
+        // Non-cyclic soft dependency order is still honored
+        manager.registerBuiltin(
+                ModuleDescriptor.builder("soft-after", "SoftAfter", "1.0.0").softDepends(List.of("soft-before")).build(),
+                recordingModule("soft-after", order));
+        manager.registerBuiltin(
+                ModuleDescriptor.builder("soft-before", "SoftBefore", "1.0.0").build(),
+                recordingModule("soft-before", order));
+
+        // Hard cycle hard-a <-> hard-b, plus downstream hard-downstream -> hard-a
+        manager.registerBuiltin(
+                ModuleDescriptor.builder("hard-a", "HardA", "1.0.0").depends(List.of("hard-b")).build(),
+                new MailBoxModule() {
+                });
+        manager.registerBuiltin(
+                ModuleDescriptor.builder("hard-b", "HardB", "1.0.0").depends(List.of("hard-a")).build(),
+                new MailBoxModule() {
+                });
+        manager.registerBuiltin(
+                ModuleDescriptor.builder("hard-downstream", "HardDownstream", "1.0.0").depends(List.of("hard-a")).build(),
+                new MailBoxModule() {
+                });
+
+        manager.loadAndEnableAll();
+
+        assertTrue(manager.isEnabled("soft-a"));
+        assertTrue(manager.isEnabled("soft-b"));
+        assertTrue(manager.isEnabled("soft-before"));
+        assertTrue(manager.isEnabled("soft-after"));
+        assertTrue(order.indexOf("load:soft-before") < order.indexOf("load:soft-after"));
+
+        assertFailed(manager, "hard-a");
+        assertFailed(manager, "hard-b");
+        assertFailed(manager, "hard-downstream");
+        assertTrue(manager.find("hard-a").orElseThrow().failureCause().getMessage().contains("Circular dependency"));
+        assertTrue(manager.find("hard-b").orElseThrow().failureCause().getMessage().contains("Circular dependency"));
+        String downstreamMsg = manager.find("hard-downstream").orElseThrow().failureCause().getMessage();
+        assertFalse(downstreamMsg.contains("Circular dependency"));
+        assertTrue(downstreamMsg.contains("hard-a"));
+    }
+
+    @Test
+    void enforcesOnLoadDependencyAndCleansUpSubscriptionsOnFailureOrSkip() {
+        var eventBus = new EventBusImpl();
+        var manager = createManager(eventBus);
+        AtomicInteger failedLoadEvents = new AtomicInteger();
+        AtomicBoolean dependentOnLoadCalled = new AtomicBoolean();
+        AtomicInteger disabledLoadEvents = new AtomicInteger();
+
+        // Pre-disable "pre-disabled" via config store
+        new ModuleConfigStore(tempDir.resolve("modules.yml")).setDisabled("pre-disabled", true);
+        manager = createManager(eventBus);
+
+        manager.registerBuiltin(
+                ModuleDescriptor.builder("failing-load", "FailingLoad", "1.0.0").build(),
+                new MailBoxModule() {
+                    @Override
+                    public void onLoad(ModuleContext context) {
+                        context.events().subscribe(TestEvent.class, e -> failedLoadEvents.incrementAndGet());
+                        throw new RuntimeException("load boom");
+                    }
+                });
+        manager.registerBuiltin(
+                ModuleDescriptor.builder("depends-on-failed", "DependsOnFailed", "1.0.0")
+                        .depends(List.of("failing-load")).build(),
+                new MailBoxModule() {
+                    @Override
+                    public void onLoad(ModuleContext context) {
+                        dependentOnLoadCalled.set(true);
+                    }
+                });
+        manager.registerBuiltin(
+                ModuleDescriptor.builder("pre-disabled", "PreDisabled", "1.0.0").build(),
+                new MailBoxModule() {
+                    @Override
+                    public void onLoad(ModuleContext context) {
+                        context.events().subscribe(TestEvent.class, e -> disabledLoadEvents.incrementAndGet());
+                    }
+                });
+
+        manager.loadAndEnableAll();
+
+        assertFailed(manager, "failing-load");
+        assertFailed(manager, "depends-on-failed");
+        assertFalse(dependentOnLoadCalled.get());
+        assertEquals(ModuleState.DISABLED, manager.find("pre-disabled").orElseThrow().state());
+
+        // Subscriptions registered in failed or skipped onLoad must have been cleaned up
+        eventBus.post(new TestEvent("ping"));
+        assertEquals(0, failedLoadEvents.get());
+        assertEquals(0, disabledLoadEvents.get());
+
+        // Cannot manually enable a module whose onLoad failed
+        ModuleManagerImpl finalManager = manager;
+        assertThrows(IllegalStateException.class, () -> finalManager.enable("failing-load"));
+    }
+
+    @Test
+    void closesOldScopedEventBusAndCreatesFreshScopeOnReEnable() {
+        var eventBus = new EventBusImpl();
+        var manager = createManager(eventBus);
+        AtomicReference<EventBus> capturedFirstScope = new AtomicReference<>();
+        AtomicInteger received = new AtomicInteger();
+
+        manager.registerBuiltin(
+                ModuleDescriptor.builder("scoped-mod", "Scoped", "1.0.0").build(),
+                new MailBoxModule() {
+                    @Override
+                    public void onEnable(ModuleContext context) {
+                        if (capturedFirstScope.get() == null) {
+                            capturedFirstScope.set(context.events());
+                        }
+                        context.events().subscribe(TestEvent.class, e -> received.incrementAndGet());
+                    }
+                });
+
+        manager.loadAndEnableAll();
+        assertTrue(manager.disable("scoped-mod"));
+
+        // Old scope rejects late registrations
+        assertThrows(IllegalStateException.class,
+                () -> capturedFirstScope.get().subscribe(TestEvent.class, e -> received.incrementAndGet()));
+
+        // Re-enabling gets a fresh scope and receives events cleanly
+        assertTrue(manager.enable("scoped-mod"));
+        eventBus.post(new TestEvent("after-reenable"));
+        assertEquals(1, received.get());
+
+        // Old scope is still closed
+        assertThrows(IllegalStateException.class,
+                () -> capturedFirstScope.get().subscribe(TestEvent.class, e -> received.incrementAndGet()));
+    }
+
+    @Test
+    void apiRegisterWaitsForMissingDependencyAndLoadsWhenDependencyArrives() {
+        var eventBus = new EventBusImpl();
+        var manager = createManager(eventBus);
+        manager.loadAndEnableAll();
+
+        List<String> events = new ArrayList<>();
+        ModuleContainer consumer = manager.register(
+                ModuleDescriptor.builder("api-consumer", "ApiConsumer", "1.0.0")
+                        .depends(List.of("api-provider")).build(),
+                recordingModule("api-consumer", events));
+
+        assertEquals(ModuleState.DISCOVERED, consumer.state());
+        assertTrue(events.isEmpty());
+
+        ModuleContainer provider = manager.register(
+                ModuleDescriptor.builder("api-provider", "ApiProvider", "1.0.0").build(),
+                recordingModule("api-provider", events));
+
+        assertEquals(ModuleState.ENABLED, provider.state());
+        assertEquals(ModuleState.ENABLED, consumer.state());
+        assertEquals(
+                List.of("load:api-provider", "enable:api-provider", "load:api-consumer", "enable:api-consumer"),
+                events);
+    }
+
+    @Test
+    void preventsReentrantDependentEnableDuringDisableAndHandlesReloadAndShutdownSafely() {
+        var eventBus = new EventBusImpl();
+        var manager = createManager(eventBus);
+        AtomicReference<Throwable> reentrantEnableError = new AtomicReference<>();
+        AtomicInteger bReloadCount = new AtomicInteger();
+
+        manager.registerBuiltin(
+                ModuleDescriptor.builder("mod-a", "A", "1.0.0").build(),
+                new MailBoxModule() {
+                    private ModuleContext ctx;
+
+                    @Override
+                    public void onEnable(ModuleContext context) {
+                        this.ctx = context;
+                    }
+
+                    @Override
+                    public void onReload() {
+                        // Disable independent mod-b during reloadAll
+                        ctx.modules().disable("mod-b");
+                    }
+
+                    @Override
+                    public void onDisable() {
+                        // Try to reentrantly enable mod-dep which depends on mod-a
+                        try {
+                            ctx.modules().enable("mod-dep");
+                        } catch (Throwable t) {
+                            reentrantEnableError.set(t);
+                        }
+                    }
+                });
+        manager.registerBuiltin(
+                ModuleDescriptor.builder("mod-b", "B", "1.0.0").build(),
+                new MailBoxModule() {
+                    @Override
+                    public void onReload() {
+                        bReloadCount.incrementAndGet();
+                    }
+                });
+        manager.registerBuiltin(
+                ModuleDescriptor.builder("mod-dep", "Dep", "1.0.0").depends(List.of("mod-a")).build(),
+                new MailBoxModule() {
+                });
+
+        manager.loadAndEnableAll();
+        // Disable mod-dep first so mod-a can be disabled
+        assertTrue(manager.disable("mod-dep"));
+
+        // reloadAll: mod-a disables mod-b; mod-b's onReload must NOT run
+        manager.reloadAll();
+        assertEquals(0, bReloadCount.get());
+        assertFalse(manager.isEnabled("mod-b"));
+
+        // Re-enable mod-b and test shutdown where mod-b's disable disables mod-a (no IOOBE)
+        assertTrue(manager.disable("mod-a"));
+        assertNotNull(reentrantEnableError.get());
+        assertFalse(manager.isEnabled("mod-dep"));
+    }
+
+    @Test
+    void shutdownHandlesMutatingDisableAndRejectsNewOperations() {
+        var eventBus = new EventBusImpl();
+        var manager = createManager(eventBus);
+
+        manager.registerBuiltin(
+                ModuleDescriptor.builder("first", "First", "1.0.0").build(),
+                new MailBoxModule() {
+                });
+        manager.registerBuiltin(
+                ModuleDescriptor.builder("second", "Second", "1.0.0").build(),
+                new MailBoxModule() {
+                    private ModuleContext ctx;
+
+                    @Override
+                    public void onEnable(ModuleContext context) {
+                        this.ctx = context;
+                    }
+
+                    @Override
+                    public void onDisable() {
+                        if (ctx.modules().isEnabled("first")) {
+                            ctx.modules().disable("first");
+                        }
+                    }
+                });
+
+        manager.loadAndEnableAll();
+        manager.shutdown();
+
+        assertFalse(manager.isEnabled("first"));
+        assertFalse(manager.isEnabled("second"));
+        assertThrows(IllegalStateException.class, () -> manager.enable("first"));
+        assertThrows(IllegalStateException.class, () -> manager.register(
+                ModuleDescriptor.builder("late", "Late", "1.0.0").build(),
+                new MailBoxModule() {
+                }));
+    }
+
+    @Test
+    void manualEnableFailureThrowsAndPreservesDisabledConfigAndAllowsRetry() {
+        var eventBus = new EventBusImpl();
+        var manager = createManager(eventBus);
+        AtomicBoolean shouldFail = new AtomicBoolean(true);
+
+        manager.registerBuiltin(
+                ModuleDescriptor.builder("flaky", "Flaky", "1.0.0").build(),
+                new MailBoxModule() {
+                    @Override
+                    public void onEnable(ModuleContext context) {
+                        if (shouldFail.get()) {
+                            throw new RuntimeException("temporary failure");
+                        }
+                    }
+                });
+
+        manager.loadAndEnableAll();
+        assertFailed(manager, "flaky");
+        // Mark disabled in config first
+        manager.disable("flaky");
+
+        // Manual enable fails -> throws IllegalStateException and keeps disabled in modules.yml
+        assertThrows(IllegalStateException.class, () -> manager.enable("flaky"));
+        var storeCheck = new ModuleConfigStore(tempDir.resolve("modules.yml"));
+        assertTrue(storeCheck.isDisabled("flaky"));
+
+        // Retry after resolving issue succeeds (onLoad succeeded earlier)
+        shouldFail.set(false);
+        assertTrue(manager.enable("flaky"));
+        assertTrue(manager.isEnabled("flaky"));
+        assertFalse(new ModuleConfigStore(tempDir.resolve("modules.yml")).isDisabled("flaky"));
+    }
+
+    @Test
+    void configStoreFailurePropagatesAndRetriesOnNextSameOperation() throws Exception {
+        // Place a directory where modules.yml would be so saving fails with IOException
+        Path blockingDir = tempDir.resolve("blocked-modules.yml");
+        Files.createDirectories(blockingDir);
+
+        var eventBus = new EventBusImpl();
+        MailBoxAPI mockApi = Mockito.mock(MailBoxAPI.class);
+        var manager = new ModuleManagerImpl(
+                tempDir.resolve("modules"),
+                blockingDir,
+                "paper",
+                () -> mockApi,
+                eventBus,
+                getClass().getClassLoader());
+
+        manager.registerBuiltin(
+                ModuleDescriptor.builder("persist-test", "PersistTest", "1.0.0").build(),
+                new MailBoxModule() {
+                });
+        manager.loadAndEnableAll();
+
+        // First disable fails to persist
+        assertThrows(IllegalStateException.class, () -> manager.disable("persist-test"));
+
+        // Recover path and retry the same disable call -> must persist now
+        Files.delete(blockingDir);
+        assertFalse(manager.disable("persist-test"));
+        assertTrue(new ModuleConfigStore(blockingDir).isDisabled("persist-test"));
+    }
+
+    @Test
+    void manifestParserRejectsBlankPlatformEntries() {
+        String blankPlatform = """
+                {
+                  "id": "bad-plat",
+                  "version": "1.0.0",
+                  "main": "example.Main",
+                  "platforms": [" "]
+                }
+                """;
+        assertThrows(IllegalArgumentException.class,
+                () -> ModuleManifestParser.parse(new StringReader(blankPlatform), true));
+
+        String emptyPlatforms = """
+                {
+                  "id": "all-plat",
+                  "version": "1.0.0",
+                  "main": "example.Main",
+                  "platforms": []
+                }
+                """;
+        ModuleDescriptor desc = ModuleManifestParser.parse(new StringReader(emptyPlatforms), true);
+        assertTrue(desc.supportsPlatform("paper"));
+        assertTrue(desc.supportsPlatform("fabric"));
     }
 
     private static void assertFailed(ModuleManagerImpl manager, String id) {
