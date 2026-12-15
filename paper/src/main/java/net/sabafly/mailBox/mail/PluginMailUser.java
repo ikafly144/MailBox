@@ -4,6 +4,7 @@ import net.kyori.adventure.key.Key;
 import net.kyori.adventure.key.KeyPattern;
 import net.sabafly.mailbox.api.model.MailUser;
 import net.sabafly.mailbox.api.model.PluginUser;
+import org.bukkit.Bukkit;
 import org.bukkit.plugin.Plugin;
 import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.NullMarked;
@@ -35,6 +36,17 @@ public final class PluginMailUser implements PluginUser {
             Plugin plugin,
             @Nullable String skinId) {
         return createPlugin(UUID.randomUUID(), name, plugin.namespace(), plugin, skinId);
+    }
+
+    @SuppressWarnings("PatternValidation")
+    public static PluginMailUser createPlugin(
+            String name,
+            String pluginId,
+            @Nullable String skinId) {
+        Objects.requireNonNull(pluginId, "pluginId");
+        String normalized = pluginId.toLowerCase(Locale.ROOT);
+        Plugin plugin = Bukkit.getServer() != null ? Bukkit.getPluginManager().getPlugin(pluginId) : null;
+        return createPlugin(UUID.randomUUID(), name, normalized, plugin, skinId);
     }
 
     private final UUID uuid;
@@ -77,6 +89,10 @@ public final class PluginMailUser implements PluginUser {
     }
 
     @Override
+    public String pluginId() {
+        return namespace;
+    }
+
     public @Nullable Plugin plugin() {
         return plugin;
     }

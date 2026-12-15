@@ -5,16 +5,16 @@ import net.sabafly.mailbox.api.attachment.Attachment;
 import net.sabafly.mailbox.api.attachment.AttachmentFactory;
 import net.sabafly.mailbox.api.attachment.CommandContent;
 import net.sabafly.mailbox.api.attachment.ItemContent;
+import net.sabafly.mailbox.api.attachment.MailItem;
 import net.sabafly.mailbox.api.attachment.MessageContent;
 import net.sabafly.mailbox.api.attachment.VaultValueContent;
-import org.bukkit.inventory.ItemStack;
 import org.jspecify.annotations.NullMarked;
 
 @NullMarked
 public class AttachmentFactoryImpl implements AttachmentFactory {
 
     @Override
-    public Attachment.Builder<ItemContent> item(ItemStack item) {
+    public Attachment.Builder<ItemContent> item(MailItem item) {
         return ItemAttachment.Builder.of(item);
     }
 

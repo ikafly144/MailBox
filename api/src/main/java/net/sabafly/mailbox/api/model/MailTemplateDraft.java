@@ -1,6 +1,5 @@
 package net.sabafly.mailbox.api.model;
 
-import com.google.common.base.Preconditions;
 import net.kyori.adventure.key.Key;
 import net.sabafly.mailbox.api.attachment.Attachment;
 import net.sabafly.mailbox.api.attachment.AttachmentType;
@@ -63,14 +62,15 @@ public record MailTemplateDraft(
     public MailTemplateDraft {
         Objects.requireNonNull(subject, "subject");
         Objects.requireNonNull(content, "content");
-        Preconditions.checkArgument(!subject.isBlank(), "subject must not be blank");
+        if (subject.isBlank()) {
+            throw new IllegalArgumentException("subject must not be blank");
+        }
         attachments = List.copyOf(Objects.requireNonNull(attachments, "attachments"));
-        Preconditions.checkArgument(Double.isFinite(codPrice) && codPrice >= 0.0,
-                "codPrice must be finite and >= 0: " + codPrice);
-        if (codPrice > 0.0) {
-            Preconditions.checkArgument(
-                    attachments.stream().noneMatch(a -> a.type() == AttachmentType.VAULT_VALUE),
-                    "COD mail template cannot contain Vault currency attachments");
+        if (!Double.isFinite(codPrice) || codPrice < 0.0) {
+            throw new IllegalArgumentException("codPrice must be finite and >= 0: " + codPrice);
+        }
+        if (codPrice > 0.0 && attachments.stream().anyMatch(a -> a.type() == AttachmentType.VAULT_VALUE)) {
+            throw new IllegalArgumentException("COD mail template cannot contain Vault currency attachments");
         }
         Objects.requireNonNull(metadata, "metadata");
         metadata.keys().forEach(MailMetadataKeys::requireNotReserved);

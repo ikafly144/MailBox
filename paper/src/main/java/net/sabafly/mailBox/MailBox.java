@@ -14,6 +14,7 @@ import net.sabafly.mailBox.notification.NotificationService;
 import net.sabafly.mailBox.notification.ToastNotifier;
 import net.sabafly.mailBox.schedule.ScheduleManager;
 import net.sabafly.mailBox.service.AsyncExecutor;
+import net.sabafly.mailBox.service.EventBusImpl;
 import net.sabafly.mailBox.service.MailBoxApiImpl;
 import net.sabafly.mailBox.service.MailServiceImpl;
 import net.sabafly.mailBox.service.PlayerMailStatsCache;
@@ -23,6 +24,7 @@ import net.sabafly.mailBox.ui.core.UiManager;
 import net.sabafly.mailBox.utils.EconomyUtils;
 import net.sabafly.mailBox.utils.ThreadUtils;
 import net.sabafly.mailbox.api.MailBoxAPI;
+import net.sabafly.mailbox.api.MailBoxProvider;
 import net.sabafly.mailbox.api.model.SystemUser;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
@@ -97,12 +99,14 @@ public final class MailBox extends JavaPlugin {
                 MailBox::messages,
                 this.toastNotifier::get);
 
+        var eventBus = new EventBusImpl();
         var userService = new UserServiceImpl(this.database, this.asyncExecutor);
         var mailService = new MailServiceImpl(
                 this.database,
                 this.asyncExecutor,
                 MailBox::config,
                 MailBox::isVaultEnabled,
+                eventBus,
                 this.statsCache::invalidateAndRefresh);
         var templateService = new TemplateServiceImpl(
                 this.database,
@@ -114,7 +118,8 @@ public final class MailBox extends JavaPlugin {
         this.uiManager = new UiManager(this, userService, mailService, templateService);
         this.uiManager.register();
 
-        this.api = new MailBoxApiImpl(userService, mailService, templateService, this.uiManager);
+        this.api = new MailBoxApiImpl(userService, mailService, templateService, this.uiManager, eventBus);
+        MailBoxProvider.register(this.api);
         getServer().getServicesManager().register(MailBoxAPI.class, this.api, this, ServicePriority.Normal);
 
         this.scheduleManager = new ScheduleManager(
@@ -157,6 +162,10 @@ public final class MailBox extends JavaPlugin {
         placeholderApiEnabled = false;
         if (statsCache != null) {
             statsCache.clear();
+        }
+        if (this.api != null) {
+            MailBoxProvider.unregister(this.api);
+            this.api = null;
         }
         if (getServer() != null) {
             getServer().getServicesManager().unregisterAll(this);

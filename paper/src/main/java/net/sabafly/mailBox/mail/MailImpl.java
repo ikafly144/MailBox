@@ -7,6 +7,7 @@ import net.sabafly.mailbox.api.model.Mail;
 import net.sabafly.mailbox.api.model.MailMetadata;
 import net.sabafly.mailbox.api.model.MailUser;
 import net.sabafly.mailbox.api.model.PlayerUser;
+import org.bukkit.Bukkit;
 import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
@@ -110,9 +111,13 @@ public class MailImpl implements Comparable<MailImpl>, Mail {
     }
 
     private static String applyPlaceholder(MailUser user, String text) {
-        return user instanceof PlayerUser playerUser
-                ? PlaceholderUtils.setPlaceholder(playerUser.player(), text)
-                : text;
+        if (user instanceof PlayerMailUser playerMailUser) {
+            return PlaceholderUtils.setPlaceholder(playerMailUser.player(), text);
+        }
+        if (user instanceof PlayerUser playerUser && Bukkit.getServer() != null) {
+            return PlaceholderUtils.setPlaceholder(Bukkit.getOfflinePlayer(playerUser.id()), text);
+        }
+        return text;
     }
 
     public MailImpl(

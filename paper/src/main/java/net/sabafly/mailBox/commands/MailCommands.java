@@ -38,6 +38,7 @@ import net.sabafly.mailBox.utils.ThreadUtils;
 import org.bukkit.command.CommandSender;
 import java.time.LocalDateTime;
 import net.sabafly.mailbox.api.attachment.Attachment;
+import net.sabafly.mailbox.api.paper.PaperMailItems;
 import net.sabafly.mailbox.api.attachment.AttachmentType;
 import net.sabafly.mailbox.api.model.MailUser;
 import org.bukkit.entity.Player;
@@ -541,7 +542,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                                                                         Integer.class);
                                                                                                         item.setAmount(amount);
                                                                                                         return factory.item(
-                                                                                                                        item);
+                                                                                                                        PaperMailItems.fromItemStack(item));
                                                                                                 }))))
                                 .then(Commands.literal("command")
                                                 .requires(context -> context.getSender()
@@ -614,7 +615,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                         var item = context.getArgument("icon_item",
                                                                                         ItemStack.class);
                                                                         var builder = attachmentGetter.apply(context);
-                                                                        builder.icon(item);
+                                                                        builder.icon(PaperMailItems.fromItemStack(item));
                                                                         return builder;
                                                                 }))
                                 .executes(attachmentExpires(node, attachmentGetter).build().getCommand()));

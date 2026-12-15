@@ -12,8 +12,10 @@ import net.sabafly.mailbox.api.attachment.AttachmentType;
 import net.sabafly.mailbox.api.attachment.CommandContent;
 import net.sabafly.mailbox.api.attachment.ItemContent;
 import net.sabafly.mailbox.api.attachment.MailAttachment;
+import net.sabafly.mailbox.api.attachment.MailItem;
 import net.sabafly.mailbox.api.attachment.MessageContent;
 import net.sabafly.mailbox.api.attachment.VaultValueContent;
+import net.sabafly.mailbox.api.paper.PaperMailItems;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.BundleMeta;
@@ -138,33 +140,34 @@ public interface IAttachment<T extends IAttachment<T, C>, C extends AttachmentCo
         if (attachment instanceof IAttachment<?, ?> internal) {
             return internal.create();
         }
+        ItemStack iconStack = PaperMailItems.toItemStack(attachment.icon());
         return switch (attachment.content()) {
             case ItemContent itemContent -> new ItemAttachment(
                     UUID.randomUUID(),
                     attachment.name(),
                     false,
-                    attachment.icon(),
+                    iconStack,
                     LocalDateTime.now(),
                     attachment.expireDuration(),
-                    itemContent.value());
+                    PaperMailItems.toItemStack(itemContent.value()));
             case CommandContent commandContent -> new CommandAttachment(
                     attachment.name(),
                     false,
-                    attachment.icon(),
+                    iconStack,
                     LocalDateTime.now(),
                     attachment.expireDuration(),
                     commandContent.value());
             case MessageContent messageContent -> new MessageAttachment(
                     attachment.name(),
                     false,
-                    attachment.icon(),
+                    iconStack,
                     LocalDateTime.now(),
                     attachment.expireDuration(),
                     messageContent.value());
             case VaultValueContent vaultContent -> new VaultValueAttachment(
                     attachment.name(),
                     false,
-                    attachment.icon(),
+                    iconStack,
                     LocalDateTime.now(),
                     attachment.expireDuration(),
                     vaultContent.amount());
@@ -175,33 +178,34 @@ public interface IAttachment<T extends IAttachment<T, C>, C extends AttachmentCo
         if (attachment instanceof IAttachment<?, ?> internal) {
             return internal.createTemplateCopy();
         }
+        ItemStack iconStack = PaperMailItems.toItemStack(attachment.icon());
         return switch (attachment.content()) {
             case ItemContent itemContent -> new ItemAttachment(
                     UUID.randomUUID(),
                     attachment.name(),
                     false,
-                    attachment.icon(),
+                    iconStack,
                     null,
                     attachment.expireDuration(),
-                    itemContent.value());
+                    PaperMailItems.toItemStack(itemContent.value()));
             case CommandContent commandContent -> new CommandAttachment(
                     attachment.name(),
                     false,
-                    attachment.icon(),
+                    iconStack,
                     null,
                     attachment.expireDuration(),
                     commandContent.value());
             case MessageContent messageContent -> new MessageAttachment(
                     attachment.name(),
                     false,
-                    attachment.icon(),
+                    iconStack,
                     null,
                     attachment.expireDuration(),
                     messageContent.value());
             case VaultValueContent vaultContent -> new VaultValueAttachment(
                     attachment.name(),
                     false,
-                    attachment.icon(),
+                    iconStack,
                     null,
                     attachment.expireDuration(),
                     vaultContent.amount());
@@ -237,8 +241,8 @@ public interface IAttachment<T extends IAttachment<T, C>, C extends AttachmentCo
     }
 
     @Override
-    default ItemStack icon() {
-        return getPreviewItem().clone();
+    default MailItem icon() {
+        return PaperMailItems.fromItemStack(getPreviewItem());
     }
 
     @Override

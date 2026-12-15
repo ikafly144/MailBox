@@ -44,6 +44,8 @@ import net.sabafly.mailbox.api.event.MailCodPayEvent;
 import net.sabafly.mailbox.api.event.MailCodRejectEvent;
 import net.sabafly.mailbox.api.event.MailDeleteEvent;
 import net.sabafly.mailbox.api.event.MailMetadataUpdateEvent;
+import net.sabafly.mailbox.api.event.EventBus;
+import net.sabafly.mailbox.api.event.MailBoxEvent;
 import net.sabafly.mailbox.api.event.MailReadEvent;
 import net.sabafly.mailbox.api.event.MailSendEvent;
 import net.sabafly.mailbox.api.exception.MailException;
@@ -65,11 +67,10 @@ import net.sabafly.mailbox.api.query.Page;
 import net.sabafly.mailbox.api.query.ReadFilter;
 import net.sabafly.mailbox.api.service.MailService;
 import org.bukkit.Bukkit;
+import org.bukkit.OfflinePlayer;
 import org.bukkit.World;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
-import org.bukkit.event.Cancellable;
-import org.bukkit.event.Event;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -135,7 +136,7 @@ public class MailServiceImpl implements MailService {
   private final AsyncExecutor executor;
   private final Supplier<Config> configSupplier;
   private final BooleanSupplier vaultEnabledSupplier;
-  private final Consumer<Event> eventDispatcher;
+  private final Consumer<MailBoxEvent> eventDispatcher;
   private final BiConsumer<Player, Runnable> playerSyncRunner;
   private final Supplier<Messages> messagesSupplier;
   private final EconomyOperations economyOperations;
@@ -158,17 +159,13 @@ public class MailServiceImpl implements MailService {
   public MailServiceImpl(Database database, AsyncExecutor executor,
       Supplier<Config> configSupplier,
       BooleanSupplier vaultEnabledSupplier) {
-    this(database, executor, configSupplier, vaultEnabledSupplier, event -> {
-      if (Bukkit.getServer() != null) {
-        Bukkit.getPluginManager().callEvent(event);
-      }
-    }, ThreadUtils::runSync);
+    this(database, executor, configSupplier, vaultEnabledSupplier, _ -> {}, ThreadUtils::runSync);
   }
 
   public MailServiceImpl(Database database, AsyncExecutor executor,
       Supplier<Config> configSupplier,
       BooleanSupplier vaultEnabledSupplier,
-      Consumer<Event> eventDispatcher,
+      Consumer<MailBoxEvent> eventDispatcher,
       BiConsumer<Player, Runnable> playerSyncRunner) {
     this(database, executor, configSupplier, vaultEnabledSupplier,
         eventDispatcher, playerSyncRunner,
@@ -181,7 +178,7 @@ public class MailServiceImpl implements MailService {
   public MailServiceImpl(Database database, AsyncExecutor executor,
       Supplier<Config> configSupplier,
       BooleanSupplier vaultEnabledSupplier,
-      Consumer<Event> eventDispatcher,
+      Consumer<MailBoxEvent> eventDispatcher,
       BiConsumer<Player, Runnable> playerSyncRunner,
       Supplier<Messages> messagesSupplier,
       EconomyOperations economyOperations,
@@ -194,7 +191,7 @@ public class MailServiceImpl implements MailService {
   public MailServiceImpl(Database database, AsyncExecutor executor,
       Supplier<Config> configSupplier,
       BooleanSupplier vaultEnabledSupplier,
-      Consumer<Event> eventDispatcher,
+      Consumer<MailBoxEvent> eventDispatcher,
       BiConsumer<Player, Runnable> playerSyncRunner,
       Supplier<Messages> messagesSupplier,
       EconomyOperations economyOperations,
@@ -216,12 +213,10 @@ public class MailServiceImpl implements MailService {
   public MailServiceImpl(Database database, AsyncExecutor executor,
       Supplier<Config> configSupplier,
       BooleanSupplier vaultEnabledSupplier,
+      EventBus eventBus,
       Consumer<UUID> statsInvalidator) {
-    this(database, executor, configSupplier, vaultEnabledSupplier, event -> {
-      if (Bukkit.getServer() != null) {
-        Bukkit.getPluginManager().callEvent(event);
-      }
-    }, ThreadUtils::runSync,
+    this(database, executor, configSupplier, vaultEnabledSupplier,
+        Objects.requireNonNull(eventBus, "eventBus")::post, ThreadUtils::runSync,
         () -> net.sabafly.mailBox.MailBox.tryMessages().orElseGet(Messages::new),
         EconomyOperations.vaultDefault(),
         PayoutAttachmentFactory.vaultDefault(),
@@ -279,8 +274,13 @@ public class MailServiceImpl implements MailService {
       String subject = draft.subject();
       String content = draft.content();
       if (draft.parsePlaceholders() && receiver instanceof PlayerUser playerUser) {
-        subject = PlaceholderUtils.setPlaceholder(playerUser.player(), subject);
-        content = PlaceholderUtils.setPlaceholder(playerUser.player(), content);
+        OfflinePlayer offlinePlayer = playerUser instanceof PlayerMailUser pmu
+            ? pmu.player()
+            : (Bukkit.getServer() != null ? Bukkit.getOfflinePlayer(playerUser.id()) : null);
+        if (offlinePlayer != null) {
+          subject = PlaceholderUtils.setPlaceholder(offlinePlayer, subject);
+          content = PlaceholderUtils.setPlaceholder(offlinePlayer, content);
+        }
       }
 
       List<IAttachment<?, ?>> internalAttachments = draft.attachments()
@@ -498,7 +498,7 @@ public class MailServiceImpl implements MailService {
     }
     for (IAttachment<?, ?> attachment : consumed) {
       if (attachment instanceof ItemAttachment itemAttachment) {
-        sender.give(itemAttachment.content().value());
+        sender.give(itemAttachment.itemStack().clone());
       } else if (attachment instanceof VaultValueAttachment vaultAttachment &&
           vaultEnabledSupplier.getAsBoolean()) {
         economyOperations.deposit(sender, vaultAttachment.content().amount());
@@ -587,7 +587,23 @@ public class MailServiceImpl implements MailService {
     });
   }
 
+  private static @Nullable Player findOnlinePlayer(UUID playerId) {
+    return Bukkit.getServer() != null ? Bukkit.getPlayer(playerId) : null;
+  }
+
   @Override
+  public CompletableFuture<Boolean> claimAttachment(UUID playerId, UUID mailId,
+      UUID attachmentId) {
+    Objects.requireNonNull(playerId, "playerId");
+    Objects.requireNonNull(mailId, "mailId");
+    Objects.requireNonNull(attachmentId, "attachmentId");
+    Player player = findOnlinePlayer(playerId);
+    if (player == null) {
+      return CompletableFuture.failedFuture(MailException.userNotFound("Online player " + playerId));
+    }
+    return claimAttachment(player, mailId, attachmentId);
+  }
+
   public CompletableFuture<Boolean> claimAttachment(Player player, UUID mailId,
       UUID attachmentId) {
     Objects.requireNonNull(player, "player");
@@ -623,7 +639,7 @@ public class MailServiceImpl implements MailService {
           playerSyncRunner.accept(player, () -> {
             try {
               AttachmentClaimEvent event = new AttachmentClaimEvent(
-                  player, pair.mail(), pair.attachment());
+                  player.getUniqueId(), pair.mail(), pair.attachment());
               eventDispatcher.accept(event);
               if (event.isCancelled()) {
                 syncResult.complete(false);
@@ -650,6 +666,16 @@ public class MailServiceImpl implements MailService {
   }
 
   @Override
+  public CompletableFuture<BulkClaimResult> claimAllAttachments(UUID playerId, Collection<UUID> mailIds) {
+    Objects.requireNonNull(playerId, "playerId");
+    Objects.requireNonNull(mailIds, "mailIds");
+    Player player = findOnlinePlayer(playerId);
+    if (player == null) {
+      return CompletableFuture.failedFuture(MailException.userNotFound("Online player " + playerId));
+    }
+    return claimAllAttachments(player, mailIds);
+  }
+
   public CompletableFuture<BulkClaimResult> claimAllAttachments(Player player, Collection<UUID> mailIds) {
     Objects.requireNonNull(player, "player");
     Objects.requireNonNull(mailIds, "mailIds");
@@ -700,9 +726,9 @@ public class MailServiceImpl implements MailService {
 
               for (MailAttachmentPair pair : prepared.claimable()) {
                 AttachmentClaimEvent event = new AttachmentClaimEvent(
-                    player, pair.mail(), pair.attachment());
+                    player.getUniqueId(), pair.mail(), pair.attachment());
                 eventDispatcher.accept(event);
-                if (((Cancellable) event).isCancelled()) {
+                if (event.isCancelled()) {
                   skipped++;
                   continue;
                 }
@@ -801,6 +827,16 @@ public class MailServiceImpl implements MailService {
   }
 
   @Override
+  public CompletableFuture<Mail> payCod(UUID payerId, UUID mailId) {
+    Objects.requireNonNull(payerId, "payerId");
+    Objects.requireNonNull(mailId, "mailId");
+    Player payer = findOnlinePlayer(payerId);
+    if (payer == null) {
+      return CompletableFuture.failedFuture(MailException.userNotFound("Online player " + payerId));
+    }
+    return payCod(payer, mailId);
+  }
+
   public CompletableFuture<Mail> payCod(Player payer, UUID mailId) {
     Objects.requireNonNull(payer, "payer");
     Objects.requireNonNull(mailId, "mailId");
@@ -841,7 +877,7 @@ public class MailServiceImpl implements MailService {
           CompletableFuture<Void> withdrawFuture = new CompletableFuture<>();
           playerSyncRunner.accept(payer, () -> {
             try {
-              MailCodPayEvent event = new MailCodPayEvent(payer, prepared.mail(), prepared.price(),
+              MailCodPayEvent event = new MailCodPayEvent(payer.getUniqueId(), prepared.mail(), prepared.price(),
                   prepared.tax(), prepared.netAmount());
               eventDispatcher.accept(event);
               if (event.isCancelled()) {
@@ -902,6 +938,16 @@ public class MailServiceImpl implements MailService {
   }
 
   @Override
+  public CompletableFuture<Mail> rejectCod(UUID receiverId, UUID mailId) {
+    Objects.requireNonNull(receiverId, "receiverId");
+    Objects.requireNonNull(mailId, "mailId");
+    Player receiver = findOnlinePlayer(receiverId);
+    if (receiver == null) {
+      return CompletableFuture.failedFuture(MailException.userNotFound("Online player " + receiverId));
+    }
+    return rejectCod(receiver, mailId);
+  }
+
   public CompletableFuture<Mail> rejectCod(Player receiver, UUID mailId) {
     Objects.requireNonNull(receiver, "receiver");
     Objects.requireNonNull(mailId, "mailId");
@@ -924,7 +970,7 @@ public class MailServiceImpl implements MailService {
           CompletableFuture<Void> eventFuture = new CompletableFuture<>();
           playerSyncRunner.accept(receiver, () -> {
             try {
-              MailCodRejectEvent event = new MailCodRejectEvent(receiver, mail);
+              MailCodRejectEvent event = new MailCodRejectEvent(receiver.getUniqueId(), mail);
               eventDispatcher.accept(event);
               if (event.isCancelled()) {
                 eventFuture.completeExceptionally(MailException.cancelled(

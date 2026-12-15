@@ -4,12 +4,14 @@ plugins {
 }
 
 dependencies {
-    compileOnly(libs.paper.api)
+    compileOnlyApi(libs.adventure.api)
+    compileOnlyApi(libs.adventure.nbt)
     api(libs.jspecify)
 
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)
-    testImplementation(libs.paper.api)
+    testImplementation(libs.adventure.api)
+    testImplementation(libs.adventure.nbt)
     testImplementation(libs.mockito.core)
 }

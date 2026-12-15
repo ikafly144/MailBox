@@ -6,6 +6,8 @@ import net.sabafly.mailBox.mail.IAttachment;
 import net.sabafly.mailbox.api.attachment.Attachment;
 import net.sabafly.mailbox.api.attachment.AttachmentContent;
 import net.sabafly.mailbox.api.attachment.AttachmentType;
+import net.sabafly.mailbox.api.attachment.MailItem;
+import net.sabafly.mailbox.api.paper.PaperMailItems;
 import org.bukkit.inventory.ItemStack;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
@@ -156,13 +158,11 @@ public abstract class BaseAttachment<T extends BaseAttachment<T, C>, C extends A
         protected String name;
         protected ItemStack icon;
         protected @Nullable Duration expireDuration;
-        protected final C content;
 
-        protected BaseBuilder(String name, ItemStack icon, @Nullable Duration expireDuration, C content) {
+        protected BaseBuilder(String name, ItemStack icon, @Nullable Duration expireDuration) {
             this.name = Objects.requireNonNull(name, "name");
             this.icon = Objects.requireNonNull(icon, "icon");
             this.expireDuration = expireDuration;
-            this.content = Objects.requireNonNull(content, "content");
         }
 
         @Override
@@ -172,6 +172,11 @@ public abstract class BaseAttachment<T extends BaseAttachment<T, C>, C extends A
         }
 
         @Override
+        public Attachment.Builder<C> icon(MailItem icon) {
+            this.icon = PaperMailItems.toItemStack(Objects.requireNonNull(icon, "icon"));
+            return this;
+        }
+
         public Attachment.Builder<C> icon(ItemStack icon) {
             this.icon = Objects.requireNonNull(icon, "icon").clone();
             return this;

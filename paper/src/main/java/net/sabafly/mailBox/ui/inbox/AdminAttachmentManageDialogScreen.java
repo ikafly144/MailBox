@@ -18,7 +18,9 @@ import net.sabafly.mailBox.ui.dialog.ConfirmDialogScreen;
 import net.sabafly.mailBox.ui.dialog.DialogBuilderHelper;
 import net.sabafly.mailBox.ui.dialog.DialogScreen;
 import net.sabafly.mailBox.utils.ThreadUtils;
+import net.sabafly.mailBox.mail.IAttachment;
 import net.sabafly.mailbox.api.attachment.MailAttachment;
+import net.sabafly.mailbox.api.paper.PaperMailItems;
 import net.sabafly.mailbox.api.exception.MailException;
 import net.sabafly.mailbox.api.model.Mail;
 import net.sabafly.mailbox.api.model.MailUser;
@@ -115,7 +117,7 @@ public class AdminAttachmentManageDialogScreen extends DialogScreen {
                     .append(UiComponents.copyableId(attachment.id(), msg))
                     .append(Component.newline())
                     .append(Component.join(JoinConfiguration.spaces(), inlineBadges));
-            body.add(DialogBody.item(attachment.icon())
+            body.add(DialogBody.item(attachment instanceof IAttachment<?, ?> internal ? internal.getPreviewItem() : PaperMailItems.toItemStack(attachment.icon()))
                     .description(DialogBody.plainMessage(desc, ITEM_DESC_WIDTH))
                     .showDecorations(true)
                     .showTooltip(true)

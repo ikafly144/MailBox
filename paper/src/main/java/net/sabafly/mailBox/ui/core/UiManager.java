@@ -3,16 +3,17 @@ package net.sabafly.mailBox.ui.core;
 import net.kyori.adventure.text.Component;
 import net.sabafly.mailBox.MailBox;
 import net.sabafly.mailBox.service.MailServiceImpl;
+import net.sabafly.mailBox.service.TemplateServiceImpl;
 import net.sabafly.mailBox.ui.compose.ComposeDialogScreen;
 import net.sabafly.mailBox.ui.dialog.NoticeDialogScreen;
 import net.sabafly.mailBox.ui.inbox.InboxDialogScreen;
 import net.sabafly.mailBox.ui.inventory.InventoryScreen;
-import net.sabafly.mailBox.service.TemplateServiceImpl;
 import net.sabafly.mailBox.ui.template.TemplateListDialogScreen;
 import net.sabafly.mailbox.api.exception.MailException;
 import net.sabafly.mailbox.api.model.MailUser;
 import net.sabafly.mailbox.api.service.MailBoxUI;
 import net.sabafly.mailbox.api.service.UserService;
+import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
@@ -58,8 +59,38 @@ public final class UiManager implements Listener, MailBoxUI {
     }
 
     @Override
+    public void openInbox(UUID viewerId) {
+        Objects.requireNonNull(viewerId, "viewerId");
+        Player viewer = Bukkit.getServer() != null ? Bukkit.getPlayer(viewerId) : null;
+        if (viewer == null) {
+            return;
+        }
+        openInbox(viewer);
+    }
+
+    @Override
+    public void openInbox(UUID viewerId, MailUser owner) {
+        Objects.requireNonNull(viewerId, "viewerId");
+        Objects.requireNonNull(owner, "owner");
+        Player viewer = Bukkit.getServer() != null ? Bukkit.getPlayer(viewerId) : null;
+        if (viewer == null) {
+            return;
+        }
+        openInbox(viewer, owner);
+    }
+
+    @Override
+    public void openCompose(UUID viewerId, @Nullable MailUser recipient) {
+        Objects.requireNonNull(viewerId, "viewerId");
+        Player viewer = Bukkit.getServer() != null ? Bukkit.getPlayer(viewerId) : null;
+        if (viewer == null) {
+            return;
+        }
+        openCompose(viewer, recipient);
+    }
+
     public void openInbox(Player viewer) {
-        userService.getOrCreatePlayer(viewer)
+        userService.getOrCreatePlayer(viewer.getUniqueId(), viewer.getName())
                 .thenAccept(owner -> openInbox(viewer, owner))
                 .exceptionally(throwable -> {
                     MailBox.logger().error("Failed to open inbox for {}", viewer.getName(), throwable);
@@ -67,13 +98,11 @@ public final class UiManager implements Listener, MailBoxUI {
                 });
     }
 
-    @Override
     public void openInbox(Player viewer, MailUser owner) {
         ScreenNavigator nav = navigator(viewer);
         nav.openRoot(new InboxDialogScreen(viewer, nav, owner, mailService));
     }
 
-    @Override
     public void openCompose(Player viewer, @Nullable MailUser recipient) {
         ScreenNavigator nav = navigator(viewer);
         String recipientAddress = recipient != null ? recipient.key().asMinimalString() : "";

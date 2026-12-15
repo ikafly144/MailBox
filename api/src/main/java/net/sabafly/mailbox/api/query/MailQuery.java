@@ -1,6 +1,5 @@
 package net.sabafly.mailbox.api.query;
 
-import com.google.common.base.Preconditions;
 import net.kyori.adventure.key.Key;
 import org.jspecify.annotations.Nullable;
 
@@ -52,8 +51,12 @@ public record MailQuery(
         Objects.requireNonNull(sort, "sort");
         Objects.requireNonNull(codFilter, "codFilter");
         metadataFilters = List.copyOf(Objects.requireNonNull(metadataFilters, "metadataFilters"));
-        Preconditions.checkArgument(page >= 1, "page must be >= 1: " + page);
-        Preconditions.checkArgument(pageSize >= 1, "pageSize must be >= 1: " + pageSize);
+        if (page < 1) {
+            throw new IllegalArgumentException("page must be >= 1: " + page);
+        }
+        if (pageSize < 1) {
+            throw new IllegalArgumentException("pageSize must be >= 1: " + pageSize);
+        }
         if (searchText != null) {
             searchText = searchText.trim();
             if (searchText.isEmpty()) {

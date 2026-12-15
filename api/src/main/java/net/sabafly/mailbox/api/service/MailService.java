@@ -12,7 +12,6 @@ import net.sabafly.mailbox.api.query.MailSort;
 import net.sabafly.mailbox.api.query.MetadataFilter;
 import net.sabafly.mailbox.api.query.Page;
 import net.sabafly.mailbox.api.query.ReadFilter;
-import org.bukkit.entity.Player;
 import org.jspecify.annotations.Nullable;
 
 import java.util.Collection;
@@ -40,17 +39,17 @@ public interface MailService {
 
     CompletableFuture<BulkOperationResult> markReadBulk(Collection<UUID> mailIds, boolean read);
 
-    CompletableFuture<Boolean> claimAttachment(Player player, UUID mailId, UUID attachmentId);
+    CompletableFuture<Boolean> claimAttachment(UUID playerId, UUID mailId, UUID attachmentId);
 
-    CompletableFuture<BulkClaimResult> claimAllAttachments(Player player, Collection<UUID> mailIds);
+    CompletableFuture<BulkClaimResult> claimAllAttachments(UUID playerId, Collection<UUID> mailIds);
 
     CompletableFuture<Boolean> delete(UUID mailId, boolean force);
 
     CompletableFuture<BulkOperationResult> deleteBulk(Collection<UUID> mailIds, boolean skipWithUnclaimedAttachments);
 
-    CompletableFuture<Mail> payCod(Player payer, UUID mailId);
+    CompletableFuture<Mail> payCod(UUID payerId, UUID mailId);
 
-    CompletableFuture<Mail> rejectCod(Player receiver, UUID mailId);
+    CompletableFuture<Mail> rejectCod(UUID receiverId, UUID mailId);
 
     CompletableFuture<Mail> setMetadata(UUID mailId, Key key, String value);
 

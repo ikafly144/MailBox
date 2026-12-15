@@ -10,7 +10,6 @@ import net.sabafly.mailbox.api.model.MailTemplate;
 import net.sabafly.mailbox.api.model.MailTemplateDraft;
 import net.sabafly.mailbox.api.model.MailUser;
 import net.sabafly.mailbox.api.model.SystemUser;
-import org.bukkit.NamespacedKey;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
@@ -29,18 +28,18 @@ import static org.junit.jupiter.api.Assertions.*;
 class MailMetadataTest {
 
     @Test
-    void typedGettersPuttersAndNamespacedKeyInteropWork() {
+    void typedGettersPuttersAndKeyInteropWork() {
         Key strKey = Key.key("auctionhouse", "listing_id");
         Key intKey = Key.key("auctionhouse", "quantity");
         Key longKey = Key.key("auctionhouse", "timestamp");
         Key doubleKey = Key.key("auctionhouse", "unit_price");
         Key boolKey = Key.key("auctionhouse", "verified");
         Key uuidKey = Key.key("otherplugin", "seller_id");
-        NamespacedKey bukkitLookup = new NamespacedKey("auctionhouse", "listing_id");
+        Key keyLookup = Key.key("auctionhouse", "listing_id");
         UUID sampleUuid = UUID.randomUUID();
 
         MailMetadata meta = MailMetadata.builder()
-                .put(bukkitLookup, "AUC-42")
+                .put(keyLookup, "AUC-42")
                 .put(intKey, 64)
                 .put(longKey, 1_700_000_000_000L)
                 .put(doubleKey, 12.5)
@@ -52,9 +51,9 @@ class MailMetadataTest {
         assertFalse(meta.isEmpty());
         assertEquals(7, meta.size());
         assertTrue(meta.containsKey(strKey));
-        assertTrue(meta.containsKey(bukkitLookup));
+        assertTrue(meta.containsKey(keyLookup));
         assertEquals(Optional.of("AUC-42"), meta.getString(strKey));
-        assertEquals(Optional.of("AUC-42"), meta.getString(bukkitLookup));
+        assertEquals(Optional.of("AUC-42"), meta.getString(keyLookup));
         assertEquals(OptionalInt.of(64), meta.getInt(intKey));
         assertEquals(OptionalLong.of(1_700_000_000_000L), meta.getLong(longKey));
         assertEquals(OptionalDouble.of(12.5), meta.getDouble(doubleKey));

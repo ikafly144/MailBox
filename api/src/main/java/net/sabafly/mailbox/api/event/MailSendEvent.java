@@ -2,19 +2,13 @@ package net.sabafly.mailbox.api.event;
 
 import net.sabafly.mailbox.api.model.MailDraft;
 import net.sabafly.mailbox.api.model.MailMetadata;
-import org.bukkit.Bukkit;
-import org.bukkit.event.Cancellable;
-import org.bukkit.event.Event;
-import org.bukkit.event.HandlerList;
 
 import java.util.Objects;
 
 /**
  * Fired before a mail is persisted and delivered to a recipient.
  */
-public class MailSendEvent extends Event implements Cancellable {
-
-    private static final HandlerList HANDLERS = new HandlerList();
+public class MailSendEvent implements CancellableEvent {
 
     private final MailDraft draft;
     private final MailMetadata metadata;
@@ -25,7 +19,6 @@ public class MailSendEvent extends Event implements Cancellable {
     }
 
     public MailSendEvent(MailDraft draft, MailMetadata metadata) {
-        super(Bukkit.getServer() != null && !Bukkit.isPrimaryThread());
         this.draft = Objects.requireNonNull(draft, "draft");
         this.metadata = Objects.requireNonNull(metadata, "metadata");
     }
@@ -50,14 +43,5 @@ public class MailSendEvent extends Event implements Cancellable {
     @Override
     public void setCancelled(boolean cancel) {
         this.cancelled = cancel;
-    }
-
-    @Override
-    public HandlerList getHandlers() {
-        return HANDLERS;
-    }
-
-    public static HandlerList getHandlerList() {
-        return HANDLERS;
     }
 }

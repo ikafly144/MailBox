@@ -25,5 +25,7 @@ rootProject.name = "MailBox"
 
 include("mailbox-api")
 project(":mailbox-api").projectDir = file("api")
+include("mailbox-api-paper")
+project(":mailbox-api-paper").projectDir = file("api-paper")
 include("mailbox-paper")
 project(":mailbox-paper").projectDir = file("paper")

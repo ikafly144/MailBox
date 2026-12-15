@@ -5,6 +5,8 @@ import net.sabafly.mailBox.database.ItemCodec;
 import net.sabafly.mailbox.api.attachment.Attachment;
 import net.sabafly.mailbox.api.attachment.AttachmentType;
 import net.sabafly.mailbox.api.attachment.ItemContent;
+import net.sabafly.mailbox.api.attachment.MailItem;
+import net.sabafly.mailbox.api.paper.PaperMailItems;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 import org.jspecify.annotations.NullMarked;
@@ -12,6 +14,7 @@ import org.jspecify.annotations.Nullable;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.Objects;
 import java.util.UUID;
 
 import static net.kyori.adventure.text.minimessage.MiniMessage.miniMessage;
@@ -19,7 +22,8 @@ import static net.kyori.adventure.text.minimessage.MiniMessage.miniMessage;
 @NullMarked
 public class ItemAttachment extends BaseAttachment<ItemAttachment, ItemContent> {
 
-    private final ItemContent itemContent;
+    private final ItemStack itemStack;
+    private @Nullable ItemContent itemContent;
 
     public ItemAttachment(
             ItemStack item,
@@ -66,7 +70,7 @@ public class ItemAttachment extends BaseAttachment<ItemAttachment, ItemContent> 
             ItemStack item
     ) {
         super(id, name, AttachmentType.ITEM, received, previewItem, receivedTime, expireDuration);
-        this.itemContent = new ItemContent(item);
+        this.itemStack = Objects.requireNonNull(item, "item");
     }
 
     private static Component getEffectiveName(ItemStack itemStack) {
@@ -74,39 +78,40 @@ public class ItemAttachment extends BaseAttachment<ItemAttachment, ItemContent> 
                 .append(itemStack.getAmount() > 1 ? Component.text(" ×" + itemStack.getAmount()) : Component.empty());
     }
 
-    @Override
-    public Component format() {
-        return format(content())
-                .append(Component.text(": "))
-                .append(getName());
+    public ItemStack itemStack() {
+        return itemStack;
     }
 
-    private static Component format(ItemContent content) {
+    @Override
+    public Component format() {
         return Component.text("ITEM[")
-                .append(content.value().effectiveName())
-                .append(Component.text("]"));
+                .append(itemStack.effectiveName())
+                .append(Component.text("]: "))
+                .append(getName());
     }
 
     @Override
     public ItemContent content() {
+        if (itemContent == null) {
+            itemContent = new ItemContent(PaperMailItems.fromItemStack(itemStack));
+        }
         return itemContent;
     }
 
     @Override
     public void apply(Player player) {
-        player.give(content().value());
+        player.give(itemStack.clone());
     }
 
     @Override
     public boolean checkRequirement(Player player) {
-        ItemStack required = content().value();
         return player.getInventory()
-                .all(required.getType())
+                .all(itemStack.getType())
                 .values()
                 .stream()
-                .filter(required::isSimilar)
+                .filter(itemStack::isSimilar)
                 .mapToInt(ItemStack::getAmount)
-                .sum() >= required.getAmount();
+                .sum() >= itemStack.getAmount();
     }
 
     @Override
@@ -114,7 +119,7 @@ public class ItemAttachment extends BaseAttachment<ItemAttachment, ItemContent> 
         if (!checkRequirement(player)) {
             return false;
         }
-        player.getInventory().removeItem(content().value());
+        player.getInventory().removeItem(itemStack.clone());
         return true;
     }
 
@@ -125,7 +130,7 @@ public class ItemAttachment extends BaseAttachment<ItemAttachment, ItemContent> 
 
     @Override
     public byte[] serialize(ItemCodec codec) {
-        return codec.serialize(content().value());
+        return codec.serialize(itemStack);
     }
 
     public static ItemAttachment deserialize(
@@ -151,7 +156,7 @@ public class ItemAttachment extends BaseAttachment<ItemAttachment, ItemContent> 
                 getPreviewItem().clone(),
                 LocalDateTime.now(),
                 defaultExpiration(expireDuration()),
-                content().value()
+                itemStack.clone()
         );
     }
 
@@ -164,23 +169,31 @@ public class ItemAttachment extends BaseAttachment<ItemAttachment, ItemContent> 
                 getPreviewItem().clone(),
                 null,
                 expireDuration(),
-                content().value()
+                itemStack.clone()
         );
     }
 
     public static final class Builder extends BaseBuilder<ItemContent> {
 
+        private final ItemStack item;
+
+        public static Builder of(MailItem item) {
+            return of(PaperMailItems.toItemStack(Objects.requireNonNull(item, "item")));
+        }
+
         public static Builder of(ItemStack item) {
+            Objects.requireNonNull(item, "item");
             return new Builder(
                     miniMessage().serialize(getEffectiveName(item)),
                     item.clone(),
                     null,
-                    new ItemContent(item)
+                    item.clone()
             );
         }
 
-        private Builder(String name, ItemStack icon, @Nullable Duration expireDuration, ItemContent content) {
-            super(name, icon, expireDuration, content);
+        private Builder(String name, ItemStack icon, @Nullable Duration expireDuration, ItemStack item) {
+            super(name, icon, expireDuration);
+            this.item = item;
         }
 
         @Override
@@ -192,7 +205,7 @@ public class ItemAttachment extends BaseAttachment<ItemAttachment, ItemContent> 
                     icon.clone(),
                     null,
                     expireDuration,
-                    content.value()
+                    item.clone()
             );
         }
     }

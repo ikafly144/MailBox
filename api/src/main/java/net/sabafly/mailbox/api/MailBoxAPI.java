@@ -1,13 +1,14 @@
 package net.sabafly.mailbox.api;
 
 import net.sabafly.mailbox.api.attachment.AttachmentFactory;
+import net.sabafly.mailbox.api.event.EventBus;
 import net.sabafly.mailbox.api.service.MailBoxUI;
 import net.sabafly.mailbox.api.service.MailService;
 import net.sabafly.mailbox.api.service.TemplateService;
 import net.sabafly.mailbox.api.service.UserService;
 
 /**
- * Root entry point for the MailBox plugin public API.
+ * Root entry point for the platform-independent MailBox public API.
  * Obtain an instance via {@link MailBoxProvider#get()}.
  */
 public interface MailBoxAPI {
@@ -36,4 +37,9 @@ public interface MailBoxAPI {
      * @return service for opening MailBox user interfaces for players
      */
     MailBoxUI ui();
+
+    /**
+     * @return platform-independent event bus for MailBox lifecycle events
+     */
+    EventBus events();
 }

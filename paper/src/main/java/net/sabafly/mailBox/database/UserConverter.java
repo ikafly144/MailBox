@@ -123,10 +123,7 @@ public class UserConverter {
 
         @Override
         public PlayerMailUser toUser(UUID uuid, @Nullable Key key) {
-            var resolvedKey = defaultKey();
-            if (resolvedKey == null) {
-                resolvedKey = key;
-            }
+            var resolvedKey = key != null ? key : defaultKey();
             if (resolvedKey == null) {
                 throw new IllegalStateException("Cannot determine key for player user: " + uuid);
             }

@@ -28,6 +28,7 @@ val releaseChangelog = providers.environmentVariable("RELEASE_CHANGELOG")
 
 dependencies {
     implementation(projects.mailboxApi)
+    implementation(projects.mailboxApiPaper)
     paperLibrary(libs.h2)
     paperLibrary(libs.mysql)
     implementation(libs.configurate.yaml)
@@ -51,6 +52,7 @@ dependencies {
     testRuntimeOnly(libs.junit.platform.launcher)
     testImplementation(libs.mockito.core)
     testImplementation(libs.paper.api)
+    testImplementation(libs.adventure.nbt)
     testImplementation(libs.packetevents.spigot)
     testImplementation(libs.placeholderapi)
     testImplementation(libs.h2)
@@ -136,7 +138,10 @@ val shadowJarTask = tasks.named<ShadowJar>("shadowJar") {
 
     exclude("plugin.yml")
 
-    minimize()
+    minimize {
+        exclude(project(":mailbox-api"))
+        exclude(project(":mailbox-api-paper"))
+    }
     relocate("org.spongepowered.configurate", "net.sabafly.libs.org.spongepowered.configurate")
     relocate("io.leangen.geantyref", "net.sabafly.libs.io.leangen.geantyref")
     relocate("com.zaxxer.hikari", "net.sabafly.libs.com.zaxxer.hikari")

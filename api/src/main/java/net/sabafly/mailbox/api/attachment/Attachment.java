@@ -1,7 +1,6 @@
 package net.sabafly.mailbox.api.attachment;
 
 import net.kyori.adventure.text.Component;
-import org.bukkit.inventory.ItemStack;
 import org.jspecify.annotations.Nullable;
 
 import java.time.Duration;
@@ -31,9 +30,9 @@ public interface Attachment<C extends AttachmentContent<?>> {
     Component format();
 
     /**
-     * @return preview icon item
+     * @return preview icon item represented as platform-independent NBT
      */
-    ItemStack icon();
+    MailItem icon();
 
     /**
      * @return duration after delivery before expiration, or {@code null} for no
@@ -51,7 +50,7 @@ public interface Attachment<C extends AttachmentContent<?>> {
 
         Builder<C> name(String name);
 
-        Builder<C> icon(ItemStack icon);
+        Builder<C> icon(MailItem icon);
 
         Builder<C> expireDuration(@Nullable Duration expireDuration);
 

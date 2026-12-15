@@ -1,21 +1,13 @@
 package net.sabafly.mailbox.api.attachment;
 
-import org.bukkit.inventory.ItemStack;
-
 import java.util.Objects;
 
 /**
- * Item payload with defensive cloning on construction and read.
+ * Immutable platform-independent item payload backed by {@link MailItem}.
  */
-public record ItemContent(ItemStack value) implements AttachmentContent<ItemStack> {
+public record ItemContent(MailItem value) implements AttachmentContent<MailItem> {
 
     public ItemContent {
         Objects.requireNonNull(value, "value");
-        value = value.clone();
-    }
-
-    @Override
-    public ItemStack value() {
-        return value.clone();
     }
 }
