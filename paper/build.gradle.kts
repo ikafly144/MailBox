@@ -120,12 +120,17 @@ paper {
                 "mailbox.send" to true,
                 "mailbox.attachment.item" to true,
                 "mailbox.attachment.currency.*" to true,
+                "mailbox.notification.channel.*" to true,
                 "mailbox.cod.send" to true,
                 "mailbox.mailto.namespace.minecraft" to true
             )
         }
         register("mailbox.attachment.currency.*") {
             description = "Allows the user to attach any currency to mail"
+            default = BukkitPluginDescription.Permission.Default.TRUE
+        }
+        register("mailbox.notification.channel.*") {
+            description = "Allows the user to receive and configure notifications on any channel"
             default = BukkitPluginDescription.Permission.Default.TRUE
         }
     }

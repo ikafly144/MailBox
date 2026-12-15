@@ -2,11 +2,13 @@ package net.sabafly.mailBox.notification;
 
 import net.kyori.adventure.sound.Sound;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.util.TriState;
 import net.sabafly.mailBox.configuration.Config;
 import net.sabafly.mailBox.configuration.Messages;
 import net.sabafly.mailBox.database.Database;
 import org.bukkit.entity.Player;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
 
 import java.util.ArrayList;
@@ -52,6 +54,9 @@ class NotificationServiceTest {
         Player player = Mockito.mock(Player.class);
         when(player.getUniqueId()).thenReturn(UUID.randomUUID());
         when(player.isOnline()).thenReturn(true);
+        when(player.permissionValue(ArgumentMatchers.startsWith("mailbox.notification.channel.")))
+                .thenReturn(TriState.NOT_SET);
+        when(player.permissionValue("mailbox.notification.channel.*")).thenReturn(TriState.TRUE);
         return player;
     }
 
@@ -509,7 +514,7 @@ class NotificationServiceTest {
         assertFalse(service.isEffectivelyEnabled(paddedToast, cfg, Map.of()));
         assertEquals(NotificationChannel.ActivationResult.Status.DENIED,
                 service.requestEnableChannel(player, "toast", null).join().status());
-        assertEquals(1, service.listChannelStatuses(player.getUniqueId()).join().size());
+        assertEquals(1, service.listChannelStatuses(player).join().size());
 
         // Stored lowercase preference matches padded channel.id()
         store.setPreference(player.getUniqueId(), "chat", false).join();
@@ -950,6 +955,106 @@ class NotificationServiceTest {
         assertNotNull(toggleFuture.join().activationResult());
         assertEquals(List.of("enable", "disable"), writeOrder);
         assertEquals(Boolean.FALSE, persisted.get("discord"));
+    }
+
+
+    @Test
+    void deniesDeliveryListingAndEnablingForChannelWithoutPermissionWhileAllowingDisable() {
+        Config cfg = new Config();
+        Messages msg = new Messages();
+        InMemoryPreferenceStore store = new InMemoryPreferenceStore();
+        Player player = mockOnlinePlayer();
+
+        // Revoke only toast permission while keeping mailbox.notification.channel.* = TRUE
+        when(player.permissionValue("mailbox.notification.channel.toast")).thenReturn(TriState.FALSE);
+
+        List<String> toastSent = new ArrayList<>();
+        List<String> chatSent = new ArrayList<>();
+        AtomicBoolean toastDisabledHookCalled = new AtomicBoolean(false);
+        NotificationChannel toast = new NotificationChannel() {
+            @Override public String id() { return "toast"; }
+            @Override public Component displayName() { return Component.text("Toast"); }
+            @Override public boolean isAvailable() { return true; }
+            @Override public boolean defaultEnabled() { return true; }
+            @Override public void send(Player p, MailNotification n) { toastSent.add("toast"); }
+            @Override public void onDisableForPlayer(Player p) { toastDisabledHookCalled.set(true); }
+        };
+        NotificationChannel chat = stubChannel("chat", true, true, chatSent);
+
+        var service = new NotificationService(() -> cfg, () -> msg, () -> List.of(toast, chat), store);
+
+        // Listing excludes toast
+        List<NotificationService.ChannelStatus> statuses = service.listChannelStatuses(player).join();
+        assertEquals(List.of("chat"), statuses.stream().map(st -> st.channel().id()).toList());
+
+        // Dispatch skips toast and delivers chat
+        service.notifyNewMail(player, 1);
+        assertTrue(toastSent.isEmpty());
+        assertEquals(List.of("chat"), chatSent);
+
+        // Requesting enable on denied channel returns DENIED
+        assertEquals(NotificationChannel.ActivationResult.Status.DENIED,
+                service.requestEnableChannel(player, "toast", null).join().status());
+
+        // Toggling a channel whose effective state is false (defaultEnabled=false) when denied returns DENIED
+        NotificationChannel optInDenied = stubChannel("discord", false, true, new ArrayList<>());
+        when(player.permissionValue("mailbox.notification.channel.discord")).thenReturn(TriState.FALSE);
+        var optInService = new NotificationService(() -> cfg, () -> msg, () -> List.of(optInDenied), store);
+        NotificationService.ToggleResult toggleDenied = optInService.toggleChannel(player, "discord", null).join();
+        assertNotNull(toggleDenied.activationResult());
+        assertEquals(NotificationChannel.ActivationResult.Status.DENIED, toggleDenied.activationResult().status());
+
+        // Disabling a permission-revoked channel still succeeds so opt-outs/cleanup work
+        assertTrue(service.disableChannel(player, "toast").join());
+        assertTrue(toastDisabledHookCalled.get());
+        assertEquals(Boolean.FALSE, store.get(player.getUniqueId(), "toast"));
+    }
+
+    @Test
+    void requestEnableChannelReChecksPermissionAfterWaitingOnBarrier() {
+        Config cfg = new Config();
+        Messages msg = new Messages();
+        Player player = mockOnlinePlayer();
+
+        CompletableFuture<Void> disableWriteGate = new CompletableFuture<>();
+        NotificationService.PreferenceStore gatedStore = new NotificationService.PreferenceStore() {
+            @Override
+            public CompletableFuture<Map<String, Boolean>> getPreferences(UUID playerId) {
+                return CompletableFuture.completedFuture(Map.of());
+            }
+
+            @Override
+            public CompletableFuture<Void> setPreference(UUID playerId, String channelId, boolean enabled) {
+                return disableWriteGate;
+            }
+        };
+
+        AtomicInteger requestEnableCalls = new AtomicInteger();
+        NotificationChannel discord = new NotificationChannel() {
+            @Override public String id() { return "discord"; }
+            @Override public Component displayName() { return Component.text("Discord"); }
+            @Override public boolean isAvailable() { return true; }
+            @Override public boolean defaultEnabled() { return false; }
+            @Override public void send(Player p, MailNotification n) {}
+            @Override public CompletableFuture<ActivationResult> requestEnable(ActivationContext context) {
+                requestEnableCalls.incrementAndGet();
+                return CompletableFuture.completedFuture(ActivationResult.activated());
+            }
+        };
+
+        var service = new NotificationService(() -> cfg, () -> msg, () -> List.of(discord), gatedStore);
+
+        CompletableFuture<Boolean> disableFuture = service.disableChannel(player, "discord");
+        CompletableFuture<NotificationChannel.ActivationResult> enableFuture =
+                service.requestEnableChannel(player, "discord", null);
+
+        // Permission is revoked while waiting on barrier
+        when(player.permissionValue("mailbox.notification.channel.discord")).thenReturn(TriState.FALSE);
+        disableWriteGate.complete(null);
+
+        assertTrue(disableFuture.join());
+        assertEquals(NotificationChannel.ActivationResult.Status.DENIED, enableFuture.join().status());
+        assertEquals(0, requestEnableCalls.get());
     }
 
     private static NotificationChannel stubChannel(

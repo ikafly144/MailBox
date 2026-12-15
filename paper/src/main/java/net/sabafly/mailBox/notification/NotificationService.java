@@ -293,8 +293,9 @@ public class NotificationService {
      * Returns the current status of all available channels that are permitted by
      * server configuration for {@code playerId}.
      */
-    public CompletableFuture<List<ChannelStatus>> listChannelStatuses(UUID playerId) {
-        Objects.requireNonNull(playerId, "playerId");
+    public CompletableFuture<List<ChannelStatus>> listChannelStatuses(Player player) {
+        Objects.requireNonNull(player, "player");
+        UUID playerId = player.getUniqueId();
         List<NotificationChannel> channels = channelsSupplier.get();
         return preferenceStore.getPreferences(playerId).thenApply(prefs -> {
             Config cfg = configSupplier.get();
@@ -306,7 +307,7 @@ public class NotificationService {
                     }
                     String canonicalId = canonicalChannelId(channel.id());
                     boolean serverAllowed = cfg.notification.channel(canonicalId).enabled;
-                    if (!serverAllowed) {
+                    if (!serverAllowed || !NotificationPermissions.hasPermission(player, canonicalId)) {
                         continue;
                     }
                     boolean enabled = isEffectivelyEnabled(channel, cfg, prefs);
@@ -352,6 +353,11 @@ public class NotificationService {
                     NotificationChannel.ActivationResult.denied(
                             Component.text("Notification channel is disabled by server configuration: " + canonicalId, NamedTextColor.RED)));
         }
+        if (!NotificationPermissions.hasPermission(player, canonicalId)) {
+            return CompletableFuture.completedFuture(
+                    NotificationChannel.ActivationResult.denied(
+                            Component.text("Missing permission: " + NotificationPermissions.permissionNode(canonicalId), NamedTextColor.RED)));
+        }
 
         UUID playerId = player.getUniqueId();
         ChannelMutationState state = mutationState(playerId, canonicalId);
@@ -382,6 +388,11 @@ public class NotificationService {
                 return CompletableFuture.completedFuture(
                         NotificationChannel.ActivationResult.denied(
                                 Component.text("Notification channel is disabled by server configuration: " + canonicalId, NamedTextColor.RED)));
+            }
+            if (!NotificationPermissions.hasPermission(player, canonicalId)) {
+                return CompletableFuture.completedFuture(
+                        NotificationChannel.ActivationResult.denied(
+                                Component.text("Missing permission: " + NotificationPermissions.permissionNode(canonicalId), NamedTextColor.RED)));
             }
             ActivationSaveTracker saveTracker = new ActivationSaveTracker();
             CompletableFuture<NotificationChannel.ActivationResult> flow = invokeRequestEnable(
@@ -472,6 +483,13 @@ public class NotificationService {
                             .whenComplete((_, _) -> state.endInQueueDisable())
                             .thenApply(_ -> (ToggleQueueOutcome) new ToggleQueueOutcome.Completed(
                                     ToggleResult.disabledResult()));
+                }
+                if (!NotificationPermissions.hasPermission(player, canonicalId)) {
+                    return CompletableFuture.completedFuture(
+                            new ToggleQueueOutcome.Completed(
+                                    ToggleResult.enableAttempt(
+                                            NotificationChannel.ActivationResult.denied(
+                                                    Component.text("Missing permission: " + NotificationPermissions.permissionNode(canonicalId), NamedTextColor.RED)))));
                 }
                 long enableGeneration;
                 synchronized (state) {
@@ -676,7 +694,8 @@ public class NotificationService {
                     if (!stillValid) {
                         continue;
                     }
-                    if (!isEffectivelyEnabled(channel, latestCfg, prefs)) {
+                    if (!NotificationPermissions.hasPermission(player, canonicalId)
+                            || !isEffectivelyEnabled(channel, latestCfg, prefs)) {
                         continue;
                     }
                     Config.ChannelConfig channelCfg = latestCfg.notification.channel(canonicalId);

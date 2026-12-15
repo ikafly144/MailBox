@@ -27,6 +27,7 @@ import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.sabafly.mailBox.MailBox;
 import net.sabafly.mailBox.notification.NotificationService;
 import net.sabafly.mailBox.notification.NotificationChannel;
+import net.sabafly.mailBox.notification.NotificationPermissions;
 import java.util.Locale;
 import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import net.sabafly.mailbox.api.attachment.CurrencyId;
@@ -894,7 +895,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                 throw ERROR_PLAYER_REQUIRED.create();
                                                         }
                                                         var msg = messages();
-                                                        MailBox.notificationService().listChannelStatuses(player.getUniqueId())
+                                                        MailBox.notificationService().listChannelStatuses(player)
                                                                         .whenComplete((statuses, err) -> ThreadUtils.runSync(player, () -> {
                                                                                 if (err != null) {
                                                                                         player.sendMessage(Component.text(UiManager.describeError(err), NamedTextColor.RED));
@@ -919,7 +920,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                         return Command.SINGLE_SUCCESS;
                                                 }))
                                 .then(Commands.literal("enable")
-                                                .then(notifyChannelArgument()
+                                                .then(notifyChannelArgument(true)
                                                                 .executes(context -> {
                                                                         if (!(context.getSource().getExecutor() instanceof Player player)) {
                                                                                 throw ERROR_PLAYER_REQUIRED.create();
@@ -929,7 +930,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                         return Command.SINGLE_SUCCESS;
                                                                 })))
                                 .then(Commands.literal("disable")
-                                                .then(notifyChannelArgument()
+                                                .then(notifyChannelArgument(false)
                                                                 .executes(context -> {
                                                                         if (!(context.getSource().getExecutor() instanceof Player player)) {
                                                                                 throw ERROR_PLAYER_REQUIRED.create();
@@ -939,7 +940,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                         return Command.SINGLE_SUCCESS;
                                                                 })))
                                 .then(Commands.literal("toggle")
-                                                .then(notifyChannelArgument()
+                                                .then(notifyChannelArgument(true)
                                                                 .executes(context -> {
                                                                         if (!(context.getSource().getExecutor() instanceof Player player)) {
                                                                                 throw ERROR_PLAYER_REQUIRED.create();
@@ -950,15 +951,17 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                 })));
         }
 
-        private static RequiredArgumentBuilder<CommandSourceStack, String> notifyChannelArgument() {
+        private static RequiredArgumentBuilder<CommandSourceStack, String> notifyChannelArgument(boolean requirePermission) {
                 return Commands.argument("channel", StringArgumentType.word())
-                                .suggests((_, builder) -> {
+                                .suggests((ctx, builder) -> {
                                         String remaining = builder.getRemainingLowerCase();
                                         var cfg = MailBox.config();
+                                        var subject = ctx.getSource().getExecutor() instanceof Player p ? p : ctx.getSource().getSender();
                                         MailBox.tryExtensions().ifPresent(ext -> {
                                                 for (NotificationChannel channel : ext.availableNotificationChannels()) {
                                                         String canonicalId = channel.id().trim().toLowerCase(Locale.ROOT);
                                                         if (cfg.notification.channel(canonicalId).enabled
+                                                                        && (!requirePermission || NotificationPermissions.hasPermission(subject, canonicalId))
                                                                         && canonicalId.startsWith(remaining)) {
                                                                 builder.suggest(canonicalId);
                                                         }

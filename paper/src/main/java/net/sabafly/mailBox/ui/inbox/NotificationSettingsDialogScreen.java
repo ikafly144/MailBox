@@ -53,7 +53,7 @@ public final class NotificationSettingsDialogScreen extends DialogScreen {
     @Override
     protected CompletableFuture<Dialog> buildDialog(DialogClickScope clicks) {
         Messages msg = messages();
-        return notificationService.listChannelStatuses(viewer.getUniqueId()).thenApply(statuses -> {
+        return notificationService.listChannelStatuses(viewer).thenApply(statuses -> {
             List<DialogBody> body = new ArrayList<>();
             body.add(DialogBody.plainMessage(miniMessage().deserialize(msg.notifySettingsDescription), BODY_WIDTH));
             if (statusBanner != null) {
