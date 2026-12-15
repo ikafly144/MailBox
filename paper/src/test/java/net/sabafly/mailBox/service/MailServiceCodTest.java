@@ -13,6 +13,10 @@ import net.sabafly.mailBox.mail.SystemMailUser;
 import net.sabafly.mailBox.mail.attachments.CommandAttachment;
 import net.sabafly.mailBox.mail.attachments.ItemAttachment;
 import net.sabafly.mailBox.mail.attachments.CurrencyAttachment;
+import net.sabafly.mailBox.module.extension.EconomyProvider;
+import net.sabafly.mailBox.module.extension.ResolvedCurrency;
+import net.sabafly.mailbox.api.attachment.CurrencyId;
+import org.bukkit.World;
 import net.sabafly.mailbox.api.event.MailCodExpireEvent;
 import net.sabafly.mailbox.api.event.MailCodPayEvent;
 import net.sabafly.mailbox.api.event.MailCodRejectEvent;
@@ -517,6 +521,126 @@ class MailServiceCodTest {
                 null).join());
 
         assertEquals(100.0, balances.get(sellerPlayer.getUniqueId()), 0.001);
+    }
+
+    @Test
+    void bulkClaimPersistsOpenedAttachmentsEvenWhenLaterAttachmentFails() {
+        Mail mail = mailService.send(MailDraft.builder()
+                .sender(sellerUser)
+                .receiver(buyerUser)
+                .subject("Mixed")
+                .content("Body")
+                .addAttachment(sampleItemAttachment("Diamond"))
+                .addAttachment(sampleItemAttachment("Emerald"))
+                .build()).join();
+
+        // Fail on the second attachment apply() (simulating a subsequent currency deposit failure)
+        doAnswer(invocation -> {
+            if (givenItems.size() == 1) {
+                throw new IllegalStateException("Simulated deposit failure on second attachment");
+            }
+            givenItems.add(invocation.getArgument(0));
+            return null;
+        }).when(buyerPlayer).give(any(ItemStack.class));
+
+        assertThrows(CompletionException.class, () -> mailService
+                .claimAllAttachments(buyerPlayer, List.of(mail.id())).join());
+        assertEquals(1, givenItems.size());
+        var reloaded = database.getMail(mail.id()).orElseThrow().attachments();
+        // First attachment must already be persisted as opened to prevent item duplication
+        assertTrue(reloaded.get(0).claimed());
+        // Failed second attachment must remain unopened
+        assertFalse(reloaded.get(1).claimed());
+    }
+
+    @Test
+    void refundsSendFeeToOriginalWorldAndSavesCodPayoutCurrencyId() {
+        CurrencyId goldId = CurrencyId.parse("vault:gold");
+        List<String> withdrawnWorlds = new ArrayList<>();
+        List<String> depositedWorlds = new ArrayList<>();
+        List<CurrencyId> payoutCurrencies = new ArrayList<>();
+
+        EconomyProvider worldAwareProvider = new EconomyProvider() {
+            @Override public String namespace() { return "vault"; }
+            @Override public boolean isAvailable() { return true; }
+            @Override public String defaultCurrency() { return "gold"; }
+            @Override public java.util.Set<String> currencies() { return java.util.Set.of("gold"); }
+            @Override public String currencyNamePlural(String c) { return "Gold"; }
+            @Override public String format(BigDecimal a, String c) { return a + " Gold"; }
+            @Override public boolean has(Player p, BigDecimal a, String c) { return true; }
+            @Override public boolean has(Player p, @Nullable String w, BigDecimal a, String c) { return true; }
+            @Override public boolean withdraw(Player p, BigDecimal a, String c) { return withdraw(p, null, a, c); }
+            @Override public boolean withdraw(Player p, @Nullable String w, BigDecimal a, String c) {
+                withdrawnWorlds.add(w);
+                return true;
+            }
+            @Override public boolean deposit(Player p, BigDecimal a, String c) { return deposit(p, null, a, c); }
+            @Override public boolean deposit(Player p, @Nullable String w, BigDecimal a, String c) {
+                depositedWorlds.add(w);
+                return true;
+            }
+        };
+        ResolvedCurrency resolvedGold = new ResolvedCurrency(worldAwareProvider, goldId);
+
+        World worldA = Mockito.mock(World.class);
+        World worldB = Mockito.mock(World.class);
+        when(worldA.getName()).thenReturn("world_a");
+        when(worldB.getName()).thenReturn("world_b");
+        when(sellerPlayer.getWorld()).thenReturn(worldA);
+        when(buyerPlayer.getWorld()).thenReturn(worldA);
+
+        MailServiceImpl.EconomyOperations ops = new MailServiceImpl.EconomyOperations() {
+            @Override public @Nullable ResolvedCurrency capturePrimaryCurrency() { return resolvedGold; }
+            @Override public boolean has(Player p, double a) { return true; }
+            @Override public boolean withdraw(Player p, double a) { fail("Should withdraw via ResolvedCurrency"); return false; }
+            @Override public boolean deposit(Player p, double a) { fail("Should deposit via ResolvedCurrency"); return false; }
+            @Override public String format(double a) { return a + " Gold"; }
+        };
+        MailServiceImpl.PayoutAttachmentFactory payoutFactory = new MailServiceImpl.PayoutAttachmentFactory() {
+            @Override public IAttachment<?, ?> create(double amount, @Nullable Duration expireDuration) {
+                return create(amount, null, expireDuration);
+            }
+            @Override public IAttachment<?, ?> create(double amount, @Nullable CurrencyId currency, @Nullable Duration expireDuration) {
+                payoutCurrencies.add(currency);
+                CurrencyAttachment att = new CurrencyAttachment(
+                        amount + " Gold", false, dummyIcon, null, expireDuration, BigDecimal.valueOf(amount), currency);
+                return att;
+            }
+        };
+        MailServiceImpl service = new MailServiceImpl(
+                database, executor, () -> config, vaultEnabled::get,
+                event -> {
+                    firedEvents.add(event);
+                    customEventHook.accept(event);
+                },
+                (_, r) -> r.run(), Messages::new, ops, payoutFactory, _ -> {});
+
+        // 1. Send fee refund targets original world_a even if player moved to world_b
+        config.mail.mailPrice = 10;
+        customEventHook = event -> {
+            if (event instanceof MailSendEvent sendEvent) {
+                when(sellerPlayer.getWorld()).thenReturn(worldB);
+                sendEvent.setCancelled(true);
+            }
+        };
+        assertThrows(CompletionException.class, () -> service.sendFromPlayer(
+                sellerPlayer, buyerUser, "WorldMove", "Body", List.of(), 0.0, null).join());
+        assertEquals(List.of("world_a"), withdrawnWorlds);
+        assertEquals(List.of("world_a"), depositedWorlds);
+
+        // 2. COD payout attachment preserves paid CurrencyId
+        customEventHook = _ -> {};
+        config.mail.mailPrice = 0;
+        Mail codMail = service.send(MailDraft.builder()
+                .sender(sellerUser)
+                .receiver(buyerUser)
+                .subject("COD Currency")
+                .content("Body")
+                .addAttachment(sampleItemAttachment("Gem"))
+                .codPrice(50.0)
+                .build()).join();
+        service.payCod(buyerPlayer, codMail.id()).join();
+        assertEquals(List.of(goldId), payoutCurrencies);
     }
 
     private static final class TestH2 extends H2 {

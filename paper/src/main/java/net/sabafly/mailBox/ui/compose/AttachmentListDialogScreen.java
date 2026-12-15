@@ -220,7 +220,8 @@ public class AttachmentListDialogScreen extends DialogScreen {
                                     raw -> {
                                         try {
                                             BigDecimal amount = new BigDecimal(raw.trim());
-                                            if (amount.compareTo(BigDecimal.ZERO) <= 0) {
+                                            if (amount.compareTo(BigDecimal.ZERO) <= 0
+                                                    || !CurrencyAttachment.isValidPlainLength(amount)) {
                                                 errorBanner = miniMessage().deserialize(msg.composeInvalidVaultAmount);
                                                 refresh();
                                                 return;

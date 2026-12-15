@@ -30,6 +30,8 @@ public class CurrencyAttachment extends BaseAttachment<CurrencyAttachment, Curre
 
     private static final int LEGACY_BINARY_LENGTH = 8;
     private static final byte[] V1_MAGIC = { 'M', 'B', 'C', 1 };
+    /** Maximum allowed UTF-8/ASCII character length of {@link BigDecimal#toPlainString()}. */
+    public static final int MAX_PLAIN_AMOUNT_LENGTH = 1024;
 
     private final CurrencyContent value;
 
@@ -105,7 +107,35 @@ public class CurrencyAttachment extends BaseAttachment<CurrencyAttachment, Curre
      * Encodes currency payload using MailBox Currency v1 format:
      * {@code ['M','B','C',1][uint16 amountLen][UTF-8 plain BigDecimal][uint16 currencyLen][UTF-8 CurrencyId or empty]}.
      */
+    /**
+     * Computes the exact character length of {@link BigDecimal#toPlainString()} without
+     * allocating the expanded string, preventing OOM on extreme scientific-notation inputs.
+     */
+    public static long plainStringLength(BigDecimal amount) {
+        long sign = amount.signum() < 0 ? 1L : 0L;
+        long prec = amount.precision();
+        long scale = amount.scale();
+        if (scale == 0L) {
+            return sign + prec;
+        }
+        if (scale < 0L) {
+            return sign + prec - scale;
+        }
+        if (scale < prec) {
+            return sign + prec + 1L;
+        }
+        return sign + scale + 2L;
+    }
+
+    public static boolean isValidPlainLength(BigDecimal amount) {
+        return plainStringLength(amount) <= MAX_PLAIN_AMOUNT_LENGTH;
+    }
+
     public static byte[] encodePayload(BigDecimal amount, @Nullable CurrencyId currency) {
+        if (!isValidPlainLength(amount)) {
+            throw new IllegalArgumentException(
+                    "Currency amount plain representation exceeds maximum length of " + MAX_PLAIN_AMOUNT_LENGTH);
+        }
         byte[] amountBytes = amount.toPlainString().getBytes(StandardCharsets.UTF_8);
         byte[] currencyBytes = currency != null
                 ? currency.asString().getBytes(StandardCharsets.UTF_8)
@@ -128,7 +158,12 @@ public class CurrencyAttachment extends BaseAttachment<CurrencyAttachment, Curre
      * and legacy 8-byte IEEE-754 {@code double} payloads.
      */
     public static CurrencyContent decodePayload(byte[] data) {
-        if (data.length >= V1_MAGIC.length + 4
+        // Exact 8-byte payloads are always legacy IEEE-754 double values (v1 requires at least 9 bytes).
+        // Handle this before checking V1_MAGIC because some finite doubles start with 'M','B','C',1.
+        if (data.length == LEGACY_BINARY_LENGTH) {
+            return new CurrencyContent(ByteBuffer.wrap(data).getDouble(), null);
+        }
+        if (data.length >= V1_MAGIC.length + 5
                 && data[0] == V1_MAGIC[0]
                 && data[1] == V1_MAGIC[1]
                 && data[2] == V1_MAGIC[2]

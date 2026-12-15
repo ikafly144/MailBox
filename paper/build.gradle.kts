@@ -196,10 +196,10 @@ tasks.named("publishPluginPublicationToHangar") {
 
 runPaper.folia.registerTask {
     downloadPlugins {
-        github("SirBlobman", "Vault-Folia", "v1.7.3-folia", "Vault-1.7.3.jar")
+        modrinth("vaultunlocked", "2.20.3")
         modrinth("luckperms", "v5.5.71-bukkit")
         modrinth("placeholderapi", "2.12.3")
-        modrinth("emeraldbank", "1.2.5")
+        modrinth("openeco", "1.7.0")
         modrinth("packetevents", "2.14.0+spigot")
     }
     minecraftVersion(minecraftVersion)
@@ -207,10 +207,10 @@ runPaper.folia.registerTask {
 
 tasks.named<RunServer>("runServer") {
     downloadPlugins {
-        github("MilkBowl", "Vault", "1.7.3", "Vault.jar")
+        modrinth("vaultunlocked", "2.20.3")
         modrinth("luckperms", "v5.5.71-bukkit")
         modrinth("placeholderapi", "2.12.3")
-        modrinth("emeraldbank", "1.2.5")
+        modrinth("openeco", "1.7.0")
         modrinth("packetevents", "2.14.0+spigot")
     }
     minecraftVersion(minecraftVersion)

@@ -2,6 +2,7 @@ package net.sabafly.mailBox.module.builtin.vault;
 
 import net.milkbowl.vault2.economy.Economy;
 import net.milkbowl.vault2.economy.EconomyResponse;
+import net.sabafly.mailbox.api.attachment.CurrencyId;
 import org.bukkit.World;
 import org.bukkit.entity.Player;
 import org.junit.jupiter.api.Test;
@@ -83,5 +84,43 @@ class VaultEconomyProviderTest {
 
         verify(economy).withdraw("MailBox", uuid, "world", "Gems", new BigDecimal("50"));
         verify(economy).deposit("MailBox", uuid, "world", "Gems", new BigDecimal("50"));
+    }
+
+    @Test
+    void disambiguatesCollidingCurrenciesAndSatisfiesCurrencyIdConstraints() {
+        Economy economy = Mockito.mock(Economy.class);
+        Player player = Mockito.mock(Player.class);
+        World world = Mockito.mock(World.class);
+        UUID uuid = UUID.randomUUID();
+        when(player.getUniqueId()).thenReturn(uuid);
+        when(player.getWorld()).thenReturn(world);
+        when(world.getName()).thenReturn("world_a");
+
+        String longName = "SuperLongCurrencyName_" + "x".repeat(80);
+        when(economy.isEnabled()).thenReturn(true);
+        when(economy.hasMultiCurrencySupport()).thenReturn(true);
+        when(economy.getDefaultCurrency("MailBox")).thenReturn("Gold_Coins");
+        when(economy.currencies()).thenReturn(List.of("Gold Coins", "Gold_Coins", "$Gold", longName));
+        when(economy.withdraw(eq("MailBox"), eq(uuid), anyString(), anyString(), any()))
+                .thenReturn(new EconomyResponse(BigDecimal.TEN, BigDecimal.ZERO, EconomyResponse.ResponseType.SUCCESS, ""));
+        when(economy.deposit(eq("MailBox"), eq(uuid), anyString(), anyString(), any()))
+                .thenReturn(new EconomyResponse(BigDecimal.TEN, BigDecimal.TEN, EconomyResponse.ResponseType.SUCCESS, ""));
+
+        var provider = new VaultEconomyProvider(economy, "MailBox");
+        Set<String> keys = provider.currencies();
+        assertEquals(4, keys.size(), "Colliding currencies must map to distinct keys");
+        for (String key : keys) {
+            assertDoesNotThrow(() -> new CurrencyId("vault", key));
+        }
+
+        String defKey = provider.defaultCurrency();
+        assertTrue(keys.contains(defKey));
+        assertTrue(provider.withdraw(player, "world_a", BigDecimal.TEN, defKey));
+        verify(economy).withdraw("MailBox", uuid, "world_a", "Gold_Coins", BigDecimal.TEN);
+
+        // Simulate player changing to world_b before refunding to original world_a
+        when(world.getName()).thenReturn("world_b");
+        assertTrue(provider.deposit(player, "world_a", BigDecimal.TEN, defKey));
+        verify(economy).deposit("MailBox", uuid, "world_a", "Gold_Coins", BigDecimal.TEN);
     }
 }

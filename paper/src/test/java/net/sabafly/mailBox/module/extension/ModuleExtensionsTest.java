@@ -199,6 +199,21 @@ class ModuleExtensionsTest {
         var defaultDecoded = CurrencyAttachment.decodePayload(defaultEncoded);
         assertEquals(0, new BigDecimal("100").compareTo(defaultDecoded.amount()));
         assertNull(defaultDecoded.currency());
+
+        // Legacy 8-byte double whose leading 4 bytes match V1_MAGIC ('M','B','C',1)
+        byte[] magicCollidingLegacy = new byte[] { 'M', 'B', 'C', 1, 0, 0, 0, 0 };
+        double expectedDouble = ByteBuffer.wrap(magicCollidingLegacy).getDouble();
+        var magicDecoded = CurrencyAttachment.decodePayload(magicCollidingLegacy);
+        assertEquals(0, BigDecimal.valueOf(expectedDouble).compareTo(magicDecoded.amount()));
+        assertNull(magicDecoded.currency());
+
+        // Extreme scientific notation is rejected before calling toPlainString()
+        assertTrue(CurrencyAttachment.isValidPlainLength(new BigDecimal("1e2")));
+        assertEquals(22L, CurrencyAttachment.plainStringLength(new BigDecimal("1e-20")));
+        BigDecimal hugeNegExp = new BigDecimal("1e-100000000");
+        assertFalse(CurrencyAttachment.isValidPlainLength(hugeNegExp));
+        assertThrows(IllegalArgumentException.class,
+                () -> CurrencyAttachment.encodePayload(hugeNegExp, null));
     }
 
     @Test

@@ -42,6 +42,7 @@ import net.sabafly.mailBox.mail.MailTemplateImpl;
 import net.sabafly.mailBox.mail.PlayerMailUser;
 import net.sabafly.mailBox.mail.SystemMailUser;
 import net.sabafly.mailBox.mail.attachments.AttachmentFactoryImpl;
+import net.sabafly.mailBox.mail.attachments.CurrencyAttachment;
 import net.sabafly.mailBox.service.MailServiceImpl;
 import net.sabafly.mailBox.ui.core.UiComponents;
 import net.sabafly.mailBox.ui.core.UiManager;
@@ -595,11 +596,12 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                                 Commands.argument("currency", StringArgumentType.string())
                                                                                                 .suggests((_, builder) -> {
                                                                                                         String remaining = builder.getRemainingLowerCase();
+                                                                                                        String stripped = remaining.startsWith("\"") ? remaining.substring(1) : remaining;
                                                                                                         MailBox.tryExtensions().ifPresent(ext -> {
                                                                                                                 for (ResolvedCurrency resolved : ext.availableCurrencies()) {
                                                                                                                         String key = resolved.id().asString();
-                                                                                                                        if (key.startsWith(remaining)) {
-                                                                                                                                builder.suggest(key);
+                                                                                                                        if (key.startsWith(stripped)) {
+                                                                                                                                builder.suggest(StringArgumentType.escapeIfRequired(key));
                                                                                                                         }
                                                                                                                 }
                                                                                                         });
@@ -651,6 +653,9 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                 }
                 if (amount.compareTo(BigDecimal.ZERO) <= 0) {
                         throw new IllegalArgumentException("Currency amount must be positive: " + raw);
+                }
+                if (!CurrencyAttachment.isValidPlainLength(amount)) {
+                        throw new IllegalArgumentException("Currency amount exceeds maximum supported length: " + raw);
                 }
                 return amount;
         }

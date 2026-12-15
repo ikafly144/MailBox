@@ -3,6 +3,7 @@ package net.sabafly.mailBox.module.extension;
 import net.sabafly.mailbox.api.attachment.CurrencyId;
 import org.bukkit.entity.Player;
 import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
 
 import java.math.BigDecimal;
 import java.text.DecimalFormat;
@@ -120,6 +121,31 @@ public interface EconomyProvider {
     boolean withdraw(Player player, BigDecimal amount, String currency);
 
     boolean deposit(Player player, BigDecimal amount, String currency);
+
+    /**
+     * World-aware balance check. Providers with per-world balances should
+     * override this method to honor {@code worldName} when non-null.
+     */
+    default boolean has(Player player, @Nullable String worldName, BigDecimal amount, String currency) {
+        return has(player, amount, currency);
+    }
+
+    /**
+     * World-aware withdrawal. Providers with per-world balances should override
+     * this method to honor {@code worldName} when non-null.
+     */
+    default boolean withdraw(Player player, @Nullable String worldName, BigDecimal amount, String currency) {
+        return withdraw(player, amount, currency);
+    }
+
+    /**
+     * World-aware deposit (used e.g. for refunds to the original withdrawal
+     * world). Providers with per-world balances should override this method to
+     * honor {@code worldName} when non-null.
+     */
+    default boolean deposit(Player player, @Nullable String worldName, BigDecimal amount, String currency) {
+        return deposit(player, amount, currency);
+    }
 
     // Convenience methods targeting defaultCurrency()
     default String currencyNamePlural() {
