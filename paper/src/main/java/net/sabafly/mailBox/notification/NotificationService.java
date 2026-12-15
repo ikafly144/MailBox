@@ -481,8 +481,7 @@ public class NotificationService {
         CompletableFuture<ToggleQueueOutcome> queued = state.enqueueSerialized(() -> {
             if (state.currentExplicitDisableSeq() != acceptedDisableSeq) {
                 return CompletableFuture.completedFuture(
-                        new ToggleQueueOutcome.Completed(
-                                ToggleResult.enableAttempt(NotificationChannel.ActivationResult.denied(null))));
+                        new ToggleQueueOutcome.Completed(ToggleResult.supersededResult()));
             }
             return preferenceStore.getPreferences(playerId).thenCompose(prefs -> {
                 Config latestCfg = configSupplier.get();
@@ -526,10 +525,34 @@ public class NotificationService {
                 ActivationSaveTracker saveTracker = new ActivationSaveTracker();
                 CompletableFuture<NotificationChannel.ActivationResult> flow = invokeRequestEnable(
                         player, playerId, latestChannel, canonicalId, navigator, state, enableGeneration, saveTracker);
-                if (flow.isDone() && saveTracker.existingSave() == null) {
-                    return finalizeActivationFlow(
-                                    playerId, canonicalId, state, enableGeneration, saveTracker, flow, true)
-                            .thenApply(res -> new ToggleQueueOutcome.Completed(ToggleResult.enableAttempt(res)));
+                if (flow.isDone() && !flow.isCompletedExceptionally()) {
+                    NotificationChannel.ActivationResult immediate = flow.getNow(null);
+                    if (immediate == null || immediate.status() != NotificationChannel.ActivationResult.Status.ACTIVATED) {
+                        return finalizeActivationFlow(
+                                        playerId, canonicalId, state, enableGeneration, saveTracker, flow, true)
+                                .thenApply(res -> new ToggleQueueOutcome.Completed(ToggleResult.enableAttempt(res)));
+                    }
+                    // Try claiming direct in-queue persistence atomically; if another thread already
+                    // called completeActivation() and queued onto tail, release queue first.
+                    boolean[] claimedDirect = {false};
+                    CompletableFuture<Boolean> claimedFuture = saveTracker.saveOnce(() -> {
+                        claimedDirect[0] = true;
+                        if (state.currentGeneration() != enableGeneration) {
+                            return CompletableFuture.completedFuture(false);
+                        }
+                        return preferenceStore.setPreference(playerId, canonicalId, true)
+                                .thenApply(_ -> true);
+                    });
+                    if (claimedDirect[0]) {
+                        return claimedFuture.thenApply(applied -> {
+                            NotificationChannel.ActivationResult finalRes =
+                                    Boolean.TRUE.equals(applied) && state.currentGeneration() == enableGeneration
+                                            ? immediate
+                                            : NotificationChannel.ActivationResult.denied(null);
+                            return (ToggleQueueOutcome) new ToggleQueueOutcome.Completed(
+                                    ToggleResult.enableAttempt(finalRes));
+                        });
+                    }
                 }
                 return CompletableFuture.completedFuture(
                         new ToggleQueueOutcome.ExternalFlowPending(flow, enableGeneration, saveTracker));
