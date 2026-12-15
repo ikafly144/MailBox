@@ -708,8 +708,8 @@ class NotificationServiceTest {
 
         NotificationService.ToggleResult toggleResult = toggleFuture.join();
         assertTrue(disableFuture.join());
-        assertNotNull(toggleResult.activationResult());
-        assertEquals(NotificationChannel.ActivationResult.Status.DENIED, toggleResult.activationResult().status());
+        assertTrue(toggleResult.superseded());
+        assertFalse(toggleResult.disabled());
         assertNull(capturedCtx.get(), "Invalidated toggle must not even start pending flow");
         assertEquals(Boolean.FALSE, persisted.get("discord"));
     }
@@ -1055,6 +1055,171 @@ class NotificationServiceTest {
         assertTrue(disableFuture.join());
         assertEquals(NotificationChannel.ActivationResult.Status.DENIED, enableFuture.join().status());
         assertEquals(0, requestEnableCalls.get());
+    }
+
+
+    @Test
+    void toggleCompleteActivationFollowedImmediatelyByActivatedDoesNotDeadlockQueue() {
+        Config cfg = new Config();
+        Messages msg = new Messages();
+        InMemoryPreferenceStore store = new InMemoryPreferenceStore();
+        Player player = mockOnlinePlayer();
+
+        NotificationChannel discord = new NotificationChannel() {
+            @Override public String id() { return "discord"; }
+            @Override public Component displayName() { return Component.text("Discord"); }
+            @Override public boolean isAvailable() { return true; }
+            @Override public boolean defaultEnabled() { return false; }
+            @Override public void send(Player p, MailNotification n) {}
+            @Override public CompletableFuture<ActivationResult> requestEnable(ActivationContext context) {
+                // Calls completeActivation() synchronously and immediately returns ACTIVATED
+                context.completeActivation();
+                return CompletableFuture.completedFuture(ActivationResult.activated());
+            }
+        };
+
+        var service = new NotificationService(() -> cfg, () -> msg, () -> List.of(discord), store);
+
+        NotificationService.ToggleResult toggleResult = service.toggleChannel(player, "discord", null).join();
+        assertNotNull(toggleResult.activationResult());
+        assertEquals(NotificationChannel.ActivationResult.Status.ACTIVATED, toggleResult.activationResult().status());
+        assertEquals(Boolean.TRUE, store.get(player.getUniqueId(), "discord"));
+
+        // Subsequent disable must also complete cleanly without hanging
+        assertTrue(service.disableChannel(player, "discord").join());
+        assertEquals(Boolean.FALSE, store.get(player.getUniqueId(), "discord"));
+    }
+
+    @Test
+    void disableBetweenCompleteActivationAndExternalActivatedReturnReturnsDeniedWithoutExtraWrite() {
+        Config cfg = new Config();
+        Messages msg = new Messages();
+        Player player = mockOnlinePlayer();
+
+        AtomicInteger saveTrueCount = new AtomicInteger();
+        Map<String, Boolean> persisted = new ConcurrentHashMap<>();
+        NotificationService.PreferenceStore countingStore = new NotificationService.PreferenceStore() {
+            @Override
+            public CompletableFuture<Map<String, Boolean>> getPreferences(UUID playerId) {
+                return CompletableFuture.completedFuture(Map.copyOf(persisted));
+            }
+
+            @Override
+            public CompletableFuture<Void> setPreference(UUID playerId, String channelId, boolean enabled) {
+                if (enabled) {
+                    saveTrueCount.incrementAndGet();
+                }
+                persisted.put(channelId, enabled);
+                return CompletableFuture.completedFuture(null);
+            }
+        };
+
+        CompletableFuture<NotificationChannel.ActivationResult> externalFlow = new CompletableFuture<>();
+        AtomicReference<NotificationChannel.ActivationContext> ctxRef = new AtomicReference<>();
+        NotificationChannel discord = new NotificationChannel() {
+            @Override public String id() { return "discord"; }
+            @Override public Component displayName() { return Component.text("Discord"); }
+            @Override public boolean isAvailable() { return true; }
+            @Override public boolean defaultEnabled() { return false; }
+            @Override public void send(Player p, MailNotification n) {}
+            @Override public CompletableFuture<ActivationResult> requestEnable(ActivationContext context) {
+                ctxRef.set(context);
+                return externalFlow;
+            }
+        };
+
+        var service = new NotificationService(() -> cfg, () -> msg, () -> List.of(discord), countingStore);
+
+        CompletableFuture<NotificationService.ToggleResult> toggleFuture =
+                service.toggleChannel(player, "discord", null);
+
+        // External flow calls completeActivation() first (persists true once)
+        assertTrue(ctxRef.get().completeActivation().join());
+        assertEquals(1, saveTrueCount.get());
+
+        // Player disables before external flow finishes returning ACTIVATED
+        assertTrue(service.disableChannel(player, "discord").join());
+        assertEquals(Boolean.FALSE, persisted.get("discord"));
+
+        // Now external flow completes with ACTIVATED
+        externalFlow.complete(NotificationChannel.ActivationResult.activated());
+        NotificationService.ToggleResult result = toggleFuture.join();
+        assertNotNull(result.activationResult());
+        assertEquals(NotificationChannel.ActivationResult.Status.DENIED, result.activationResult().status());
+        assertEquals(1, saveTrueCount.get(), "Must not issue an extra save after disable");
+        assertEquals(Boolean.FALSE, persisted.get("discord"));
+    }
+
+    @Test
+    void toggleEnabledChannelSupersededByExplicitDisableReturnsSupersededWithoutReportingDisabledSuccess() {
+        Config cfg = new Config();
+        Messages msg = new Messages();
+        Player player = mockOnlinePlayer();
+
+        CompletableFuture<Map<String, Boolean>> readGate = new CompletableFuture<>();
+        CompletableFuture<Void> disableWriteGate = new CompletableFuture<>();
+        NotificationService.PreferenceStore gatedStore = new NotificationService.PreferenceStore() {
+            @Override
+            public CompletableFuture<Map<String, Boolean>> getPreferences(UUID playerId) {
+                return readGate;
+            }
+
+            @Override
+            public CompletableFuture<Void> setPreference(UUID playerId, String channelId, boolean enabled) {
+                return disableWriteGate;
+            }
+        };
+
+        NotificationChannel chat = stubChannel("chat", true, true, new ArrayList<>());
+        var service = new NotificationService(() -> cfg, () -> msg, () -> List.of(chat), gatedStore);
+
+        CompletableFuture<NotificationService.ToggleResult> toggleFuture =
+                service.toggleChannel(player, "chat", null);
+        CompletableFuture<Boolean> disableFuture = service.disableChannel(player, "chat");
+
+        readGate.complete(Map.of("chat", true));
+        NotificationService.ToggleResult toggleResult = toggleFuture.join();
+        assertTrue(toggleResult.superseded());
+        assertFalse(toggleResult.disabled(), "Superseded toggle must not report disabled success before explicit disable completes");
+
+        disableWriteGate.completeExceptionally(new RuntimeException("db error"));
+        assertTrue(disableFuture.isCompletedExceptionally() || disableFuture.handle((_, e) -> e != null).join());
+    }
+
+    @Test
+    void synchronousExceptionFromToggleDisableSaveReleasesInFlightDisableFlag() {
+        Config cfg = new Config();
+        Messages msg = new Messages();
+        Player player = mockOnlinePlayer();
+
+        AtomicBoolean throwOnWrite = new AtomicBoolean(true);
+        NotificationService.PreferenceStore flakyStore = new NotificationService.PreferenceStore() {
+            @Override
+            public CompletableFuture<Map<String, Boolean>> getPreferences(UUID playerId) {
+                return CompletableFuture.completedFuture(Map.of("chat", true));
+            }
+
+            @Override
+            public CompletableFuture<Void> setPreference(UUID playerId, String channelId, boolean enabled) {
+                if (throwOnWrite.get()) {
+                    throw new IllegalStateException("executor rejected");
+                }
+                return CompletableFuture.completedFuture(null);
+            }
+        };
+
+        List<String> sent = new ArrayList<>();
+        NotificationChannel chat = stubChannel("chat", true, true, sent);
+        var service = new NotificationService(() -> cfg, () -> msg, () -> List.of(chat), flakyStore);
+
+        CompletableFuture<NotificationService.ToggleResult> failedToggle =
+                service.toggleChannel(player, "chat", null);
+        assertTrue(failedToggle.handle((_, e) -> e != null).join());
+
+        // Because activeDisables was released despite the synchronous throw, subsequent dispatch works
+        throwOnWrite.set(false);
+        service.notifyNewMail(player, 1);
+        assertEquals(List.of("chat"), sent);
     }
 
     private static NotificationChannel stubChannel(

@@ -170,4 +170,51 @@ class ConfigMigrationTest {
         CommentedConfigurationNode onDisk = loadYaml(coreConfig);
         assertEquals("CHAT", onDisk.node("notification", "mode").getString());
     }
+
+    @Test
+    void retriesRemovingCoreLegacyToastSectionWhenModuleConfigWasAlreadySaved(@TempDir Path tempDir)
+            throws Exception {
+        String legacyYaml = """
+                locale: en
+                notification:
+                  mode: BOTH
+                  toast:
+                    enabled: false
+                    login-delay-ticks: 120
+                    new-mail:
+                      enabled: true
+                      icon: diamond
+                      frame: CHALLENGE
+                """;
+        Path coreConfig = tempDir.resolve("config.yml");
+        Files.writeString(coreConfig, legacyYaml);
+
+        Path moduleCfgPath = tempDir.resolve("modules/packetevents/config.yml");
+        java.util.concurrent.atomic.AtomicBoolean failCoreSave = new java.util.concurrent.atomic.AtomicBoolean(true);
+        ConfigLoader loader = new ConfigLoader(tempDir) {
+            @Override
+            void saveConfigNode(YamlConfigurationLoader yamlLoader, CommentedConfigurationNode node) throws Exception {
+                if (failCoreSave.get()) {
+                    throw new java.io.IOException("simulated core save failure");
+                }
+                super.saveConfigNode(yamlLoader, node);
+            }
+        };
+
+        // First attempt: module config is written, but core config save fails so notification.toast remains
+        ToastChannelConfig first = ToastChannelConfig.loadOrMigrate(moduleCfgPath, loader);
+        assertEquals(120, first.loginDelayTicks);
+        assertTrue(Files.exists(moduleCfgPath));
+        assertFalse(loadYaml(coreConfig).node("notification", "toast").virtual());
+
+        // Customize module config to verify subsequent retry does NOT overwrite it
+        String customModuleYaml = Files.readString(moduleCfgPath).replace("120", "240");
+        Files.writeString(moduleCfgPath, customModuleYaml);
+
+        // Second attempt with core save restored: module config preserved, core notification.toast removed
+        failCoreSave.set(false);
+        ToastChannelConfig second = ToastChannelConfig.loadOrMigrate(moduleCfgPath, loader);
+        assertEquals(240, second.loginDelayTicks);
+        assertTrue(loadYaml(coreConfig).node("notification", "toast").virtual());
+    }
 }

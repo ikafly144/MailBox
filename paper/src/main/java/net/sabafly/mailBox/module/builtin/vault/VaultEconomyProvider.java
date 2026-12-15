@@ -128,12 +128,11 @@ public final class VaultEconomyProvider implements EconomyProvider {
     public boolean supportsCurrency(String currency) {
         CurrencyMapping mapping = buildCurrencyMapping();
         String normalized = currency.trim().toLowerCase(Locale.ROOT);
-        if (mapping.keyToRaw().containsKey(normalized)) {
-            return true;
+        if (!economy.hasMultiCurrencySupport()) {
+            return mapping.defaultResolved()
+                    && mapping.defaultKey().equalsIgnoreCase(normalized);
         }
-        return !economy.hasMultiCurrencySupport()
-                && mapping.defaultResolved()
-                && mapping.defaultKey().equalsIgnoreCase(normalized);
+        return mapping.keyToRaw().containsKey(normalized);
     }
 
     @Override

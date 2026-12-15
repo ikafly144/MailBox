@@ -186,7 +186,7 @@ public class ConfigLoader implements LegacyConfigMigrator {
                 boolean coreMigrated = migrateLegacyNotificationChannels(root);
                 if (!migrator.test(target)) {
                     if (coreMigrated) {
-                        loader.save(root);
+                        saveConfigNode(loader, root);
                         this.config = root.get(Config.class, this.config);
                     }
                     return false;
@@ -197,7 +197,7 @@ public class ConfigLoader implements LegacyConfigMigrator {
                     Object[] parentPath = path.subList(0, path.size() - 1).toArray();
                     root.node(parentPath).removeChild(path.getLast());
                 }
-                loader.save(root);
+                saveConfigNode(loader, root);
                 if (coreMigrated) {
                     this.config = root.get(Config.class, this.config);
                 }

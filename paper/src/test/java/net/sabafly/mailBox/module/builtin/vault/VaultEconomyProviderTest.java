@@ -285,4 +285,27 @@ class VaultEconomyProviderTest {
         assertTrue(provider.deposit(player, BigDecimal.TEN, "default"));
         verify(economy).deposit("MailBox", uuid, "world", "Default", BigDecimal.TEN);
     }
+
+    @Test
+    void singleCurrencyModeAllowsOnlyCurrentDefaultKeyEvenIfOtherCurrenciesWerePersisted(@TempDir Path tempDir) {
+        Path mappingFile = tempDir.resolve("currencies.yml");
+        Economy economy = Mockito.mock(Economy.class);
+        when(economy.isEnabled()).thenReturn(true);
+        when(economy.hasMultiCurrencySupport()).thenReturn(true);
+        when(economy.getDefaultCurrency("MailBox")).thenReturn("Gold");
+        when(economy.currencies()).thenReturn(List.of("Gold", "Gems"));
+
+        var initial = new VaultEconomyProvider(economy, "MailBox", mappingFile);
+        assertEquals(Set.of("gold", "gems"), initial.currencies());
+
+        // Backend switches to single-currency mode with "Gems" as default
+        when(economy.hasMultiCurrencySupport()).thenReturn(false);
+        when(economy.getDefaultCurrency("MailBox")).thenReturn("Gems");
+
+        var singleMode = new VaultEconomyProvider(economy, "MailBox", mappingFile);
+        assertTrue(singleMode.supportsCurrency("gems"));
+        assertFalse(singleMode.supportsCurrency("gold"),
+                "Single-currency mode must not accept stale persisted keys for other currencies");
+        assertEquals(Set.of("gems"), singleMode.currencies());
+    }
 }

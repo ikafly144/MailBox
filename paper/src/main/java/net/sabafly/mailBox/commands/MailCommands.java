@@ -741,6 +741,9 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                         () -> "Missing permission: " + requiredNode)
                                                         .create();
                                 }
+                                if (requestedId == null) {
+                                        internal = currencyAttachment.withCurrency(targetId);
+                                }
                         }
                         database().createTemplateAttachment(template, internal);
                         context.getSource().getSender().sendMessage(miniMessage().deserialize(
@@ -983,6 +986,9 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                 player.sendMessage(miniMessage().deserialize(
                                                                 msg.notifyUnknownChannel,
                                                                 Placeholder.unparsed("channel", channelId)));
+                                                return;
+                                        }
+                                        if (toggleResult.superseded()) {
                                                 return;
                                         }
                                         Component channelName = MailBox.tryExtensions()

@@ -24,6 +24,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
 /**
@@ -89,18 +90,23 @@ public class NotificationService {
     public record ToggleResult(
             boolean found,
             boolean disabled,
+            boolean superseded,
             NotificationChannel.@Nullable ActivationResult activationResult) {
 
         public static ToggleResult notFound() {
-            return new ToggleResult(false, false, null);
+            return new ToggleResult(false, false, false, null);
         }
 
         public static ToggleResult disabledResult() {
-            return new ToggleResult(true, true, null);
+            return new ToggleResult(true, true, false, null);
+        }
+
+        public static ToggleResult supersededResult() {
+            return new ToggleResult(true, false, true, null);
         }
 
         public static ToggleResult enableAttempt(NotificationChannel.ActivationResult result) {
-            return new ToggleResult(true, false, Objects.requireNonNull(result, "result"));
+            return new ToggleResult(true, false, false, Objects.requireNonNull(result, "result"));
         }
     }
 
@@ -118,17 +124,34 @@ public class NotificationService {
      * {@code ACTIVATED} does not issue a redundant second write.
      */
     private static final class ActivationSaveTracker {
-        private @Nullable CompletableFuture<Boolean> saveFuture;
+        private final AtomicReference<@Nullable CompletableFuture<Boolean>> saveFuture = new AtomicReference<>();
 
-        synchronized @Nullable CompletableFuture<Boolean> existingSave() {
-            return saveFuture;
+        @Nullable CompletableFuture<Boolean> existingSave() {
+            return saveFuture.get();
         }
 
-        synchronized CompletableFuture<Boolean> saveOnce(Supplier<CompletableFuture<Boolean>> saver) {
-            if (saveFuture == null) {
-                saveFuture = saver.get();
+        CompletableFuture<Boolean> saveOnce(Supplier<CompletableFuture<Boolean>> saver) {
+            CompletableFuture<Boolean> existing = saveFuture.get();
+            if (existing != null) {
+                return existing;
             }
-            return saveFuture;
+            CompletableFuture<Boolean> slot = new CompletableFuture<>();
+            if (!saveFuture.compareAndSet(null, slot)) {
+                CompletableFuture<Boolean> winner = saveFuture.get();
+                return winner != null ? winner : slot;
+            }
+            try {
+                saver.get().whenComplete((applied, err) -> {
+                    if (err != null) {
+                        slot.completeExceptionally(err);
+                    } else {
+                        slot.complete(applied);
+                    }
+                });
+            } catch (Throwable t) {
+                slot.completeExceptionally(t);
+            }
+            return slot;
         }
     }
 
@@ -475,10 +498,11 @@ public class NotificationService {
                 if (currentlyEnabled) {
                     if (state.currentExplicitDisableSeq() != acceptedDisableSeq) {
                         return CompletableFuture.completedFuture(
-                                new ToggleQueueOutcome.Completed(ToggleResult.disabledResult()));
+                                new ToggleQueueOutcome.Completed(ToggleResult.supersededResult()));
                     }
                     state.beginInQueueDisable();
-                    return preferenceStore.setPreference(playerId, canonicalId, false)
+                    return CompletableFuture.completedFuture(null)
+                            .thenCompose(_ -> preferenceStore.setPreference(playerId, canonicalId, false))
                             .thenRun(() -> invokeDisableHookSafely(latestChannel, canonicalId, player))
                             .whenComplete((_, _) -> state.endInQueueDisable())
                             .thenApply(_ -> (ToggleQueueOutcome) new ToggleQueueOutcome.Completed(
@@ -495,15 +519,14 @@ public class NotificationService {
                 synchronized (state) {
                     if (state.currentExplicitDisableSeq() != acceptedDisableSeq) {
                         return CompletableFuture.completedFuture(
-                                new ToggleQueueOutcome.Completed(
-                                        ToggleResult.enableAttempt(NotificationChannel.ActivationResult.denied(null))));
+                                new ToggleQueueOutcome.Completed(ToggleResult.supersededResult()));
                     }
                     enableGeneration = state.currentGeneration();
                 }
                 ActivationSaveTracker saveTracker = new ActivationSaveTracker();
                 CompletableFuture<NotificationChannel.ActivationResult> flow = invokeRequestEnable(
                         player, playerId, latestChannel, canonicalId, navigator, state, enableGeneration, saveTracker);
-                if (flow.isDone()) {
+                if (flow.isDone() && saveTracker.existingSave() == null) {
                     return finalizeActivationFlow(
                                     playerId, canonicalId, state, enableGeneration, saveTracker, flow, true)
                             .thenApply(res -> new ToggleQueueOutcome.Completed(ToggleResult.enableAttempt(res)));
@@ -578,9 +601,10 @@ public class NotificationService {
             if (result.status() == NotificationChannel.ActivationResult.Status.ACTIVATED) {
                 CompletableFuture<Boolean> existingSave = saveTracker.existingSave();
                 if (existingSave != null) {
-                    return existingSave.thenApply(applied -> Boolean.TRUE.equals(applied)
-                            ? result
-                            : NotificationChannel.ActivationResult.denied(null));
+                    return existingSave.thenApply(applied ->
+                            Boolean.TRUE.equals(applied) && state.currentGeneration() == requestGeneration
+                                    ? result
+                                    : NotificationChannel.ActivationResult.denied(null));
                 }
                 if (alreadySerialized) {
                     CompletableFuture<Boolean> save = saveTracker.saveOnce(() -> {

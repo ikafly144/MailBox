@@ -72,6 +72,9 @@ public class ToastChannelConfig {
             }
             var node = loader.load();
             ToastChannelConfig loaded = node.get(ToastChannelConfig.class);
+            // Retry removing core notification.toast if a previous migration saved this file
+            // before core config.yml write-back succeeded, without overwriting this file.
+            migrator.migrateSection(LEGACY_TOAST_PATH, _ -> true);
             return loaded != null ? loaded : new ToastChannelConfig();
         } catch (Exception e) {
             LOGGER.warn("Failed to load toast channel config from {}", file, e);
