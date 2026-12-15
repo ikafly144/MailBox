@@ -1,12 +1,17 @@
 package net.sabafly.mailbox.api.attachment;
 
+import org.jspecify.annotations.Nullable;
 
 import java.util.Objects;
 
 /**
- * Vault currency payload deposited to the claiming player.
+ * Currency payload deposited to the claiming player.
+ * <p>
+ * When {@code currency} is {@code null}, the payload targets the default
+ * economy provider's default currency (preserving backward compatibility with
+ * legacy Vault-only attachments).
  */
-public record VaultValueContent(Double value) implements AttachmentContent<Double> {
+public record VaultValueContent(Double value, @Nullable CurrencyId currency) implements AttachmentContent<Double> {
 
     public VaultValueContent {
         Objects.requireNonNull(value, "value");
@@ -15,8 +20,16 @@ public record VaultValueContent(Double value) implements AttachmentContent<Doubl
         }
     }
 
+    public VaultValueContent(Double value) {
+        this(value, null);
+    }
+
     public VaultValueContent(double value) {
-        this(Double.valueOf(value));
+        this(Double.valueOf(value), null);
+    }
+
+    public VaultValueContent(double value, @Nullable CurrencyId currency) {
+        this(Double.valueOf(value), currency);
     }
 
     public double amount() {

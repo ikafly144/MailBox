@@ -25,6 +25,8 @@ import net.sabafly.mailbox.api.module.ModuleDescriptor;
 import net.sabafly.mailbox.api.module.ModuleState;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.sabafly.mailBox.MailBox;
+import net.sabafly.mailBox.module.extension.AttachmentCommandContributor;
+import net.sabafly.mailbox.api.attachment.AttachmentFactory;
 import net.sabafly.mailBox.commands.arguments.DurationArgumentType;
 import net.sabafly.mailBox.commands.arguments.MailTemplateArgumentType;
 import net.sabafly.mailBox.commands.arguments.MailUserArgumentType;
@@ -527,7 +529,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
 
         private static <A extends ArgumentBuilder<CommandSourceStack, A>> A addAttachmentNode(A node) {
                 var factory = new AttachmentFactoryImpl();
-                return node.then(Commands.literal("type")
+                var typeNode = Commands.literal("type")
                                 .then(Commands.literal("item")
                                                 .requires(context -> context.getSender()
                                                                 .hasPermission("mailbox.attachment.item"))
@@ -563,22 +565,6 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                                                         String.class);
                                                                                         return factory.command(command);
                                                                                 })))
-                                .then(Commands.literal("vault_value")
-                                                .requires(context -> context.getSender()
-                                                                .hasPermission("mailbox.attachment.vault"))
-                                                .requires(_ -> MailBox.isVaultEnabled())
-                                                .then(
-                                                                attachmentIcon(
-                                                                                Commands.argument("amount",
-                                                                                                FloatArgumentType
-                                                                                                                .floatArg(0.001f)),
-                                                                                c -> {
-                                                                                        var amount = c.getArgument(
-                                                                                                        "amount",
-                                                                                                        Float.class);
-                                                                                        return factory.vaultValue(
-                                                                                                        amount);
-                                                                                })))
                                 .then(Commands.literal("message")
                                                 .requires(context -> context.getSender()
                                                                 .hasPermission("mailbox.attachment.message"))
@@ -591,7 +577,33 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                                                         "message",
                                                                                                         Component.class);
                                                                                         return factory.message(message);
-                                                                                }))));
+                                                                                })));
+                AttachmentCommandContributor.CommandSupport support = new AttachmentCommandContributor.CommandSupport() {
+                        @Override
+                        public AttachmentFactory attachmentFactory() {
+                                return factory;
+                        }
+
+                        @Override
+                        public <B extends ArgumentBuilder<CommandSourceStack, B>> B withIconAndExpiration(
+                                        B argNode,
+                                        Function<CommandContext<CommandSourceStack>, Attachment.Builder<?>> builderSupplier) {
+                                return attachmentIcon(argNode, builderSupplier);
+                        }
+
+                        @Override
+                        public <B extends ArgumentBuilder<CommandSourceStack, B>> B withNameIconAndExpiration(
+                                        B argNode,
+                                        Function<CommandContext<CommandSourceStack>, Attachment.Builder<?>> builderSupplier) {
+                                return attachmentName(argNode, builderSupplier);
+                        }
+                };
+                MailBox.tryExtensions().ifPresent(ext -> {
+                        for (AttachmentCommandContributor contributor : ext.attachmentCommandContributors()) {
+                                typeNode.then(contributor.buildNode(support));
+                        }
+                });
+                return node.then(typeNode);
         }
 
         private static <A extends ArgumentBuilder<CommandSourceStack, A>> A attachmentName(

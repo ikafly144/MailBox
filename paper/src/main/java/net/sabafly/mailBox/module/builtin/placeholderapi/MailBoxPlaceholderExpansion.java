@@ -1,4 +1,4 @@
-package net.sabafly.mailBox.hook;
+package net.sabafly.mailBox.module.builtin.placeholderapi;
 
 import me.clip.placeholderapi.expansion.PlaceholderExpansion;
 import net.kyori.adventure.text.minimessage.MiniMessage;

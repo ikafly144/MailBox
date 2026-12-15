@@ -8,12 +8,12 @@ import net.kyori.adventure.text.JoinConfiguration;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.sabafly.mailBox.MailBox;
+import net.sabafly.mailBox.module.extension.AttachmentUiContributor;
 import net.sabafly.mailBox.configuration.Config;
 import net.sabafly.mailBox.configuration.Messages;
 import net.sabafly.mailBox.configuration.type.Duration;
 import net.sabafly.mailBox.mail.IAttachment;
 import net.sabafly.mailBox.mail.attachments.ItemAttachment;
-import net.sabafly.mailBox.mail.attachments.VaultValueAttachment;
 import net.sabafly.mailBox.ui.core.DialogClickScope;
 import net.sabafly.mailBox.ui.core.ScreenNavigator;
 import net.sabafly.mailBox.ui.core.UiComponents;
@@ -22,7 +22,6 @@ import net.sabafly.mailBox.ui.dialog.DialogBuilderHelper;
 import net.sabafly.mailBox.ui.dialog.DialogScreen;
 import net.sabafly.mailBox.ui.dialog.TextInputDialogScreen;
 import net.sabafly.mailBox.ui.inventory.ItemPickerScreen;
-import net.sabafly.mailBox.utils.EconomyUtils;
 import net.sabafly.mailBox.utils.ThreadUtils;
 import org.bukkit.entity.Player;
 import org.jspecify.annotations.NullMarked;
@@ -35,7 +34,6 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import java.util.function.Function;
-import java.util.regex.Matcher;
 
 import static net.kyori.adventure.text.minimessage.MiniMessage.miniMessage;
 import static net.sabafly.mailBox.MailBox.config;
@@ -187,37 +185,60 @@ public class AttachmentListDialogScreen extends DialogScreen {
                     }));
         }
 
-        if (!codMode && viewer.hasPermission("mailbox.attachment.vault") && MailBox.isVaultEnabled()) {
-            String currency = EconomyUtils.getEconomy().currencyNamePlural();
-            Component title = miniMessage().deserialize(
-                    msg.attachmentAppendVault.replaceAll("\\{currency}", Matcher.quoteReplacement(currency)));
-            actions.add(DialogBuilderHelper.button(
-                    title,
-                    BUTTON_WIDTH,
-                    (_, _) -> {
-                        if (!canAddMore(cfg)) {
-                            errorBanner = miniMessage().deserialize(msg.composeAttachmentLimitError);
-                            refresh();
-                            return;
-                        }
-                        navigator.push(new TextInputDialogScreen(
-                                viewer,
-                                navigator,
-                                title,
-                                raw -> {
-                                    try {
-                                        double amount = Double.parseDouble(raw);
-                                        if (!Double.isFinite(amount) || amount <= 0) {
-                                            errorBanner = miniMessage().deserialize(msg.composeInvalidVaultAmount);
-                                            return;
-                                        }
-                                        addAttachment(VaultValueAttachment.createNew(amount), cfg);
-                                    } catch (NumberFormatException e) {
-                                        errorBanner = miniMessage().deserialize(msg.composeInvalidVaultAmount);
-                                    }
-                                }));
-                    }));
-        }
+        AttachmentUiContributor.Context contributorContext = new AttachmentUiContributor.Context() {
+            @Override
+            public Player viewer() {
+                return viewer;
+            }
+
+            @Override
+            public ScreenNavigator navigator() {
+                return navigator;
+            }
+
+            @Override
+            public Config config() {
+                return cfg;
+            }
+
+            @Override
+            public Messages messages() {
+                return msg;
+            }
+
+            @Override
+            public boolean codMode() {
+                return codMode;
+            }
+
+            @Override
+            public int buttonWidth() {
+                return BUTTON_WIDTH;
+            }
+
+            @Override
+            public boolean canAddMore() {
+                return AttachmentListDialogScreen.this.canAddMore(cfg);
+            }
+
+            @Override
+            public void addAttachment(IAttachment<?, ?> attachment) {
+                AttachmentListDialogScreen.this.addAttachment(attachment, cfg);
+            }
+
+            @Override
+            public void showError(Component message) {
+                errorBanner = message;
+                refresh();
+            }
+        };
+        MailBox.tryExtensions().ifPresent(ext -> {
+            for (AttachmentUiContributor contributor : ext.attachmentUiContributors()) {
+                if (contributor.isAvailable(viewer, codMode)) {
+                    actions.addAll(contributor.buildButtons(contributorContext));
+                }
+            }
+        });
 
         if (viewer.hasPermission("mailbox.attachment.command")) {
             actions.add(DialogBuilderHelper.button(

@@ -1,25 +1,60 @@
 package net.sabafly.mailBox.utils;
 
 import net.sabafly.mailBox.MailBox;
+import net.sabafly.mailBox.module.extension.EconomyProvider;
+import net.sabafly.mailBox.module.extension.ModuleExtensions;
+import net.sabafly.mailBox.module.extension.ResolvedCurrency;
+import net.sabafly.mailbox.api.attachment.CurrencyId;
+import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
 
 import java.text.DecimalFormat;
-import java.util.Objects;
+import java.util.Optional;
 
-public class EconomyUtils {
+/**
+ * Safe façade over {@link ModuleExtensions}'s registered {@link EconomyProvider}s.
+ */
+@NullMarked
+public final class EconomyUtils {
 
-    public static net.milkbowl.vault.economy.Economy getEconomy() {
-        return Objects.requireNonNull(MailBox.getInstance().getServer().getServicesManager()
-                .getRegistration(net.milkbowl.vault.economy.Economy.class)).getProvider();
+    private EconomyUtils() {
+    }
+
+    public static boolean isAvailable() {
+        return MailBox.tryExtensions().map(ModuleExtensions::hasAvailableEconomy).orElse(false);
+    }
+
+    public static EconomyProvider primary() {
+        return MailBox.tryExtensions().map(ModuleExtensions::primaryEconomy).orElse(EconomyProvider.NO_OP);
+    }
+
+    public static Optional<ResolvedCurrency> resolve(@Nullable CurrencyId currencyId) {
+        return MailBox.tryExtensions().flatMap(ext -> ext.resolveCurrency(currencyId));
+    }
+
+    public static String currencyNamePlural() {
+        return currencyNamePlural(null);
+    }
+
+    public static String currencyNamePlural(@Nullable CurrencyId currencyId) {
+        return resolve(currencyId)
+                .map(ResolvedCurrency::currencyNamePlural)
+                .orElse("");
     }
 
     public static String formatSafe(double amount) {
-        if (MailBox.isVaultEnabled()) {
+        return formatSafe(amount, null);
+    }
+
+    public static String formatSafe(double amount, @Nullable CurrencyId currencyId) {
+        Optional<ResolvedCurrency> resolved = resolve(currencyId);
+        if (resolved.isPresent()) {
             try {
-                return getEconomy().format(amount);
+                return resolved.get().format(amount);
             } catch (Exception ignored) {
             }
         }
-        return new DecimalFormat("#.##").format(amount);
+        String fallback = new DecimalFormat("#.##").format(amount);
+        return currencyId != null ? fallback + " (" + currencyId.asString() + ")" : fallback;
     }
-
 }

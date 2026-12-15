@@ -1,4 +1,4 @@
-package net.sabafly.mailBox.hook;
+package net.sabafly.mailBox.module.builtin.placeholderapi;
 
 import net.sabafly.mailBox.configuration.Config;
 import net.sabafly.mailBox.configuration.Messages;

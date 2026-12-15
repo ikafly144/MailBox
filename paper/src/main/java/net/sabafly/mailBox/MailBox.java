@@ -11,11 +11,11 @@ import net.sabafly.mailBox.database.Database;
 import net.sabafly.mailBox.listener.PlayerListener;
 import net.sabafly.mailBox.mail.SystemMailUser;
 import net.sabafly.mailBox.module.ModuleManagerImpl;
-import net.sabafly.mailBox.module.builtin.PacketEventsModule;
-import net.sabafly.mailBox.module.builtin.PlaceholderApiModule;
-import net.sabafly.mailBox.module.builtin.VaultModule;
+import net.sabafly.mailBox.module.builtin.packetevents.PacketEventsModule;
+import net.sabafly.mailBox.module.builtin.placeholderapi.PlaceholderApiModule;
+import net.sabafly.mailBox.module.builtin.vault.VaultModule;
+import net.sabafly.mailBox.module.extension.ModuleExtensions;
 import net.sabafly.mailBox.notification.NotificationService;
-import net.sabafly.mailBox.notification.ToastNotifier;
 import net.sabafly.mailBox.schedule.ScheduleManager;
 import net.sabafly.mailBox.service.AsyncExecutor;
 import net.sabafly.mailBox.service.EventBusImpl;
@@ -48,7 +48,6 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicReference;
 
 @NullMarked
 public final class MailBox extends JavaPlugin {
@@ -59,6 +58,7 @@ public final class MailBox extends JavaPlugin {
     private static @Nullable Logger logger;
 
     private final ConfigLoader config;
+    private final ModuleExtensions extensions = new ModuleExtensions();
     private @Nullable Database database;
     private @Nullable AsyncExecutor asyncExecutor;
     private @Nullable UiManager uiManager;
@@ -67,10 +67,6 @@ public final class MailBox extends JavaPlugin {
     private @Nullable ScheduleManager scheduleManager;
     private @Nullable PlayerMailStatsCache statsCache;
     private @Nullable NotificationService notificationService;
-    private final AtomicReference<ToastNotifier> toastNotifier = new AtomicReference<>(ToastNotifier.NO_OP);
-    private @Nullable VaultModule vaultModule;
-    private @Nullable PlaceholderApiModule placeholderApiModule;
-    private @Nullable PacketEventsModule packetEventsModule;
 
     public MailBox(ConfigLoader config) {
         this.config = Objects.requireNonNull(config, "config");
@@ -100,7 +96,7 @@ public final class MailBox extends JavaPlugin {
                 this,
                 MailBox::config,
                 MailBox::messages,
-                this.toastNotifier::get);
+                this.extensions::toastNotifier);
 
         var eventBus = new EventBusImpl();
         var userService = new UserServiceImpl(this.database, this.asyncExecutor);
@@ -108,7 +104,7 @@ public final class MailBox extends JavaPlugin {
                 this.database,
                 this.asyncExecutor,
                 MailBox::config,
-                MailBox::isVaultEnabled,
+                this.extensions::hasAvailableEconomy,
                 eventBus,
                 this.statsCache::invalidateAndRefresh);
         var templateService = new TemplateServiceImpl(
@@ -116,7 +112,7 @@ public final class MailBox extends JavaPlugin {
                 this.asyncExecutor,
                 mailService,
                 MailBox::config,
-                MailBox::isVaultEnabled,
+                this.extensions::hasAvailableEconomy,
                 this.statsCache::invalidateAndRefresh);
         this.uiManager = new UiManager(this, userService, mailService, templateService);
         this.uiManager.register();
@@ -128,17 +124,7 @@ public final class MailBox extends JavaPlugin {
                 () -> Objects.requireNonNull(this.api, "MailBoxAPI is not initialized"),
                 eventBus,
                 getClass().getClassLoader());
-
-        String pluginVersion = getPluginMeta().getVersion();
-        List<String> pluginAuthors = getPluginMeta().getAuthors();
-        this.vaultModule = new VaultModule(this);
-        this.placeholderApiModule = new PlaceholderApiModule(this, this.statsCache);
-        this.packetEventsModule = new PacketEventsModule(this, this.toastNotifier);
-        this.moduleManager.registerBuiltin(VaultModule.descriptor(pluginVersion, pluginAuthors), this.vaultModule);
-        this.moduleManager.registerBuiltin(
-                PlaceholderApiModule.descriptor(pluginVersion, pluginAuthors), this.placeholderApiModule);
-        this.moduleManager.registerBuiltin(
-                PacketEventsModule.descriptor(pluginVersion, pluginAuthors), this.packetEventsModule);
+        registerBuiltinModules(this.moduleManager);
 
         this.api = new MailBoxApiImpl(
                 userService, mailService, templateService, this.uiManager, eventBus, this.moduleManager);
@@ -165,6 +151,20 @@ public final class MailBox extends JavaPlugin {
         Bukkit.getAsyncScheduler().runAtFixedRate(this, _ -> updateCheck(), 1, 6L * 60 * 60, TimeUnit.SECONDS);
     }
 
+    private void registerBuiltinModules(ModuleManagerImpl manager) {
+        String pluginVersion = getPluginMeta().getVersion();
+        List<String> pluginAuthors = getPluginMeta().getAuthors();
+        manager.registerBuiltin(
+                VaultModule.descriptor(pluginVersion, pluginAuthors),
+                new VaultModule(this, this.extensions));
+        manager.registerBuiltin(
+                PlaceholderApiModule.descriptor(pluginVersion, pluginAuthors),
+                new PlaceholderApiModule(this, Objects.requireNonNull(this.statsCache), this.extensions));
+        manager.registerBuiltin(
+                PacketEventsModule.descriptor(pluginVersion, pluginAuthors),
+                new PacketEventsModule(this, this.extensions));
+    }
+
     @Override
     public void onDisable() {
         if (scheduleManager != null) {
@@ -174,10 +174,6 @@ public final class MailBox extends JavaPlugin {
             moduleManager.shutdown();
             moduleManager = null;
         }
-        toastNotifier.set(ToastNotifier.NO_OP);
-        vaultModule = null;
-        placeholderApiModule = null;
-        packetEventsModule = null;
         if (statsCache != null) {
             statsCache.clear();
         }
@@ -219,6 +215,15 @@ public final class MailBox extends JavaPlugin {
         return plugin == null ? Optional.empty() : Optional.of(plugin.config.localeManager().messages());
     }
 
+    public static Optional<ModuleExtensions> tryExtensions() {
+        MailBox plugin = instance;
+        return plugin == null ? Optional.empty() : Optional.of(plugin.extensions);
+    }
+
+    public static ModuleExtensions extensions() {
+        return getInstance().extensions;
+    }
+
     public static Config config() {
         return getInstance().config.config();
     }
@@ -257,21 +262,6 @@ public final class MailBox extends JavaPlugin {
         if (plugin.moduleManager != null) {
             plugin.moduleManager.reloadAll();
         }
-    }
-
-    public static boolean isVaultEnabled() {
-        MailBox plugin = instance;
-        return plugin != null && plugin.vaultModule != null && plugin.vaultModule.isAvailable();
-    }
-
-    public static boolean isPlaceholderApiEnabled() {
-        MailBox plugin = instance;
-        return plugin != null && plugin.placeholderApiModule != null && plugin.placeholderApiModule.isAvailable();
-    }
-
-    public static boolean isPacketEventsEnabled() {
-        MailBox plugin = instance;
-        return plugin != null && plugin.packetEventsModule != null && plugin.packetEventsModule.isAvailable();
     }
 
     private void updateCheck() {

@@ -1,10 +1,11 @@
 package net.sabafly.mailBox.mail.attachments;
 
 import net.kyori.adventure.text.Component;
-import net.sabafly.mailBox.MailBox;
+import net.sabafly.mailBox.module.extension.ResolvedCurrency;
 import net.sabafly.mailBox.utils.EconomyUtils;
 import net.sabafly.mailbox.api.attachment.Attachment;
 import net.sabafly.mailbox.api.attachment.AttachmentType;
+import net.sabafly.mailbox.api.attachment.CurrencyId;
 import net.sabafly.mailbox.api.attachment.VaultValueContent;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
@@ -13,7 +14,7 @@ import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 
 import java.nio.ByteBuffer;
-import java.text.DecimalFormat;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.UUID;
@@ -26,6 +27,8 @@ import static net.sabafly.mailBox.MailBox.messages;
 @NullMarked
 public class VaultValueAttachment extends BaseAttachment<VaultValueAttachment, VaultValueContent> {
 
+    private static final int LEGACY_BINARY_LENGTH = 8;
+
     private final VaultValueContent value;
 
     public VaultValueAttachment(
@@ -35,53 +38,103 @@ public class VaultValueAttachment extends BaseAttachment<VaultValueAttachment, V
             @Nullable LocalDateTime receivedTime,
             @Nullable Duration expireDuration,
             double value) {
+        this(name, received, previewItem, receivedTime, expireDuration, value, null);
+    }
+
+    public VaultValueAttachment(
+            String name,
+            boolean received,
+            ItemStack previewItem,
+            @Nullable LocalDateTime receivedTime,
+            @Nullable Duration expireDuration,
+            double value,
+            @Nullable CurrencyId currency) {
         super(name, AttachmentType.VAULT_VALUE, received, previewItem, receivedTime, expireDuration);
-        this.value = new VaultValueContent(value);
+        this.value = new VaultValueContent(value, currency);
     }
 
     private VaultValueAttachment(@Nullable LocalDateTime receivedTime, @Nullable Duration expireDuration,
-            double value) {
-        this(formatAmountSafe(value), false, ItemType.EMERALD.createItemStack(), receivedTime, expireDuration, value);
+            double value, @Nullable CurrencyId currency) {
+        this(EconomyUtils.formatSafe(value, currency), false, ItemType.EMERALD.createItemStack(),
+                receivedTime, expireDuration, value, currency);
     }
 
     protected VaultValueAttachment(UUID id, boolean received, @Nullable LocalDateTime receivedTime,
-            @Nullable Duration expireDuration, double value) {
-        super(id, formatAmountSafe(value), AttachmentType.VAULT_VALUE, received, ItemType.EMERALD.createItemStack(),
-                receivedTime, expireDuration);
-        this.value = new VaultValueContent(value);
-    }
-
-    private static String formatAmountSafe(double amount) {
-        if (MailBox.isVaultEnabled()) {
-            try {
-                return EconomyUtils.getEconomy().format(amount);
-            } catch (Exception ignored) {
-            }
-        }
-        return new DecimalFormat("#.##").format(amount);
+            @Nullable Duration expireDuration, double value, @Nullable CurrencyId currency) {
+        super(id, EconomyUtils.formatSafe(value, currency), AttachmentType.VAULT_VALUE, received,
+                ItemType.EMERALD.createItemStack(), receivedTime, expireDuration);
+        this.value = new VaultValueContent(value, currency);
     }
 
     @Override
     public void apply(Player player) {
-        EconomyUtils.getEconomy().depositPlayer(player, content().amount());
+        ResolvedCurrency resolved = EconomyUtils.resolve(content().currency())
+                .orElseThrow(() -> new IllegalStateException(
+                        "Economy provider is not available for currency: "
+                                + (content().currency() != null ? content().currency().asString() : "default")));
+        if (!resolved.deposit(player, content().amount())) {
+            throw new IllegalStateException("Failed to deposit currency to player " + player.getUniqueId());
+        }
         player.sendMessage(miniMessage().deserialize(messages().deposit
                 .replaceAll("\\{value}",
-                        Matcher.quoteReplacement(EconomyUtils.getEconomy().format(content().amount())))));
+                        Matcher.quoteReplacement(resolved.format(content().amount())))));
     }
 
     @Override
     public boolean checkRequirement(Player player) {
-        return EconomyUtils.getEconomy().has(player, content().amount());
+        return EconomyUtils.resolve(content().currency())
+                .map(resolved -> resolved.has(player, content().amount()))
+                .orElse(false);
     }
 
     @Override
     public boolean consumeRequirement(Player player) {
-        return EconomyUtils.getEconomy().withdrawPlayer(player, content().amount()).transactionSuccess();
+        return EconomyUtils.resolve(content().currency())
+                .map(resolved -> resolved.withdraw(player, content().amount()))
+                .orElse(false);
     }
 
     @Override
     public byte[] serialize() {
-        return ByteBuffer.allocate(8).putDouble(content().amount()).array();
+        return encodePayload(content().amount(), content().currency());
+    }
+
+    public static byte[] encodePayload(double amount, @Nullable CurrencyId currency) {
+        if (currency == null) {
+            return ByteBuffer.allocate(LEGACY_BINARY_LENGTH).putDouble(amount).array();
+        }
+        byte[] currencyBytes = currency.asString().getBytes(StandardCharsets.UTF_8);
+        if (currencyBytes.length > 0xFFFF) {
+            throw new IllegalStateException("Currency identifier exceeds maximum length");
+        }
+        ByteBuffer buffer = ByteBuffer.allocate(LEGACY_BINARY_LENGTH + 2 + currencyBytes.length);
+        buffer.putDouble(amount);
+        buffer.putShort((short) currencyBytes.length);
+        buffer.put(currencyBytes);
+        return buffer.array();
+    }
+
+    public static VaultValueContent decodePayload(byte[] data) {
+        if (data.length < LEGACY_BINARY_LENGTH) {
+            throw new IllegalArgumentException("Corrupted currency attachment payload: length " + data.length);
+        }
+        ByteBuffer buffer = ByteBuffer.wrap(data);
+        double amount = buffer.getDouble();
+        @Nullable CurrencyId currency = null;
+        if (data.length > LEGACY_BINARY_LENGTH) {
+            if (data.length < LEGACY_BINARY_LENGTH + 2) {
+                throw new IllegalArgumentException("Corrupted currency attachment header: length " + data.length);
+            }
+            int len = Short.toUnsignedInt(buffer.getShort());
+            if (buffer.remaining() != len) {
+                throw new IllegalArgumentException(
+                        "Corrupted currency attachment currency length: expected " + len + ", actual " + buffer.remaining());
+            }
+            byte[] strBytes = new byte[len];
+            buffer.get(strBytes);
+            currency = CurrencyId.parse(new String(strBytes, StandardCharsets.UTF_8));
+        }
+        return new VaultValueContent(amount, currency);
     }
 
     public static VaultValueAttachment deserialize(
@@ -92,7 +145,8 @@ public class VaultValueAttachment extends BaseAttachment<VaultValueAttachment, V
             ItemStack ignoredPreviewItem,
             @Nullable LocalDateTime receivedTime,
             @Nullable Duration expireDuration) {
-        return new VaultValueAttachment(id, received, receivedTime, expireDuration, ByteBuffer.wrap(data).getDouble());
+        VaultValueContent decoded = decodePayload(data);
+        return new VaultValueAttachment(id, received, receivedTime, expireDuration, decoded.amount(), decoded.currency());
     }
 
     @Override
@@ -103,7 +157,8 @@ public class VaultValueAttachment extends BaseAttachment<VaultValueAttachment, V
                 getPreviewItem().clone(),
                 LocalDateTime.now(),
                 defaultExpiration(expireDuration()),
-                content().amount());
+                content().amount(),
+                content().currency());
     }
 
     @Override
@@ -114,11 +169,16 @@ public class VaultValueAttachment extends BaseAttachment<VaultValueAttachment, V
                 getPreviewItem().clone(),
                 null,
                 expireDuration(),
-                content().amount());
+                content().amount(),
+                content().currency());
     }
 
     public static VaultValueAttachment createNew(double value) {
-        return new VaultValueAttachment(null, defaultExpiration(null), value);
+        return createNew(value, null);
+    }
+
+    public static VaultValueAttachment createNew(double value, @Nullable CurrencyId currency) {
+        return new VaultValueAttachment(null, defaultExpiration(null), value, currency);
     }
 
     @Override
@@ -130,7 +190,7 @@ public class VaultValueAttachment extends BaseAttachment<VaultValueAttachment, V
 
     private static Component format(VaultValueContent content) {
         return Component.text("VAULT_VALUE[")
-                .append(Component.text(formatAmountSafe(content.amount())))
+                .append(Component.text(EconomyUtils.formatSafe(content.amount(), content.currency())))
                 .append(Component.text("]"));
     }
 
@@ -144,8 +204,15 @@ public class VaultValueAttachment extends BaseAttachment<VaultValueAttachment, V
         private final VaultValueContent content;
 
         public static Builder of(double value) {
-            return new Builder(formatAmountSafe(value), ItemType.EMERALD.createItemStack(), null,
-                    new VaultValueContent(value));
+            return of(value, null);
+        }
+
+        public static Builder of(double value, @Nullable CurrencyId currency) {
+            return new Builder(
+                    EconomyUtils.formatSafe(value, currency),
+                    ItemType.EMERALD.createItemStack(),
+                    null,
+                    new VaultValueContent(value, currency));
         }
 
         private Builder(String name, ItemStack icon, @Nullable Duration expireDuration, VaultValueContent content) {
@@ -155,7 +222,8 @@ public class VaultValueAttachment extends BaseAttachment<VaultValueAttachment, V
 
         @Override
         public Attachment<VaultValueContent> build() {
-            return new VaultValueAttachment(name, false, icon.clone(), null, expireDuration, content.amount());
+            return new VaultValueAttachment(
+                    name, false, icon.clone(), null, expireDuration, content.amount(), content.currency());
         }
     }
 }

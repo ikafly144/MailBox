@@ -1,20 +1,22 @@
-package net.sabafly.mailBox.module.builtin;
+package net.sabafly.mailBox.module.builtin.packetevents;
 
 import net.sabafly.mailBox.MailBox;
-import net.sabafly.mailBox.notification.PacketEventsToastNotifier;
+import net.sabafly.mailBox.module.extension.ExtensionRegistration;
+import net.sabafly.mailBox.module.extension.ModuleExtensions;
 import net.sabafly.mailBox.notification.ToastNotifier;
 import net.sabafly.mailBox.utils.ThreadUtils;
 import net.sabafly.mailbox.api.module.MailBoxModule;
 import net.sabafly.mailbox.api.module.ModuleContext;
 import net.sabafly.mailbox.api.module.ModuleDescriptor;
 import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
 
 import java.util.List;
 import java.util.Objects;
-import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Built-in module that enables PacketEvents toast notifications.
+ * Built-in module that registers PacketEvents toast notifications into
+ * {@link ModuleExtensions}.
  */
 @NullMarked
 public final class PacketEventsModule implements MailBoxModule {
@@ -22,14 +24,14 @@ public final class PacketEventsModule implements MailBoxModule {
     public static final String ID = "packetevents";
 
     private final MailBox plugin;
-    private final AtomicReference<ToastNotifier> toastNotifier;
+    private final ModuleExtensions extensions;
     private final Object stateLock = new Object();
     private boolean active;
-    private volatile boolean available;
+    private @Nullable ExtensionRegistration notifierRegistration;
 
-    public PacketEventsModule(MailBox plugin, AtomicReference<ToastNotifier> toastNotifier) {
+    public PacketEventsModule(MailBox plugin, ModuleExtensions extensions) {
         this.plugin = Objects.requireNonNull(plugin, "plugin");
-        this.toastNotifier = Objects.requireNonNull(toastNotifier, "toastNotifier");
+        this.extensions = Objects.requireNonNull(extensions, "extensions");
     }
 
     public static ModuleDescriptor descriptor(String version, List<String> authors) {
@@ -38,10 +40,6 @@ public final class PacketEventsModule implements MailBoxModule {
                 .authors(authors)
                 .platforms(List.of("paper"))
                 .build();
-    }
-
-    public boolean isAvailable() {
-        return available;
     }
 
     @Override
@@ -65,8 +63,10 @@ public final class PacketEventsModule implements MailBoxModule {
                         if (!active) {
                             return;
                         }
-                        toastNotifier.set(notifier);
-                        available = true;
+                        if (notifierRegistration != null) {
+                            notifierRegistration.unregister();
+                        }
+                        notifierRegistration = extensions.registerToastNotifier(notifier);
                     }
                     context.logger().info("PacketEvents found! Toast notifications enabled.");
                 } else {
@@ -83,10 +83,14 @@ public final class PacketEventsModule implements MailBoxModule {
 
     @Override
     public void onDisable() {
+        ExtensionRegistration reg;
         synchronized (stateLock) {
             active = false;
-            available = false;
-            toastNotifier.set(ToastNotifier.NO_OP);
+            reg = notifierRegistration;
+            notifierRegistration = null;
+        }
+        if (reg != null) {
+            reg.unregister();
         }
     }
 }

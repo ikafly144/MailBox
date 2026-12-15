@@ -1,0 +1,226 @@
+package net.sabafly.mailBox.module.extension;
+
+import net.sabafly.mailBox.mail.attachments.VaultValueAttachment;
+import net.sabafly.mailBox.notification.ToastNotifier;
+import net.sabafly.mailbox.api.attachment.CurrencyId;
+import org.bukkit.OfflinePlayer;
+import org.bukkit.entity.Player;
+import org.bukkit.inventory.ItemStack;
+import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
+
+import java.nio.ByteBuffer;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class ModuleExtensionsTest {
+
+    @Test
+    void resolvesMultipleNamespacedCurrenciesAndRespectsPriorityAndUnregister() {
+        var extensions = new ModuleExtensions();
+        assertFalse(extensions.hasAvailableEconomy());
+        assertEquals(EconomyProvider.NO_OP, extensions.primaryEconomy());
+
+        EconomyProvider vault = stubEconomy("vault", 0, "default", Set.of("default"), "$");
+        EconomyProvider coins = stubEconomy("coinsengine", 10, "gold", Set.of("gold", "gems"), "C");
+
+        ExtensionRegistration vaultReg = extensions.registerEconomyProvider(vault);
+        ExtensionRegistration coinsReg = extensions.registerEconomyProvider(coins);
+
+        assertTrue(extensions.hasAvailableEconomy());
+        // Highest priority provider is primary
+        assertSame(coins, extensions.primaryEconomy());
+        ResolvedCurrency defaultResolved = extensions.resolveCurrency(null).orElseThrow();
+        assertEquals(CurrencyId.parse("coinsengine:gold"), defaultResolved.id());
+        assertEquals("C:15.0:gold", defaultResolved.format(15.0));
+
+        // Same namespace provides multiple currencies
+        ResolvedCurrency gems = extensions.resolveCurrency(CurrencyId.parse("coinsengine:gems")).orElseThrow();
+        assertSame(coins, gems.provider());
+        assertEquals("C:50.0:gems", gems.format(50.0));
+
+        // Other namespace still independently resolvable
+        ResolvedCurrency vaultCurrency = extensions.resolveCurrency(CurrencyId.parse("vault:default")).orElseThrow();
+        assertSame(vault, vaultCurrency.provider());
+        assertEquals("$:10.0:default", vaultCurrency.format(10.0));
+
+        // Unknown currency in known namespace returns empty
+        assertTrue(extensions.resolveCurrency(CurrencyId.parse("coinsengine:unknown")).isEmpty());
+
+        // availableCurrencies lists all 3 currencies across both namespaces
+        List<CurrencyId> allIds = extensions.availableCurrencies().stream().map(ResolvedCurrency::id).toList();
+        assertEquals(3, allIds.size());
+        assertTrue(allIds.contains(CurrencyId.parse("coinsengine:gold")));
+        assertTrue(allIds.contains(CurrencyId.parse("coinsengine:gems")));
+        assertTrue(allIds.contains(CurrencyId.parse("vault:default")));
+
+        // Unregistering coins falls back to vault cleanly
+        coinsReg.unregister();
+        assertSame(vault, extensions.primaryEconomy());
+        assertTrue(extensions.resolveCurrency(CurrencyId.parse("coinsengine:gems")).isEmpty());
+
+        // Calling unregister again is idempotent and does not disturb vault
+        coinsReg.unregister();
+        assertSame(vault, extensions.primaryEconomy());
+
+        vaultReg.unregister();
+        assertFalse(extensions.hasAvailableEconomy());
+    }
+
+    @Test
+    void chainsPlaceholderResolversByPriorityAndIsolatesFailures() {
+        var extensions = new ModuleExtensions();
+        OfflinePlayer player = Mockito.mock(OfflinePlayer.class);
+
+        ExtensionRegistration lowReg = extensions.registerPlaceholderResolver(new PlaceholderResolver() {
+            @Override
+            public String id() {
+                return "low";
+            }
+
+            @Override
+            public int priority() {
+                return 0;
+            }
+
+            @Override
+            public String resolve(OfflinePlayer p, String text) {
+                return text.replace("{second}", "world");
+            }
+        });
+        extensions.registerPlaceholderResolver(new PlaceholderResolver() {
+            @Override
+            public String id() {
+                return "broken";
+            }
+
+            @Override
+            public int priority() {
+                return 5;
+            }
+
+            @Override
+            public String resolve(OfflinePlayer p, String text) {
+                throw new RuntimeException("boom");
+            }
+        });
+        extensions.registerPlaceholderResolver(new PlaceholderResolver() {
+            @Override
+            public String id() {
+                return "high";
+            }
+
+            @Override
+            public int priority() {
+                return 10;
+            }
+
+            @Override
+            public String resolve(OfflinePlayer p, String text) {
+                return text.replace("{first}", "hello {second}");
+            }
+        });
+
+        assertEquals("hello world!", extensions.resolvePlaceholders(player, "{first}!"));
+
+        lowReg.unregister();
+        assertEquals("hello {second}!", extensions.resolvePlaceholders(player, "{first}!"));
+    }
+
+    @Test
+    void toastNotifierUnregisterUsesCompareAndSet() {
+        var extensions = new ModuleExtensions();
+        ToastNotifier first = Mockito.mock(ToastNotifier.class);
+        ToastNotifier second = Mockito.mock(ToastNotifier.class);
+
+        ExtensionRegistration firstReg = extensions.registerToastNotifier(first);
+        ExtensionRegistration secondReg = extensions.registerToastNotifier(second);
+
+        // Unregistering first must NOT clear second
+        firstReg.unregister();
+        assertSame(second, extensions.toastNotifier());
+
+        secondReg.unregister();
+        assertSame(ToastNotifier.NO_OP, extensions.toastNotifier());
+    }
+
+    @Test
+    void vaultValueAttachmentRoundTripsLegacyAndNamespacedBinaryFormats() {
+        ItemStack icon = Mockito.mock(ItemStack.class);
+
+        // Legacy 8-byte payload (null currency)
+        byte[] legacyBytes = ByteBuffer.allocate(8).putDouble(42.5).array();
+        var legacy = VaultValueAttachment.decodePayload(legacyBytes);
+        assertEquals(42.5, legacy.amount(), 0.0001);
+        assertNull(legacy.currency());
+        assertEquals(8, VaultValueAttachment.encodePayload(legacy.amount(), legacy.currency()).length);
+
+        // Namespaced currency payload via VaultValueAttachment#serialize + decodePayload
+        CurrencyId gems = CurrencyId.parse("coinsengine:gems");
+        VaultValueAttachment custom = new VaultValueAttachment("100", false, icon, null, null, 100.0, gems);
+        byte[] encoded = custom.serialize();
+        assertTrue(encoded.length > 8);
+
+        var decoded = VaultValueAttachment.decodePayload(encoded);
+        assertEquals(100.0, decoded.amount(), 0.0001);
+        assertEquals(gems, decoded.currency());
+    }
+
+    private static EconomyProvider stubEconomy(
+            String namespace, int priority, String defaultCurrency, Set<String> currencies, String prefix) {
+        return new EconomyProvider() {
+            @Override
+            public String namespace() {
+                return namespace;
+            }
+
+            @Override
+            public int priority() {
+                return priority;
+            }
+
+            @Override
+            public boolean isAvailable() {
+                return true;
+            }
+
+            @Override
+            public String defaultCurrency() {
+                return defaultCurrency;
+            }
+
+            @Override
+            public Set<String> currencies() {
+                return currencies;
+            }
+
+            @Override
+            public String currencyNamePlural(String currency) {
+                return currency;
+            }
+
+            @Override
+            public String format(double amount, String currency) {
+                return prefix + ":" + amount + ":" + currency;
+            }
+
+            @Override
+            public boolean has(Player player, double amount, String currency) {
+                return true;
+            }
+
+            @Override
+            public boolean withdraw(Player player, double amount, String currency) {
+                return true;
+            }
+
+            @Override
+            public boolean deposit(Player player, double amount, String currency) {
+                return true;
+            }
+        };
+    }
+}

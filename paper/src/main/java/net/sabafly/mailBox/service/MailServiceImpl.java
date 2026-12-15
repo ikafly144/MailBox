@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -34,6 +35,7 @@ import net.sabafly.mailBox.mail.PlayerMailUser;
 import net.sabafly.mailBox.mail.SystemMailUser;
 import net.sabafly.mailBox.mail.attachments.ItemAttachment;
 import net.sabafly.mailBox.mail.attachments.VaultValueAttachment;
+import net.sabafly.mailBox.module.extension.ResolvedCurrency;
 import net.sabafly.mailBox.utils.EconomyUtils;
 import net.sabafly.mailBox.utils.PlaceholderUtils;
 import net.sabafly.mailBox.utils.ThreadUtils;
@@ -90,25 +92,30 @@ public class MailServiceImpl implements MailService {
 
     String format(double amount);
 
+    default @Nullable ResolvedCurrency capturePrimaryCurrency() {
+      return null;
+    }
+
     static EconomyOperations vaultDefault() {
       return new EconomyOperations() {
         @Override
+        public @Nullable ResolvedCurrency capturePrimaryCurrency() {
+          return EconomyUtils.resolve(null).orElse(null);
+        }
+
+        @Override
         public boolean has(Player player, double amount) {
-          return EconomyUtils.getEconomy().has(player, amount);
+          return EconomyUtils.primary().has(player, amount);
         }
 
         @Override
         public boolean withdraw(Player player, double amount) {
-          return EconomyUtils.getEconomy()
-              .withdrawPlayer(player, amount)
-              .transactionSuccess();
+          return EconomyUtils.primary().withdraw(player, amount);
         }
 
         @Override
         public boolean deposit(Player player, double amount) {
-          return EconomyUtils.getEconomy()
-              .depositPlayer(player, amount)
-              .transactionSuccess();
+          return EconomyUtils.primary().deposit(player, amount);
         }
 
         @Override
@@ -412,7 +419,9 @@ public class MailServiceImpl implements MailService {
               double totalPrice = config.mail.mailPrice +
                   attachments.size() * config.mail.attachmentPrice + sendFee;
               boolean charged = false;
+              @Nullable ResolvedCurrency feeCurrency = null;
               if (totalPrice > 0.0 && vaultEnabledSupplier.getAsBoolean()) {
+                feeCurrency = economyOperations.capturePrimaryCurrency();
                 if (!economyOperations.withdraw(sender, totalPrice)) {
                   consumeFuture.completeExceptionally(
                       MailException.insufficientFunds(
@@ -423,22 +432,29 @@ public class MailServiceImpl implements MailService {
               }
 
               List<IAttachment<?, ?>> consumed = new ArrayList<>();
+              Map<IAttachment<?, ?>, ResolvedCurrency> attachmentCurrencies = new java.util.IdentityHashMap<>();
               for (IAttachment<?, ?> attachment : attachments) {
+                @Nullable ResolvedCurrency attCurrency = attachment instanceof VaultValueAttachment va
+                    ? EconomyUtils.resolve(va.content().currency()).orElse(null)
+                    : null;
                 if (!attachment.consumeRequirement(sender)) {
-                  rollbackSendResources(sender, charged ? totalPrice : 0.0,
-                      consumed);
+                  rollbackSendResources(sender, charged ? totalPrice : 0.0, feeCurrency,
+                      consumed, attachmentCurrencies);
                   consumeFuture.completeExceptionally(
                       MailException.missingRequirements(
                           "Failed to consume attachment requirements"));
                   return;
                 }
                 consumed.add(attachment);
+                if (attCurrency != null) {
+                  attachmentCurrencies.put(attachment, attCurrency);
+                }
               }
               World world = sender.getWorld();
               @Nullable
               String senderWorld = world != null ? world.getName() : null;
               consumeFuture.complete(new ConsumedSendResources(
-                  charged ? totalPrice : 0.0, consumed, senderWorld));
+                  charged ? totalPrice : 0.0, feeCurrency, consumed, attachmentCurrencies, senderWorld));
             } catch (Throwable t) {
               consumeFuture.completeExceptionally(t);
             }
@@ -474,7 +490,8 @@ public class MailServiceImpl implements MailService {
                 playerSyncRunner.accept(sender, () -> {
                   try {
                     rollbackSendResources(sender, resources.chargedAmount(),
-                        resources.consumedAttachments());
+                        resources.feeCurrency(), resources.consumedAttachments(),
+                        resources.attachmentCurrencies());
                   } finally {
                     refundFuture.complete(null);
                   }
@@ -491,11 +508,19 @@ public class MailServiceImpl implements MailService {
         });
   }
 
-  private void rollbackSendResources(Player sender, double chargedAmount,
-      List<IAttachment<?, ?>> consumed) {
+  private void rollbackSendResources(
+      Player sender,
+      double chargedAmount,
+      @Nullable ResolvedCurrency feeCurrency,
+      List<IAttachment<?, ?>> consumed,
+      Map<IAttachment<?, ?>, ResolvedCurrency> attachmentCurrencies) {
     if (chargedAmount > 0.0) {
       try {
-        economyOperations.deposit(sender, chargedAmount);
+        if (feeCurrency != null) {
+          feeCurrency.deposit(sender, chargedAmount);
+        } else {
+          economyOperations.deposit(sender, chargedAmount);
+        }
       } catch (Throwable t) {
         net.sabafly.mailBox.MailBox.logger().error("Failed to refund mail send fee ({}) to {}", chargedAmount, sender.getUniqueId(), t);
       }
@@ -505,7 +530,12 @@ public class MailServiceImpl implements MailService {
         sender.give(itemAttachment.itemStack().clone());
       } else if (attachment instanceof VaultValueAttachment vaultAttachment) {
         try {
-          economyOperations.deposit(sender, vaultAttachment.content().amount());
+          ResolvedCurrency captured = attachmentCurrencies.get(vaultAttachment);
+          if (captured != null) {
+            captured.deposit(sender, vaultAttachment.content().amount());
+          } else {
+            economyOperations.deposit(sender, vaultAttachment.content().amount());
+          }
         } catch (Throwable t) {
           net.sabafly.mailBox.MailBox.logger().error("Failed to refund vault attachment ({}) to {}",
               vaultAttachment.content().amount(), sender.getUniqueId(), t);
@@ -1557,8 +1587,11 @@ public class MailServiceImpl implements MailService {
     });
   }
 
-  private record ConsumedSendResources(double chargedAmount,
+  private record ConsumedSendResources(
+      double chargedAmount,
+      @Nullable ResolvedCurrency feeCurrency,
       List<IAttachment<?, ?>> consumedAttachments,
+      Map<IAttachment<?, ?>, ResolvedCurrency> attachmentCurrencies,
       @Nullable String senderWorld) {
   }
 

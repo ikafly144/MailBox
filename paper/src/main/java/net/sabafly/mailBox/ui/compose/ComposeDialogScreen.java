@@ -161,14 +161,14 @@ public class ComposeDialogScreen extends DialogScreen {
         OptionalDouble parsedCod = parseCodPrice(state.codPriceInput());
         double currentCodPrice = parsedCod.isPresent() ? parsedCod.getAsDouble() : 0.0;
 
-        if (!state.templateMode() && !state.adminSystemMode() && MailBox.isVaultEnabled()
+        if (!state.templateMode() && !state.adminSystemMode() && EconomyUtils.isAvailable()
                 && (cfg.mail.mailPrice > 0 || cfg.mail.attachmentPrice > 0
                         || (currentCodPrice > 0.0 && cfg.cod.sendFee > 0.0))) {
             double sendFee = (currentCodPrice > 0.0 && !viewer.hasPermission("mailbox.cod.fee.bypass"))
                     ? Math.max(0.0, cfg.cod.sendFee)
                     : 0.0;
             double totalPrice = cfg.mail.mailPrice + state.attachments().size() * cfg.mail.attachmentPrice + sendFee;
-            String currency = EconomyUtils.getEconomy().currencyNamePlural();
+            String currency = EconomyUtils.currencyNamePlural();
             body.add(DialogBody.plainMessage(
                     miniMessage().deserialize(
                             msg.totalPriceInfo,
@@ -284,7 +284,7 @@ public class ComposeDialogScreen extends DialogScreen {
     }
 
     private boolean isCodInputAvailable(Config cfg) {
-        if (!MailBox.isVaultEnabled()) {
+        if (!EconomyUtils.isAvailable()) {
             return false;
         }
         if (state.templateMode()) {
@@ -387,7 +387,7 @@ public class ComposeDialogScreen extends DialogScreen {
         double codPrice = parsedCod.getAsDouble();
         Config cfg = config();
         if (codPrice > 0.0) {
-            if (!cfg.cod.enabled || !MailBox.isVaultEnabled()) {
+            if (!cfg.cod.enabled || !EconomyUtils.isAvailable()) {
                 state.setErrorMessage(miniMessage().deserialize(msg.codDisabledError));
                 refresh();
                 return;

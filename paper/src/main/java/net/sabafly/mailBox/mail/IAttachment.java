@@ -170,7 +170,8 @@ public interface IAttachment<T extends IAttachment<T, C>, C extends AttachmentCo
                     iconStack,
                     LocalDateTime.now(),
                     attachment.expireDuration(),
-                    vaultContent.amount());
+                    vaultContent.amount(),
+                    vaultContent.currency());
         };
     }
 
@@ -208,7 +209,8 @@ public interface IAttachment<T extends IAttachment<T, C>, C extends AttachmentCo
                     iconStack,
                     null,
                     attachment.expireDuration(),
-                    vaultContent.amount());
+                    vaultContent.amount(),
+                    vaultContent.currency());
         };
     }
 

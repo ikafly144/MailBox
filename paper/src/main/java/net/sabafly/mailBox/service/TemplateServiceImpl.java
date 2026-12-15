@@ -1,6 +1,7 @@
 package net.sabafly.mailBox.service;
 
 import net.sabafly.mailBox.MailBox;
+import net.sabafly.mailBox.utils.EconomyUtils;
 import net.sabafly.mailBox.configuration.Config;
 import net.sabafly.mailBox.database.Database;
 import net.sabafly.mailBox.mail.MailImpl;
@@ -54,7 +55,7 @@ public class TemplateServiceImpl implements TemplateService {
                 executor,
                 mailService,
                 () -> MailBox.tryConfig().orElseGet(Config::new),
-                MailBox::isVaultEnabled,
+                EconomyUtils::isAvailable,
                 _ -> {
                 });
     }

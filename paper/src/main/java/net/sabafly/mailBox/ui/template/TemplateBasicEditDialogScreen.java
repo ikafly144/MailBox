@@ -11,6 +11,7 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.sabafly.mailBox.MailBox;
+import net.sabafly.mailBox.utils.EconomyUtils;
 import net.sabafly.mailBox.configuration.Messages;
 import net.sabafly.mailBox.mail.MailTemplateImpl;
 import net.sabafly.mailBox.mail.SystemMailUser;
@@ -101,7 +102,7 @@ public class TemplateBasicEditDialogScreen extends DialogScreen {
                 .maxLength(2000)
                 .width(260)
                 .build());
-        if (MailBox.isVaultEnabled()) {
+        if (EconomyUtils.isAvailable()) {
             inputs.add(DialogInput.text("cod_price", miniMessage().deserialize(msg.composeCodPriceLabel))
                     .initial(codPriceInput)
                     .maxLength(32)

@@ -1,0 +1,41 @@
+package net.sabafly.mailBox.module.extension;
+
+import net.sabafly.mailbox.api.attachment.CurrencyId;
+import org.bukkit.entity.Player;
+import org.jspecify.annotations.NullMarked;
+
+import java.util.Objects;
+
+/**
+ * Pairs a concrete {@link EconomyProvider} with the specific {@link CurrencyId}
+ * it resolves so operations (including in-flight rollback/refund) always target
+ * the exact provider and currency used originally.
+ */
+@NullMarked
+public record ResolvedCurrency(EconomyProvider provider, CurrencyId id) {
+
+    public ResolvedCurrency {
+        Objects.requireNonNull(provider, "provider");
+        Objects.requireNonNull(id, "id");
+    }
+
+    public String currencyNamePlural() {
+        return provider.currencyNamePlural(id.currency());
+    }
+
+    public String format(double amount) {
+        return provider.format(amount, id.currency());
+    }
+
+    public boolean has(Player player, double amount) {
+        return provider.has(player, amount, id.currency());
+    }
+
+    public boolean withdraw(Player player, double amount) {
+        return provider.withdraw(player, amount, id.currency());
+    }
+
+    public boolean deposit(Player player, double amount) {
+        return provider.deposit(player, amount, id.currency());
+    }
+}

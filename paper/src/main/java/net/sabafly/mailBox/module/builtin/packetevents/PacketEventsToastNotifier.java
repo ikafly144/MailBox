@@ -1,4 +1,7 @@
-package net.sabafly.mailBox.notification;
+package net.sabafly.mailBox.module.builtin.packetevents;
+
+import net.sabafly.mailBox.notification.ToastFrame;
+import net.sabafly.mailBox.notification.ToastNotifier;
 
 import com.github.retrooper.packetevents.PacketEvents;
 import com.github.retrooper.packetevents.protocol.advancements.Advancement;
