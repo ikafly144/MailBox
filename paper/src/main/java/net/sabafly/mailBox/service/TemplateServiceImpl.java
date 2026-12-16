@@ -10,7 +10,7 @@ import net.sabafly.mailbox.api.storage.TemplateStore;
 import static net.sabafly.mailBox.storage.StorageFutures.await;
 import net.sabafly.mailBox.mail.MailImpl;
 import net.sabafly.mailBox.mail.MailTemplateImpl;
-import net.sabafly.mailBox.mail.PlayerMailUser;
+import net.sabafly.mailbox.api.model.PlayerUser;
 import net.sabafly.mailBox.mail.SystemMailUser;
 import net.sabafly.mailBox.mail.TemplateAnnouncementImpl;
 import net.sabafly.mailbox.api.attachment.AttachmentType;
@@ -264,9 +264,9 @@ public class TemplateServiceImpl implements TemplateService {
     }
 
     private TemplateAnnouncement broadcastToRegisteredPlayers(TemplateAnnouncementImpl announcement) {
-        List<PlayerMailUser> players = await(dataStore.users().getAllUsers()).stream().filter(PlayerMailUser.class::isInstance).map(PlayerMailUser.class::cast).toList();
+        List<PlayerUser> players = await(dataStore.users().getAllUsers()).stream().filter(PlayerUser.class::isInstance).map(PlayerUser.class::cast).toList();
         long newlyDelivered = 0L;
-        for (PlayerMailUser player : players) {
+        for (PlayerUser player : players) {
             try {
                 MailImpl mail = announcement.createMail(player);
                 if (await(requireAnnouncementStore().tryDeliverAnnouncementMail(player, mapper.toStoredAnnouncement(announcement), mapper.toStoredMail(mail)))) {
@@ -342,7 +342,7 @@ public class TemplateServiceImpl implements TemplateService {
      * player. Intended to be invoked on player login after ensuring the user
      * exists in the database.
      */
-    public int deliverActiveAnnouncements(PlayerMailUser user) {
+    public int deliverActiveAnnouncements(PlayerUser user) {
         Objects.requireNonNull(user, "user");
         LocalDateTime now = LocalDateTime.now();
         Optional<AnnouncementStore> annStoreOpt = dataStore.announcements();

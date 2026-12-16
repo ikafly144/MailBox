@@ -121,12 +121,20 @@ public final class MailBox extends JavaPlugin {
             return;
         }
 
+        DataStore store = null;
         try {
-            DataStore store = providerOpt.get().create();
+            store = providerOpt.get().create();
             StorageFutures.await(store.initialize());
             this.dataStore = store;
         } catch (Exception e) {
             logger().error("Failed to initialize DataStore provider '{}'. Disabling MailBox.", providerId, e);
+            if (store != null) {
+                try {
+                    StorageFutures.await(store.closeAsync());
+                } catch (Exception closeError) {
+                    logger().warn("Failed to close partially initialized DataStore '{}'", providerId, closeError);
+                }
+            }
             getServer().getPluginManager().disablePlugin(this);
             return;
         }

@@ -19,6 +19,7 @@ import net.sabafly.mailbox.api.exception.MailException;
 import net.sabafly.mailbox.api.module.MailBoxModule;
 import net.sabafly.mailbox.api.module.ModuleContext;
 import net.sabafly.mailbox.api.module.ModuleDescriptor;
+import net.sabafly.mailbox.api.module.ModulePhase;
 import net.sabafly.mailbox.api.module.ModuleState;
 import net.sabafly.mailbox.api.storage.AnnouncementStore;
 import net.sabafly.mailbox.api.storage.AttachmentStore;
@@ -85,9 +86,9 @@ class DataStoreModularizationTest {
 
         manager.registerBuiltin(storageDesc, new MailBoxModule() {
             @Override
-            public void onEnable(ModuleContext context) {
+            public void onBootstrap(ModuleContext<ModulePhase.Bootstrap> context) {
                 events.add("enable:storage");
-                context.registerDataStoreProvider(customProvider);
+                context.phase().registerDataStoreProvider(customProvider);
             }
 
             @Override
@@ -97,7 +98,7 @@ class DataStoreModularizationTest {
         });
         manager.registerBuiltin(regularDesc, new MailBoxModule() {
             @Override
-            public void onEnable(ModuleContext context) {
+            public void onEnable(ModuleContext<ModulePhase.Runtime> context) {
                 events.add("enable:regular");
             }
 
@@ -327,5 +328,127 @@ class DataStoreModularizationTest {
         } finally {
             executor.shutdown();
         }
+    }
+
+    @Test
+    void stage1DoesNotFailRegularModuleDependingOnStage2BuiltinAndRespectsStorageSoftDepends(@TempDir Path tempDir) {
+        List<String> order = new ArrayList<>();
+        MailBoxAPI api = mock(MailBoxAPI.class);
+        ModuleManagerImpl manager = new ModuleManagerImpl(
+                tempDir.resolve("modules"),
+                tempDir.resolve("modules.yml"),
+                "paper",
+                () -> api,
+                new EventBusImpl(),
+                getClass().getClassLoader());
+
+        // Storage B soft-depends on Storage A -> A must bootstrap before B
+        ModuleDescriptor storageB = ModuleDescriptor.builder("storage-b", "Storage B", "1.0.0")
+                .storageProvider(true)
+                .softDepends(List.of("storage-a"))
+                .build();
+        ModuleDescriptor storageA = ModuleDescriptor.builder("storage-a", "Storage A", "1.0.0")
+                .storageProvider(true)
+                .build();
+        // Regular module depends on Stage 2 built-in 'builtin-attachments' (not yet registered in Stage 1)
+        ModuleDescriptor externalAddon = ModuleDescriptor.builder("external-addon", "External Addon", "1.0.0")
+                .depends(List.of("builtin-attachments"))
+                .build();
+        // Invalid storage module hard-depending on non-storage module must fail before callbacks
+        ModuleDescriptor badStorage = ModuleDescriptor.builder("bad-storage", "Bad Storage", "1.0.0")
+                .storageProvider(true)
+                .depends(List.of("external-addon"))
+                .build();
+
+        manager.registerBuiltin(storageB, new MailBoxModule() {
+            @Override
+            public void onBootstrap(ModuleContext<ModulePhase.Bootstrap> context) {
+                order.add("bootstrap:storage-b");
+            }
+        });
+        manager.registerBuiltin(storageA, new MailBoxModule() {
+            @Override
+            public void onBootstrap(ModuleContext<ModulePhase.Bootstrap> context) {
+                order.add("bootstrap:storage-a");
+            }
+        });
+        manager.registerBuiltin(externalAddon, new MailBoxModule() {
+            @Override
+            public void onEnable(ModuleContext<ModulePhase.Runtime> context) {
+                order.add("enable:external-addon");
+            }
+        });
+        manager.registerBuiltin(badStorage, new MailBoxModule() {
+            @Override
+            public void onBootstrap(ModuleContext<ModulePhase.Bootstrap> context) {
+                order.add("bootstrap:bad-storage");
+            }
+        });
+
+        // Stage 1: storage-a before storage-b, bad-storage fails, external-addon remains DISCOVERED (not FAILED)
+        manager.loadAndEnableStorageModules();
+        assertEquals(List.of("bootstrap:storage-a", "bootstrap:storage-b"), order);
+        assertEquals(ModuleState.FAILED, manager.find("bad-storage").orElseThrow().state());
+        assertEquals(ModuleState.DISCOVERED, manager.find("external-addon").orElseThrow().state());
+
+        // Stage 2: register builtin-attachments and enable remaining modules
+        manager.registerBuiltin(
+                ModuleDescriptor.builder("builtin-attachments", "Built-in Attachments", "1.0.0").build(),
+                new MailBoxModule() {
+                    @Override
+                    public void onEnable(ModuleContext<ModulePhase.Runtime> context) {
+                        order.add("enable:builtin-attachments");
+                    }
+                });
+        manager.loadAndEnableRemainingModules();
+        assertEquals(
+                List.of("bootstrap:storage-a", "bootstrap:storage-b", "enable:builtin-attachments", "enable:external-addon"),
+                order);
+        assertEquals(ModuleState.ENABLED, manager.find("external-addon").orElseThrow().state());
+    }
+
+    @Test
+    void legacyDatabaseTypeNormalizationHandlesConfigurateVariantsAndCorruptConfigsFailFast(@TempDir Path tempDir)
+            throws Exception {
+        assertEquals("h2", ConfigLoader.normalizeLegacyDatabaseType(null));
+        assertEquals("h2", ConfigLoader.normalizeLegacyDatabaseType("   "));
+        assertEquals("h2", ConfigLoader.normalizeLegacyDatabaseType(" H2 "));
+        assertEquals("mysql", ConfigLoader.normalizeLegacyDatabaseType("MY_SQL"));
+        assertEquals("mysql", ConfigLoader.normalizeLegacyDatabaseType(" my-sql "));
+
+        // MY_SQL migrates cleanly across ConfigLoader and MySqlDataStoreConfig
+        Path mysqlDir = tempDir.resolve("mysql-variant");
+        Files.createDirectories(mysqlDir);
+        Files.writeString(mysqlDir.resolve("config.yml"), """
+                locale: en
+                database:
+                  type: MY_SQL
+                  host: custom.db
+                  port: 3308
+                """, StandardCharsets.UTF_8);
+        ConfigLoader loader = new ConfigLoader(mysqlDir);
+        loader.reload();
+        assertEquals("mysql", loader.config().storage.provider);
+        MySqlDataStoreConfig migratedMysql = MySqlDataStoreConfig.loadOrMigrate(
+                mysqlDir.resolve("modules/mysql-datastore/config.yml"), loader);
+        assertEquals("custom.db", migratedMysql.host);
+        assertEquals(3308, migratedMysql.port);
+
+        // Corrupt existing H2 & MySQL config files must throw instead of silently falling back to defaults
+        Path corruptH2 = tempDir.resolve("corrupt-h2.yml");
+        Files.writeString(corruptH2, "file: [unclosed", StandardCharsets.UTF_8);
+        assertThrows(IllegalStateException.class, () -> H2DataStoreConfig.loadOrCreate(corruptH2));
+
+        Path corruptMysql = tempDir.resolve("corrupt-mysql.yml");
+        Files.writeString(corruptMysql, "host: [unclosed", StandardCharsets.UTF_8);
+        assertThrows(IllegalStateException.class, () -> MySqlDataStoreConfig.loadOrCreate(corruptMysql));
+
+        // JdbcPoolConfig enforces HikariCP 30,000 ms floor for positive maxLifetimeMs
+        net.sabafly.mailBox.module.builtin.storage.jdbc.JdbcPoolConfig pool =
+                new net.sabafly.mailBox.module.builtin.storage.jdbc.JdbcPoolConfig();
+        pool.maxLifetimeMs = 1_000L;
+        com.zaxxer.hikari.HikariConfig hikari = new com.zaxxer.hikari.HikariConfig();
+        pool.applyTo(hikari);
+        assertEquals(30_000L, hikari.getMaxLifetime());
     }
 }

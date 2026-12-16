@@ -3,6 +3,9 @@ package net.sabafly.mailbox.api.storage;
 import net.sabafly.mailbox.api.model.MailMetadata;
 import net.sabafly.mailbox.api.model.MailUser;
 
+import org.jspecify.annotations.Nullable;
+
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
@@ -68,5 +71,5 @@ public interface TemplateStore {
             Collection<UUID> userIds, Collection<UUID> templateIds);
 
     CompletableFuture<Boolean> tryDeliverAutoSendMail(
-            MailUser user, UUID templateId, int interval, StoredMail mail);
+            MailUser user, UUID templateId, int interval, @Nullable Duration expectedInterval, StoredMail mail);
 }

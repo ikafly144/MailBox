@@ -52,6 +52,7 @@ class StorageSpiTest {
         StoredAttachment parsed = StoredAttachment.fromRawBytes(
                 id, AttachmentType.MESSAGE, "Msg", new byte[] { 1, 2, 3 }, blob, false, now, Duration.ofHours(1));
         assertEquals(nbt, parsed.nbtPayload());
+        assertArrayEquals(blob, parsed.rawPayload());
         assertArrayEquals(blob, parsed.toBlobBytes());
 
         // Legacy non-NBT raw bytes are preserved losslessly with null NBT payload

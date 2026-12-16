@@ -93,7 +93,7 @@ public final class StoredAttachment {
                         displayName,
                         previewItemBytes,
                         nbt,
-                        null,
+                        safeData,
                         received,
                         receiveTime,
                         expireDuration);

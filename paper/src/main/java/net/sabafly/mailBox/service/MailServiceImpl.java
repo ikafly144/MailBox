@@ -437,7 +437,7 @@ public class MailServiceImpl implements MailService {
 
     return executor
         .supplyAsync(() -> {
-          PlayerMailUser senderUser = await(dataStore.users().getUser(sender.getUniqueId())).filter(PlayerMailUser.class::isInstance).map(PlayerMailUser.class::cast).orElse(null);
+          PlayerUser senderUser = await(dataStore.users().getUser(sender.getUniqueId())).filter(PlayerUser.class::isInstance).map(PlayerUser.class::cast).orElse(null);
           if (senderUser == null) {
             senderUser = await(dataStore.users().getOrCreateUser(
                 new PlayerMailUser(sender, PlayerMailUser.keyOf(sender))));

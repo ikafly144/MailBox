@@ -4,6 +4,7 @@ import net.sabafly.mailBox.configuration.LegacyConfigMigrator;
 import net.sabafly.mailbox.api.module.MailBoxModule;
 import net.sabafly.mailbox.api.module.ModuleContext;
 import net.sabafly.mailbox.api.module.ModuleDescriptor;
+import net.sabafly.mailbox.api.module.ModulePhase;
 import net.sabafly.mailbox.api.storage.DataStore;
 import net.sabafly.mailbox.api.storage.DataStoreProvider;
 import org.jspecify.annotations.NullMarked;
@@ -42,12 +43,12 @@ public final class MySqlDataStoreModule implements MailBoxModule {
     }
 
     @Override
-    public void onEnable(ModuleContext context) {
+    public void onBootstrap(ModuleContext<ModulePhase.Bootstrap> context) {
         Path dir = context.dataDirectory();
         this.dataDirectory = dir;
         this.config = MySqlDataStoreConfig.loadOrMigrate(dir.resolve("config.yml"), legacyMigrator);
 
-        context.registerDataStoreProvider(new DataStoreProvider() {
+        context.phase().registerDataStoreProvider(new DataStoreProvider() {
             @Override
             public String id() {
                 return MySqlDataStore.PROVIDER_ID;

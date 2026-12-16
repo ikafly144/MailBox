@@ -26,7 +26,7 @@ public class JdbcPoolConfig {
         config.setMinimumIdle(minIdle);
         config.setConnectionTimeout(Math.max(250L, connectionTimeoutMs));
         if (maxLifetimeMs > 0L) {
-            config.setMaxLifetime(maxLifetimeMs);
+            config.setMaxLifetime(Math.max(30_000L, maxLifetimeMs));
         }
         if (keepaliveTimeMs > 0L) {
             config.setKeepaliveTime(keepaliveTimeMs);

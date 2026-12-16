@@ -5,7 +5,7 @@ import net.kyori.adventure.util.TriState;
 import net.sabafly.mailBox.MailBox;
 import net.sabafly.mailBox.mail.MailImpl;
 import net.sabafly.mailBox.mail.MailTemplateImpl;
-import net.sabafly.mailBox.mail.PlayerMailUser;
+import net.sabafly.mailbox.api.model.PlayerUser;
 import net.sabafly.mailBox.notification.NotificationService;
 import net.sabafly.mailBox.service.MailServiceImpl;
 import net.sabafly.mailBox.storage.StorageMapper;
@@ -165,7 +165,7 @@ public class ScheduleManager {
                 .join();
 
         for (Player player : onlinePlayers) {
-            if (!(usersById.get(player.getUniqueId()) instanceof PlayerMailUser playerMailUser)) {
+            if (!(usersById.get(player.getUniqueId()) instanceof PlayerUser playerMailUser)) {
                 continue;
             }
             List<DueTemplate> dueTemplates = new ArrayList<>();
@@ -204,6 +204,7 @@ public class ScheduleManager {
                                 playerMailUser,
                                 due.template().id(),
                                 (int) due.intervalCount(),
+                                due.template().interval(),
                                 mapper.toStoredMail(mail)).join()) {
                             statsInvalidator.accept(playerMailUser.id());
                         }
@@ -223,7 +224,7 @@ public class ScheduleManager {
                 && EconomyUtils.isAvailable();
     }
 
-    public void checkNotify(Player player, PlayerMailUser user, boolean login) {
+    public void checkNotify(Player player, PlayerUser user, boolean login) {
         LoginNotificationSummary summary = login
                 ? dataStore.mails().getLoginNotificationSummary(user).join()
                 : LoginNotificationSummary.EMPTY;

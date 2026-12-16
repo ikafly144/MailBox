@@ -8,6 +8,7 @@ import net.sabafly.mailBox.utils.ThreadUtils;
 import net.sabafly.mailbox.api.module.MailBoxModule;
 import net.sabafly.mailbox.api.module.ModuleContext;
 import net.sabafly.mailbox.api.module.ModuleDescriptor;
+import net.sabafly.mailbox.api.module.ModulePhase;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 
@@ -56,7 +57,7 @@ public final class PacketEventsModule implements MailBoxModule {
     }
 
     @Override
-    public void onEnable(ModuleContext context) {
+    public void onEnable(ModuleContext<ModulePhase.Runtime> context) {
         Path cfgPath = context.dataDirectory().resolve("config.yml");
         ToastChannelConfig toastConfig = ToastChannelConfig.loadOrMigrate(cfgPath, legacyConfigMigrator);
         synchronized (stateLock) {

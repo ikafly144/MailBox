@@ -100,7 +100,7 @@ class DatabaseOptimizationTest {
 
     @Test
     void singleConnectionPoolCompletesAllOperationsWithoutDeadlock() {
-        database.reload();
+        database.reload().join();
 
         MailUser charlie = SystemMailUser.createUser(UUID.randomUUID(), "Charlie", "charlie", null);
         assertTrue(database.createUser(charlie));
@@ -169,8 +169,8 @@ class DatabaseOptimizationTest {
         assertTrue(database.getMailTemplateBySubject("dailygift", true).isPresent());
 
         MailImpl delivered = template.createAutoSendMail(alice, 0);
-        assertTrue(database.tryDeliverAutoSendMail(alice, template.id(), 0, mapper.toStoredMail(delivered)));
-        assertFalse(database.tryDeliverAutoSendMail(alice, template.id(), 0, mapper.toStoredMail(template.createAutoSendMail(alice, 0))));
+        assertTrue(database.tryDeliverAutoSendMail(alice, template.id(), 0, template.interval(), mapper.toStoredMail(delivered)));
+        assertFalse(database.tryDeliverAutoSendMail(alice, template.id(), 0, template.interval(), mapper.toStoredMail(template.createAutoSendMail(alice, 0))));
         assertEquals(1, database.getUserTemplates(alice, 1).size());
         assertEquals(1, database.getUserTemplatesByTemplate(template.id(), 0, 1).size());
         assertEquals(1, database.getUserTemplateTimesBatch(List.of(alice.id()), List.of(template.id())).size());
@@ -272,8 +272,8 @@ class DatabaseOptimizationTest {
         assertEquals(active.id(), database.getMailTemplateBySubject("weeklybonus", true).orElseThrow().id());
 
         MailImpl mail = active.createAutoSendMail(alice, 1);
-        assertTrue(database.tryDeliverAutoSendMail(alice, active.id(), 1, mapper.toStoredMail(mail)));
-        assertFalse(database.tryDeliverAutoSendMail(alice, active.id(), 1, mapper.toStoredMail(active.createAutoSendMail(alice, 1))));
+        assertTrue(database.tryDeliverAutoSendMail(alice, active.id(), 1, active.interval(), mapper.toStoredMail(mail)));
+        assertFalse(database.tryDeliverAutoSendMail(alice, active.id(), 1, active.interval(), mapper.toStoredMail(active.createAutoSendMail(alice, 1))));
 
         Map<UserTemplateKey, LocalDateTime> times = database.getUserTemplateTimesBatch(
                 List.of(alice.id(), bob.id()),
@@ -284,7 +284,7 @@ class DatabaseOptimizationTest {
 
     @Test
     void reloadCreatesAllSecondaryIndexesIdempotently() throws Exception {
-        database.reload();
+        database.reload().join();
 
         Map<String, Set<String>> expected = Map.of(
                 "mailbox_mail_metadata", Set.of("idx_mailbox_mail_metadata_key"),

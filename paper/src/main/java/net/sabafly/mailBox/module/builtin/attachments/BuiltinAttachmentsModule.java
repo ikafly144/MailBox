@@ -14,6 +14,7 @@ import net.sabafly.mailbox.api.attachment.AttachmentType;
 import net.sabafly.mailbox.api.module.MailBoxModule;
 import net.sabafly.mailbox.api.module.ModuleContext;
 import net.sabafly.mailbox.api.module.ModuleDescriptor;
+import net.sabafly.mailbox.api.module.ModulePhase;
 import org.bukkit.inventory.ItemStack;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
@@ -52,7 +53,7 @@ public final class BuiltinAttachmentsModule implements MailBoxModule {
     }
 
     @Override
-    public synchronized void onEnable(ModuleContext context) {
+    public synchronized void onEnable(ModuleContext<ModulePhase.Runtime> context) {
         unregisterAll();
         registrations.addAll(registerDefaultHandlers(extensions));
     }

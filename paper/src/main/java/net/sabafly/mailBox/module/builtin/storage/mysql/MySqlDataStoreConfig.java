@@ -1,5 +1,6 @@
 package net.sabafly.mailBox.module.builtin.storage.mysql;
 
+import net.sabafly.mailBox.configuration.ConfigLoader;
 import net.sabafly.mailBox.configuration.LegacyConfigMigrator;
 import net.sabafly.mailBox.module.builtin.storage.jdbc.JdbcPoolConfig;
 import org.jspecify.annotations.NullMarked;
@@ -53,7 +54,7 @@ public class MySqlDataStoreConfig {
                 MySqlDataStoreConfig initial = new MySqlDataStoreConfig();
                 boolean migrated = migrator.migrateSection(LEGACY_DATABASE_PATH, legacyNode -> {
                     String type = legacyNode.node("type").getString("H2");
-                    if (!"MYSQL".equalsIgnoreCase(type)) {
+                    if (!"mysql".equals(ConfigLoader.normalizeLegacyDatabaseType(type))) {
                         return false;
                     }
                     applyLegacyNode(initial, legacyNode);
@@ -75,7 +76,7 @@ public class MySqlDataStoreConfig {
             MySqlDataStoreConfig loaded = node.get(MySqlDataStoreConfig.class);
             if (Files.exists(migratedMarker) && migrator.migrateSection(LEGACY_DATABASE_PATH, legacyNode -> {
                 String type = legacyNode.node("type").getString("H2");
-                return "MYSQL".equalsIgnoreCase(type);
+                return "mysql".equals(ConfigLoader.normalizeLegacyDatabaseType(type));
             })) {
                 deleteMarkerQuietly(migratedMarker);
             }
@@ -87,8 +88,8 @@ public class MySqlDataStoreConfig {
             }
             return loaded;
         } catch (Exception e) {
-            LOGGER.warn("Failed to load MySQL datastore config from {}", configFile, e);
-            return new MySqlDataStoreConfig();
+            LOGGER.error("Failed to load MySQL datastore config from {}", configFile, e);
+            throw new IllegalStateException("Failed to load MySQL datastore config from " + configFile, e);
         }
     }
 

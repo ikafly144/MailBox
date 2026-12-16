@@ -269,7 +269,7 @@ class DatabaseQueryTest {
 
         @Test
         void metadataPersistsOnMailsAndTemplatesSupportsFilteringAndCrossInboxQueries() {
-                database.reload(); // Verify addIndexIfMissing is idempotent
+                database.reload().join(); // Verify addIndexIfMissing is idempotent
 
                 LocalDateTime base = LocalDateTime.now().minusMinutes(10);
                 Key orderKey = Key.key("shop", "order_id");
@@ -417,16 +417,17 @@ class DatabaseQueryTest {
     }
 
     @Test
-    void createMailRollsBackWhenAttachmentSerializationThrowsRuntimeException() {
-        IAttachment<?, ?> failingAttachment = Mockito.mock(IAttachment.class);
-        when(failingAttachment.getId()).thenReturn(UUID.randomUUID());
-        when(failingAttachment.getType()).thenReturn(net.sabafly.mailbox.api.attachment.AttachmentType.MESSAGE);
-        when(failingAttachment.getPlainName()).thenReturn("Broken");
-        when(failingAttachment.opened()).thenReturn(false);
-        when(failingAttachment.getPreviewItem()).thenReturn(dummyIcon);
-        when(failingAttachment.serialize()).thenThrow(new IllegalStateException("serialization boom"));
-        when(failingAttachment.serialize(Mockito.any())).thenThrow(new IllegalStateException("serialization boom"));
+    void createMailRollsBackWhenAttachmentInsertFails() {
+        UUID duplicateAttId = UUID.randomUUID();
+        LocalDateTime now = LocalDateTime.now();
+        MessageAttachment firstAttachment = new MessageAttachment(
+                duplicateAttId, "Original", false, dummyIcon, now, null,
+                net.kyori.adventure.text.Component.text("first"));
+        createMail(bob, alice, "Existing Mail", "body", false, now, List.of(firstAttachment));
 
+        MessageAttachment collidingAttachment = new MessageAttachment(
+                duplicateAttId, "Duplicate", false, dummyIcon, now, null,
+                net.kyori.adventure.text.Component.text("second"));
         UUID mailId = UUID.randomUUID();
         MailImpl mail = new MailImpl(
                 mailId,
@@ -434,16 +435,84 @@ class DatabaseQueryTest {
                 alice,
                 "Should Rollback",
                 "body",
-                List.of(failingAttachment),
+                List.of(collidingAttachment),
                 false,
-                LocalDateTime.now(),
+                now,
                 0.0,
                 CodStatus.NONE,
                 null,
                 null);
+        net.sabafly.mailbox.api.storage.StoredMail stored = mapper.toStoredMail(mail);
 
-        assertThrows(IllegalStateException.class, () -> database.createMail(mapper.toStoredMail(mail)));
-        assertTrue(database.getMail(mailId).isEmpty(), "Orphaned mail row must be rolled back");
+        assertThrows(net.sabafly.mailbox.api.exception.MailException.class, () -> database.createMail(stored));
+        assertTrue(database.getMail(mailId).isEmpty(), "Orphaned mail row must be rolled back on SQL error");
+    }
+
+    @Test
+    void attachmentUpdatesAndDeletesAreScopedByParentId() {
+        LocalDateTime now = LocalDateTime.now();
+        UUID attId = UUID.randomUUID();
+        MessageAttachment att = new MessageAttachment(
+                attId, "OrigName", false, dummyIcon, now, null,
+                net.kyori.adventure.text.Component.text("hello"));
+        MailImpl mail1 = createMail(bob, alice, "Mail 1", "body", false, now, List.of(att));
+        MailImpl mail2 = createMail(bob, alice, "Mail 2", "body", false, now, List.of());
+
+        // Deleting or updating with the wrong mailId must be a no-op
+        database.deleteMailAttachment(mail2.id(), attId);
+        assertEquals(1, database.getMailAttachments(mail1.id()).size());
+
+        net.sabafly.mailbox.api.storage.StoredAttachment modified =
+                net.sabafly.mailbox.api.storage.StoredAttachment.ofNbt(
+                        attId, net.sabafly.mailbox.api.attachment.AttachmentType.MESSAGE, "Tampered", new byte[0],
+                        net.kyori.adventure.nbt.CompoundBinaryTag.empty(), true, now, null);
+        database.updateMailAttachment(mail2.id(), modified);
+        assertEquals("OrigName", database.getMailAttachment(attId).orElseThrow().displayName());
+
+        // Same parent-ID scoping for template attachments
+        UUID tpl1Id = UUID.randomUUID();
+        UUID tpl2Id = UUID.randomUUID();
+        UUID tplAttId = UUID.randomUUID();
+        MessageAttachment tplAtt = new MessageAttachment(
+                tplAttId, "TplOrig", false, dummyIcon, now, null,
+                net.kyori.adventure.text.Component.text("tpl"));
+        net.sabafly.mailBox.mail.MailTemplateImpl tpl1 = new net.sabafly.mailBox.mail.MailTemplateImpl(
+                tpl1Id, "Tpl1", "body", List.of(tplAtt), false, bob, null, null, null, null);
+        net.sabafly.mailBox.mail.MailTemplateImpl tpl2 = new net.sabafly.mailBox.mail.MailTemplateImpl(
+                tpl2Id, "Tpl2", "body", List.of(), false, bob, null, null, null, null);
+        database.createMailTemplate(mapper.toStoredTemplate(tpl1));
+        database.createMailTemplate(mapper.toStoredTemplate(tpl2));
+
+        database.deleteTemplateAttachment(tpl2Id, tplAttId);
+        assertEquals(1, database.getTemplateAttachments(tpl1Id).size());
+
+        net.sabafly.mailbox.api.storage.StoredAttachment tamperedTplAtt =
+                net.sabafly.mailbox.api.storage.StoredAttachment.ofNbt(
+                        tplAttId, net.sabafly.mailbox.api.attachment.AttachmentType.MESSAGE, "TplTampered", new byte[0],
+                        net.kyori.adventure.nbt.CompoundBinaryTag.empty(), false, null, null);
+        assertThrows(IllegalArgumentException.class,
+                () -> database.updateTemplateAttachment(tpl2Id, tamperedTplAtt));
+        assertEquals("TplOrig", database.getTemplateAttachment(tplAttId).orElseThrow().displayName());
+    }
+
+    @Test
+    void tryDeliverAutoSendMailRejectsWhenExpectedIntervalDoesNotMatchDb() {
+        LocalDateTime now = LocalDateTime.now();
+        net.sabafly.mailBox.mail.MailTemplateImpl template = new net.sabafly.mailBox.mail.MailTemplateImpl(
+                UUID.randomUUID(), "IntervalCheck", "Body", List.of(), true,
+                bob, now.minusHours(1), now.plusHours(1), java.time.Duration.ofHours(1), null);
+        database.createMailTemplate(mapper.toStoredTemplate(template));
+
+        MailImpl mail = template.createAutoSendMail(alice, 0);
+        // Mismatched expectedInterval (5m vs DB 1h) must return false without delivering
+        assertFalse(database.tryDeliverAutoSendMail(
+                alice, template.id(), 0, java.time.Duration.ofMinutes(5), mapper.toStoredMail(mail)));
+        assertTrue(database.getMail(mail.id()).isEmpty());
+
+        // Matching expectedInterval succeeds
+        assertTrue(database.tryDeliverAutoSendMail(
+                alice, template.id(), 0, java.time.Duration.ofHours(1), mapper.toStoredMail(mail)));
+        assertTrue(database.getMail(mail.id()).isPresent());
     }
 
     @Test

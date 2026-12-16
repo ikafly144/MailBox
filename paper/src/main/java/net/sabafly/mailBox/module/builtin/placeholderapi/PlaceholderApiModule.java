@@ -8,6 +8,7 @@ import net.sabafly.mailBox.utils.ThreadUtils;
 import net.sabafly.mailbox.api.module.MailBoxModule;
 import net.sabafly.mailbox.api.module.ModuleContext;
 import net.sabafly.mailbox.api.module.ModuleDescriptor;
+import net.sabafly.mailbox.api.module.ModulePhase;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.jspecify.annotations.NullMarked;
@@ -51,7 +52,7 @@ public final class PlaceholderApiModule implements MailBoxModule {
     }
 
     @Override
-    public void onEnable(ModuleContext context) {
+    public void onEnable(ModuleContext<ModulePhase.Runtime> context) {
         synchronized (stateLock) {
             active = true;
         }
@@ -131,7 +132,7 @@ public final class PlaceholderApiModule implements MailBoxModule {
         }
     }
 
-    private static void safeRun(Runnable action, ModuleContext context) {
+    private static void safeRun(Runnable action, ModuleContext<?> context) {
         try {
             action.run();
         } catch (Throwable t) {

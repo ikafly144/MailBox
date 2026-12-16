@@ -41,7 +41,7 @@ import net.sabafly.mailBox.commands.arguments.MailTemplateArgumentType;
 import net.sabafly.mailBox.commands.arguments.MailUserArgumentType;
 import net.sabafly.mailBox.mail.IAttachment;
 import net.sabafly.mailBox.mail.MailTemplateImpl;
-import net.sabafly.mailBox.mail.PlayerMailUser;
+import net.sabafly.mailbox.api.model.PlayerUser;
 import net.sabafly.mailBox.mail.SystemMailUser;
 import net.sabafly.mailBox.mail.attachments.AttachmentFactoryImpl;
 import net.sabafly.mailBox.mail.attachments.CurrencyAttachment;
@@ -146,7 +146,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                                                                         final var sendTargets = targets
                                                                                                                                         .stream()
                                                                                                                                         .map(Player::getUniqueId)
-                                                                                                                                        .map(uid -> await(dataStore().users().getUser(uid)).filter(PlayerMailUser.class::isInstance).map(PlayerMailUser.class::cast).orElse(null))
+                                                                                                                                        .map(uid -> await(dataStore().users().getUser(uid)).filter(PlayerUser.class::isInstance).map(PlayerUser.class::cast).orElse(null))
                                                                                                                                         .filter(Objects::nonNull)
                                                                                                                                         .toList();
                                                                                                                         if (sendTargets.size() < targets

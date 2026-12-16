@@ -3,6 +3,7 @@ package net.sabafly.mailBox.configuration;
 import net.sabafly.mailBox.configuration.type.DurationOrDisabledSerializer;
 import net.sabafly.mailBox.configuration.type.DurationSerializer;
 import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.spongepowered.configurate.CommentedConfigurationNode;
@@ -130,15 +131,31 @@ public class ConfigLoader implements LegacyConfigMigrator {
      * datastore module can claim and migrate connection settings via
      * {@link #migrateSection(List, Predicate)}.
      */
+    /**
+     * Normalizes a legacy {@code database.type} value using Configurate enum
+     * matching rules (case-insensitive, trimming whitespace, ignoring {@code _}
+     * and {@code -}). Blank or missing values default to {@code "h2"}.
+     */
+    public static String normalizeLegacyDatabaseType(@Nullable String rawType) {
+        if (rawType == null || rawType.isBlank()) {
+            return "h2";
+        }
+        String trimmed = rawType.trim().toLowerCase(java.util.Locale.ROOT);
+        String stripped = trimmed.replace("_", "").replace("-", "");
+        return switch (stripped) {
+            case "h2" -> "h2";
+            case "mysql" -> "mysql";
+            default -> trimmed;
+        };
+    }
+
     private static boolean migrateLegacyStorageProvider(CommentedConfigurationNode root) throws Exception {
         CommentedConfigurationNode databaseNode = root.node("database");
         if (databaseNode.virtual() || !root.node("storage").virtual()) {
             return false;
         }
         String rawType = databaseNode.node("type").getString("H2");
-        String provider = (rawType == null || rawType.isBlank())
-                ? "h2"
-                : rawType.trim().toLowerCase(java.util.Locale.ROOT);
+        String provider = normalizeLegacyDatabaseType(rawType);
         root.node("storage", "provider").set(provider);
         logger.info("Migrated legacy 'database.type' to 'storage.provider: {}'.", provider);
         return true;

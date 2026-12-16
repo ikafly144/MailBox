@@ -1,16 +1,17 @@
 package net.sabafly.mailbox.api.module;
 
-import net.sabafly.mailbox.api.MailBoxAPI;
 import net.sabafly.mailbox.api.event.EventBus;
-import net.sabafly.mailbox.api.storage.DataStoreProvider;
 import org.slf4j.Logger;
 
 import java.nio.file.Path;
 
 /**
- * Runtime context injected into a {@link MailBoxModule}.
+ * Phase-typed runtime context injected into a {@link MailBoxModule}.
+ *
+ * @param <P> lifecycle phase capabilities available in the current callback
+ *            ({@link ModulePhase.Bootstrap} or {@link ModulePhase.Runtime})
  */
-public interface ModuleContext {
+public interface ModuleContext<P extends ModulePhase> {
 
     /**
      * @return descriptor metadata for this module
@@ -18,9 +19,9 @@ public interface ModuleContext {
     ModuleDescriptor descriptor();
 
     /**
-     * @return root MailBox API instance
+     * @return phase-specific capabilities available in this lifecycle stage
      */
-    MailBoxAPI api();
+    P phase();
 
     /**
      * @return module-scoped event bus; subscriptions created through this bus
@@ -49,15 +50,4 @@ public interface ModuleContext {
      *         {@code "fabric"})
      */
     String platform();
-
-    /**
-     * Registers a {@link DataStoreProvider} supplied by this module.
-     * Registered providers are automatically unregistered when this module is
-     * disabled.
-     *
-     * @param provider datastore provider to register
-     */
-    default void registerDataStoreProvider(DataStoreProvider provider) {
-        throw new UnsupportedOperationException("DataStoreProvider registration is not supported in this context");
-    }
 }

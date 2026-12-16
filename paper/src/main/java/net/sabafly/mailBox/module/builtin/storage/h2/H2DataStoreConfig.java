@@ -1,5 +1,6 @@
 package net.sabafly.mailBox.module.builtin.storage.h2;
 
+import net.sabafly.mailBox.configuration.ConfigLoader;
 import net.sabafly.mailBox.configuration.LegacyConfigMigrator;
 import net.sabafly.mailBox.module.builtin.storage.jdbc.JdbcPoolConfig;
 import org.jspecify.annotations.NullMarked;
@@ -65,7 +66,7 @@ public class H2DataStoreConfig {
                 H2DataStoreConfig initial = new H2DataStoreConfig();
                 boolean migrated = migrator.migrateSection(LEGACY_DATABASE_PATH, legacyNode -> {
                     String type = legacyNode.node("type").getString("H2");
-                    if (!"H2".equalsIgnoreCase(type)) {
+                    if (!"h2".equals(ConfigLoader.normalizeLegacyDatabaseType(type))) {
                         return false;
                     }
                     applyLegacyNode(initial, legacyNode);
@@ -88,7 +89,7 @@ public class H2DataStoreConfig {
             H2DataStoreConfig loaded = node.get(H2DataStoreConfig.class);
             if (Files.exists(migratedMarker) && migrator.migrateSection(LEGACY_DATABASE_PATH, legacyNode -> {
                 String type = legacyNode.node("type").getString("H2");
-                return "H2".equalsIgnoreCase(type);
+                return "h2".equals(ConfigLoader.normalizeLegacyDatabaseType(type));
             })) {
                 deleteMarkerQuietly(migratedMarker);
             }
@@ -100,8 +101,8 @@ public class H2DataStoreConfig {
             }
             return loaded;
         } catch (Exception e) {
-            LOGGER.warn("Failed to load H2 datastore config from {}", configFile, e);
-            return new H2DataStoreConfig();
+            LOGGER.error("Failed to load H2 datastore config from {}", configFile, e);
+            throw new IllegalStateException("Failed to load H2 datastore config from " + configFile, e);
         }
     }
 

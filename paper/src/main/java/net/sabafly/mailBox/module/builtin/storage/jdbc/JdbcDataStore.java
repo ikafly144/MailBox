@@ -335,7 +335,7 @@ public abstract class JdbcDataStore implements DataStore {
             LOGGER.error("Failed to create database tables", e);
             throw MailException.databaseError("Failed to create database tables", e);
         }
-        reload();
+        reloadSync();
     }
 
     @SuppressWarnings("PrimitiveArrayArgumentToVarargsMethod")
@@ -1060,7 +1060,7 @@ public abstract class JdbcDataStore implements DataStore {
                         Optional.ofNullable(mail.codExpiresAt()).map(Timestamp::valueOf).orElse(null),
                         Optional.ofNullable(mail.codPaidAt()).map(Timestamp::valueOf).orElse(null),
                         mail.id().toString());
-                updateMailAttachmentsBatch(conn, mail.attachments());
+                updateMailAttachmentsBatch(conn, mail.id(), mail.attachments());
             });
         } catch (SQLException e) {
             LOGGER.error("Failed to update mail: {}", mail.id(), e);
@@ -1201,7 +1201,7 @@ public abstract class JdbcDataStore implements DataStore {
                     }
                 }
                 if (!toUpdate.isEmpty()) {
-                    updateTemplateAttachmentsBatch(conn, toUpdate);
+                    updateTemplateAttachmentsBatch(conn, template.id(), toUpdate);
                 }
                 if (!toInsert.isEmpty()) {
                     insertTemplateAttachmentsBatch(conn, template, toInsert);
@@ -1557,7 +1557,7 @@ public abstract class JdbcDataStore implements DataStore {
         };
     }
 
-    private Object[] attachmentUpdateParams(StoredAttachment attachment) {
+    private Object[] attachmentUpdateParams(UUID parentId, StoredAttachment attachment) {
         return new Object[] {
                 attachment.type().asString(),
                 attachment.displayName(),
@@ -1565,7 +1565,8 @@ public abstract class JdbcDataStore implements DataStore {
                 attachment.previewItemBytes(),
                 attachment.toBlobBytes(),
                 Optional.ofNullable(attachment.expireDuration()).map(Duration::getSeconds).orElse(0L),
-                attachment.id().toString()
+                attachment.id().toString(),
+                parentId.toString()
         };
     }
 
@@ -1600,16 +1601,17 @@ public abstract class JdbcDataStore implements DataStore {
 
     private void updateMailAttachmentsBatch(
             Connection conn,
+            UUID mailId,
             List<StoredAttachment> attachments) throws SQLException {
         if (attachments.isEmpty()) {
             return;
         }
         Object[][] params = new Object[attachments.size()][];
         for (int i = 0; i < attachments.size(); i++) {
-            params[i] = attachmentUpdateParams(attachments.get(i));
+            params[i] = attachmentUpdateParams(mailId, attachments.get(i));
         }
         runner.batch(conn,
-                "UPDATE mailbox_mail_attachments SET type = ?, name = ?, received = ?, preview_item = ?, data = ?, expire_duration = ? WHERE id = ?",
+                "UPDATE mailbox_mail_attachments SET type = ?, name = ?, received = ?, preview_item = ?, data = ?, expire_duration = ? WHERE id = ? AND mail_id = ?",
                 params);
     }
 
@@ -1631,16 +1633,17 @@ public abstract class JdbcDataStore implements DataStore {
 
     private void updateTemplateAttachmentsBatch(
             Connection conn,
+            UUID templateId,
             List<StoredAttachment> attachments) throws SQLException {
         if (attachments.isEmpty()) {
             return;
         }
         Object[][] params = new Object[attachments.size()][];
         for (int i = 0; i < attachments.size(); i++) {
-            params[i] = attachmentUpdateParams(attachments.get(i));
+            params[i] = attachmentUpdateParams(templateId, attachments.get(i));
         }
         runner.batch(conn,
-                "UPDATE mailbox_template_attachments SET type = ?, name = ?, received = ?, preview_item = ?, data = ?, expire_duration = ? WHERE id = ?",
+                "UPDATE mailbox_template_attachments SET type = ?, name = ?, received = ?, preview_item = ?, data = ?, expire_duration = ? WHERE id = ? AND template_id = ?",
                 params);
     }
 
@@ -1657,7 +1660,8 @@ public abstract class JdbcDataStore implements DataStore {
 
     public void deleteMailAttachment(UUID mailId, UUID attachmentId) {
         try (Connection conn = getConnection()) {
-            runner.execute(conn, "DELETE FROM mailbox_mail_attachments WHERE id = ?", attachmentId.toString());
+            runner.execute(conn, "DELETE FROM mailbox_mail_attachments WHERE id = ? AND mail_id = ?",
+                    attachmentId.toString(), mailId.toString());
         } catch (SQLException e) {
             LOGGER.error("Failed to delete mail attachment: {}", attachmentId, e);
             throw MailException.databaseError("Failed to delete mail attachment", e);
@@ -1676,8 +1680,8 @@ public abstract class JdbcDataStore implements DataStore {
     public void updateMailAttachment(UUID mailId, StoredAttachment attachment) {
         try (Connection conn = getConnection()) {
             runner.execute(conn,
-                    "UPDATE mailbox_mail_attachments SET type = ?, name = ?, received = ?, preview_item = ?, data = ?, expire_duration = ? WHERE id = ?",
-                    attachmentUpdateParams(attachment));
+                    "UPDATE mailbox_mail_attachments SET type = ?, name = ?, received = ?, preview_item = ?, data = ?, expire_duration = ? WHERE id = ? AND mail_id = ?",
+                    attachmentUpdateParams(mailId, attachment));
         } catch (SQLException e) {
             LOGGER.error("Failed to update mail attachment: {}", attachment.id(), e);
             throw MailException.databaseError("Failed to update mail attachment", e);
@@ -1785,8 +1789,8 @@ public abstract class JdbcDataStore implements DataStore {
 
     public void deleteTemplateAttachment(UUID templateId, UUID attachmentId) {
         try (Connection conn = getConnection()) {
-            runner.execute(conn, "DELETE FROM mailbox_template_attachments WHERE id = ?",
-                    attachmentId.toString());
+            runner.execute(conn, "DELETE FROM mailbox_template_attachments WHERE id = ? AND template_id = ?",
+                    attachmentId.toString(), templateId.toString());
         } catch (SQLException e) {
             LOGGER.error("Failed to delete template attachment: {}", attachmentId, e);
             throw MailException.databaseError("Failed to delete template attachment", e);
@@ -1806,9 +1810,18 @@ public abstract class JdbcDataStore implements DataStore {
     public void updateTemplateAttachment(UUID templateId, StoredAttachment attachment) {
         try (Connection conn = getConnection()) {
             int row = runner.execute(conn,
-                    "UPDATE mailbox_template_attachments SET type = ?, name = ?, received = ?, preview_item = ?, data = ?, expire_duration = ? WHERE id = ?",
-                    attachmentUpdateParams(attachment));
+                    "UPDATE mailbox_template_attachments SET type = ?, name = ?, received = ?, preview_item = ?, data = ?, expire_duration = ? WHERE id = ? AND template_id = ?",
+                    attachmentUpdateParams(templateId, attachment));
             if (row == 0) {
+                String existingOwner = runner.query(conn,
+                        "SELECT template_id FROM mailbox_template_attachments WHERE id = ?",
+                        rs -> rs.next() ? rs.getString("template_id") : null,
+                        attachment.id().toString());
+                if (existingOwner != null && !existingOwner.equals(templateId.toString())) {
+                    throw new IllegalArgumentException(
+                            "Template attachment " + attachment.id() + " belongs to template " + existingOwner
+                                    + ", not " + templateId);
+                }
                 createTemplateAttachment(conn, templateId, attachment);
             }
         } catch (SQLException e) {
@@ -2002,27 +2015,39 @@ public abstract class JdbcDataStore implements DataStore {
         }
     }
 
-    public boolean tryDeliverAutoSendMail(MailUser user, UUID templateId, int interval, StoredMail mail) {
+    public boolean tryDeliverAutoSendMail(
+            MailUser user,
+            UUID templateId,
+            int interval,
+            @Nullable Duration expectedInterval,
+            StoredMail mail) {
         String userIdStr = user.id().toString();
         String templateIdStr = templateId.toString();
         try {
             return supplyInTransaction(conn -> {
+                Optional<Optional<Duration>> templateInterval = runner.query(conn,
+                        "SELECT send_interval FROM mailbox_templates WHERE id = ?",
+                        rs -> {
+                            if (!rs.next()) {
+                                return Optional.empty();
+                            }
+                            long v = rs.getLong("send_interval");
+                            Duration dur = (!rs.wasNull() && v > 0) ? Duration.ofSeconds(v) : null;
+                            return Optional.of(Optional.ofNullable(dur));
+                        },
+                        templateIdStr);
+                if (templateInterval.isEmpty()) {
+                    return false;
+                }
+                Duration intervalDuration = templateInterval.get().orElse(null);
+                if (!Objects.equals(expectedInterval, intervalDuration)) {
+                    return false;
+                }
                 Timestamp existingTs = runner.query(conn,
                         "SELECT received_time FROM mailbox_user_templates WHERE user_id = ? AND template_id = ? AND interval_count = ?",
                         rs -> rs.next() ? rs.getTimestamp("received_time") : null,
                         userIdStr, templateIdStr, interval);
                 if (existingTs != null) {
-                    Long intervalSeconds = runner.query(conn,
-                            "SELECT send_interval FROM mailbox_templates WHERE id = ?",
-                            rs -> {
-                                if (!rs.next()) {
-                                    return null;
-                                }
-                                long v = rs.getLong("send_interval");
-                                return (!rs.wasNull() && v > 0) ? v : null;
-                            },
-                            templateIdStr);
-                    Duration intervalDuration = intervalSeconds == null ? null : Duration.ofSeconds(intervalSeconds);
                     if (intervalDuration == null) {
                         return false;
                     }
@@ -3423,8 +3448,9 @@ public abstract class JdbcDataStore implements DataStore {
 
         @Override
         public CompletableFuture<Boolean> tryDeliverAutoSendMail(
-                MailUser user, UUID templateId, int interval, StoredMail mail) {
-            return supplyAsync(() -> JdbcDataStore.this.tryDeliverAutoSendMail(user, templateId, interval, mail));
+                MailUser user, UUID templateId, int interval, @Nullable Duration expectedInterval, StoredMail mail) {
+            return supplyAsync(() -> JdbcDataStore.this.tryDeliverAutoSendMail(
+                    user, templateId, interval, expectedInterval, mail));
         }
     }
 
