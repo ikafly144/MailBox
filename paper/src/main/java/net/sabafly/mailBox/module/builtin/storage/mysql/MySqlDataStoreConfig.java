@@ -50,7 +50,7 @@ public class MySqlDataStoreConfig {
                     .indent(2)
                     .build();
             Path migratedMarker = configFile.resolveSibling(".mysql_migrated");
-            if (!Files.exists(configFile)) {
+            if (Files.notExists(configFile)) {
                 MySqlDataStoreConfig initial = new MySqlDataStoreConfig();
                 LegacyConfigMigrator.MigrationResult result = migrator.migrateSectionWithResult(
                         LEGACY_DATABASE_PATH, legacyNode -> {
@@ -59,9 +59,7 @@ public class MySqlDataStoreConfig {
                                 return false;
                             }
                             applyLegacyNode(initial, legacyNode);
-                            if (!save(loader, initial)) {
-                                return false;
-                            }
+                            saveOrThrow(loader, initial);
                             writeMarker(migratedMarker);
                             return true;
                         });
@@ -72,10 +70,13 @@ public class MySqlDataStoreConfig {
                 if (result == LegacyConfigMigrator.MigrationResult.MIGRATED) {
                     deleteMarkerQuietly(migratedMarker);
                     LOGGER.info("Migrated legacy MySQL 'database' settings to {}", configFile.getFileName());
-                } else if (!Files.exists(migratedMarker)) {
-                    save(loader, initial);
+                } else if (Files.notExists(migratedMarker)) {
+                    saveOrThrow(loader, initial);
                 }
                 return initial;
+            }
+            if (!Files.exists(configFile)) {
+                throw new IllegalStateException("Cannot verify accessibility of MySQL datastore config " + configFile);
             }
             var node = loader.load();
             MySqlDataStoreConfig loaded = node.get(MySqlDataStoreConfig.class);
@@ -109,15 +110,13 @@ public class MySqlDataStoreConfig {
         target.pool = JdbcPoolConfig.fromLegacyNode(legacyNode.node("pool"));
     }
 
-    private static boolean save(YamlConfigurationLoader loader, MySqlDataStoreConfig config) {
+    private static void saveOrThrow(YamlConfigurationLoader loader, MySqlDataStoreConfig config) {
         try {
             var root = loader.createNode();
             root.set(MySqlDataStoreConfig.class, config);
             loader.save(root);
-            return true;
         } catch (Exception e) {
-            LOGGER.warn("Failed to save MySQL datastore config", e);
-            return false;
+            throw new IllegalStateException("Failed to save MySQL datastore config", e);
         }
     }
 

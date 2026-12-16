@@ -62,7 +62,7 @@ public class H2DataStoreConfig {
                     .indent(2)
                     .build();
             Path migratedMarker = configFile.resolveSibling(".h2_migrated");
-            if (!Files.exists(configFile)) {
+            if (Files.notExists(configFile)) {
                 H2DataStoreConfig initial = new H2DataStoreConfig();
                 LegacyConfigMigrator.MigrationResult result = migrator.migrateSectionWithResult(
                         LEGACY_DATABASE_PATH, legacyNode -> {
@@ -71,9 +71,7 @@ public class H2DataStoreConfig {
                                 return false;
                             }
                             applyLegacyNode(initial, legacyNode);
-                            if (!save(loader, initial)) {
-                                return false;
-                            }
+                            saveOrThrow(loader, initial);
                             writeMarker(migratedMarker);
                             return true;
                         });
@@ -85,10 +83,18 @@ public class H2DataStoreConfig {
                     deleteMarkerQuietly(migratedMarker);
                     LOGGER.info("Migrated legacy H2 'database' settings to {} (file={})",
                             configFile.getFileName(), initial.file);
-                } else if (!Files.exists(migratedMarker)) {
-                    save(loader, initial);
+                } else if (Files.notExists(migratedMarker)) {
+                    if (hasLegacyDatabaseFile(configFile)) {
+                        initial.file = LEGACY_FILE;
+                        LOGGER.info("Detected existing legacy H2 database file; configuring {} with file={}",
+                                configFile.getFileName(), initial.file);
+                    }
+                    saveOrThrow(loader, initial);
                 }
                 return initial;
+            }
+            if (!Files.exists(configFile)) {
+                throw new IllegalStateException("Cannot verify accessibility of H2 datastore config " + configFile);
             }
             var node = loader.load();
             H2DataStoreConfig loaded = node.get(H2DataStoreConfig.class);
@@ -116,15 +122,22 @@ public class H2DataStoreConfig {
         target.pool = JdbcPoolConfig.fromLegacyNode(legacyNode.node("pool"));
     }
 
-    private static boolean save(YamlConfigurationLoader loader, H2DataStoreConfig config) {
+    private static boolean hasLegacyDatabaseFile(Path configFile) {
+        Path parent = configFile.getParent();
+        if (parent == null) {
+            return false;
+        }
+        Path legacyDb = parent.resolve(LEGACY_FILE + ".mv.db").normalize();
+        return Files.exists(legacyDb);
+    }
+
+    private static void saveOrThrow(YamlConfigurationLoader loader, H2DataStoreConfig config) {
         try {
             var root = loader.createNode();
             root.set(H2DataStoreConfig.class, config);
             loader.save(root);
-            return true;
         } catch (Exception e) {
-            LOGGER.warn("Failed to save H2 datastore config", e);
-            return false;
+            throw new IllegalStateException("Failed to save H2 datastore config", e);
         }
     }
 

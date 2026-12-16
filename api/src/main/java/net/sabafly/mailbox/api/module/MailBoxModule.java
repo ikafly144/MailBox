@@ -22,6 +22,11 @@ public interface MailBoxModule {
      * Use {@link ModulePhase.Bootstrap#registerDataStoreProvider} via
      * {@code context.phase()} during this callback to supply custom storage
      * backends.
+     * <p>
+     * Storage-provider modules ({@link ModuleDescriptor#storageProvider()} {@code == true})
+     * transition directly to {@link ModuleState#ENABLED} via this method and do
+     * not receive {@link #onLoad(ModuleContext)} or {@link #onEnable(ModuleContext)}
+     * callbacks.
      */
     default void onBootstrap(ModuleContext<ModulePhase.Bootstrap> context) {
     }

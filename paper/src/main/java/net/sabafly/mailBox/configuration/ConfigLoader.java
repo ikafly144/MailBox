@@ -63,7 +63,7 @@ public class ConfigLoader implements LegacyConfigMigrator {
             YamlConfigurationLoader loader = createLoader();
             Path configPath = this.dataDir.resolve("config.yml");
             try {
-                if (Files.exists(configPath)) {
+                if (!Files.notExists(configPath)) {
                     CommentedConfigurationNode root = loader.load();
                     boolean dirty = false;
 
@@ -218,8 +218,13 @@ public class ConfigLoader implements LegacyConfigMigrator {
         }
         synchronized (configFileLock) {
             Path configPath = this.dataDir.resolve("config.yml");
-            if (!Files.exists(configPath)) {
+            if (Files.notExists(configPath)) {
                 return MigrationResult.NOT_FOUND;
+            }
+            if (!Files.exists(configPath)) {
+                logger.error("Cannot verify accessibility of config file {} while migrating {}",
+                        configPath, String.join(".", path));
+                return MigrationResult.FAILED;
             }
             YamlConfigurationLoader loader = createLoader();
             try {

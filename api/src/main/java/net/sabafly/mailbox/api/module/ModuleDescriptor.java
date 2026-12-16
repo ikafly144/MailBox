@@ -29,7 +29,11 @@ import java.util.regex.Pattern;
  *                        {@code "fabric"}); empty means all platforms
  * @param storageProvider {@code true} if this module supplies a
  *                        {@link net.sabafly.mailbox.api.storage.DataStoreProvider}
- *                        and must be enabled during the early storage bootstrap phase
+ *                        and must be enabled during the early storage bootstrap phase.
+ *                        Storage-provider modules reach {@link ModuleState#ENABLED}
+ *                        via {@link MailBoxModule#onBootstrap(ModuleContext)} and do
+ *                        not receive {@link MailBoxModule#onLoad(ModuleContext)} or
+ *                        {@link MailBoxModule#onEnable(ModuleContext)}.
  */
 public record ModuleDescriptor(
         String id,

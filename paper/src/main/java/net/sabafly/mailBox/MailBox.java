@@ -118,7 +118,7 @@ public final class MailBox extends JavaPlugin {
         this.moduleManager.loadAndEnableStorageModules();
 
         String providerId = config.config().storage.provider;
-        Optional<DataStoreProvider> providerOpt = this.moduleManager.findDataStoreProvider(providerId);
+        Optional<DataStoreProvider> providerOpt = this.moduleManager.acquireDataStoreProvider(providerId);
         if (providerOpt.isEmpty()) {
             logger().error(
                     "Configured storage.provider '{}' was not found. Available providers: {}. Disabling MailBox.",
@@ -134,7 +134,6 @@ public final class MailBox extends JavaPlugin {
             store = providerOpt.get().create();
             StorageFutures.await(store.initialize());
             this.dataStore = store;
-            this.moduleManager.setActiveDataStoreProvider(providerId);
             storeInitialized = true;
         } catch (Exception e) {
             logger().error("Failed to initialize DataStore provider '{}'. Disabling MailBox.", providerId, e);
@@ -143,8 +142,11 @@ public final class MailBox extends JavaPlugin {
             getServer().getPluginManager().disablePlugin(this);
             return;
         } finally {
-            if (!storeInitialized && store != null) {
-                closeStoreQuietly(store, providerId);
+            if (!storeInitialized) {
+                if (store != null) {
+                    closeStoreQuietly(store, providerId);
+                }
+                this.moduleManager.clearActiveDataStoreProvider();
             }
         }
 
