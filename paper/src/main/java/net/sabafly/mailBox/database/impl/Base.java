@@ -148,6 +148,15 @@ public abstract class Base implements Database {
             )
             """;
 
+    private static final String CREATE_TABLE_USER_NOTIFICATION_PREFERENCES = """
+            CREATE TABLE IF NOT EXISTS mailbox_user_notification_preferences (
+                user_id VARCHAR(36) NOT NULL,
+                channel_id VARCHAR(64) NOT NULL,
+                enabled BOOLEAN NOT NULL,
+                PRIMARY KEY (user_id, channel_id)
+            )
+            """;
+
     private static final String CREATE_TABLE_USER_NOTIFICATION = """
             CREATE TABLE IF NOT EXISTS mailbox_user_notifications (
                 user_id VARCHAR(36) REFERENCES mailbox_users(uuid) ON DELETE CASCADE,
@@ -255,6 +264,7 @@ public abstract class Base implements Database {
             runner.execute(conn, CREATE_TABLE_TEMPLATE_ATTACHMENTS);
             runner.execute(conn, CREATE_TABLE_USER_TEMPLATE);
             runner.execute(conn, CREATE_TABLE_USER_NOTIFICATION);
+            runner.execute(conn, CREATE_TABLE_USER_NOTIFICATION_PREFERENCES);
             runner.execute(conn, CREATE_TABLE_MAIL_METADATA);
             runner.execute(conn, CREATE_TABLE_TEMPLATE_METADATA);
             runner.execute(conn, CREATE_TABLE_TEMPLATE_ANNOUNCEMENTS);
@@ -1458,9 +1468,16 @@ public abstract class Base implements Database {
         }
     }
 
+    public static AttachmentType parseAttachmentType(String raw) {
+        if ("VAULT_VALUE".equals(raw)) {
+            return AttachmentType.CURRENCY;
+        }
+        return AttachmentType.valueOf(raw);
+    }
+
     private IAttachment<?, ?> deserializeAttachmentRow(ResultSet rs, boolean includeReceiveTime) throws SQLException {
         UUID id = UUID.fromString(rs.getString("id"));
-        AttachmentType type = AttachmentType.valueOf(rs.getString("type"));
+        AttachmentType type = parseAttachmentType(rs.getString("type"));
         String name = rs.getString("name");
         boolean received = rs.getBoolean("received");
         ItemStack previewItem = itemCodec.deserialize(rs.getBytes("preview_item"));
@@ -2362,6 +2379,82 @@ public abstract class Base implements Database {
             result.put(entry.getKey(), entry.getValue().build());
         }
         return result;
+    }
+
+    @Override
+    public Map<String, Boolean> getUserNotificationPreferences(UUID userId) {
+        Objects.requireNonNull(userId, "userId");
+        try (Connection conn = getConnection()) {
+            return runner.query(conn,
+                    "SELECT channel_id, enabled FROM mailbox_user_notification_preferences WHERE user_id = ?",
+                    rs -> {
+                        Map<String, Boolean> map = new LinkedHashMap<>();
+                        while (rs.next()) {
+                            map.put(rs.getString("channel_id"), rs.getBoolean("enabled"));
+                        }
+                        return map;
+                    },
+                    userId.toString());
+        } catch (SQLException e) {
+            LOGGER.error("Failed to fetch notification preferences for user {}", userId, e);
+            throw MailException.databaseError("Failed to fetch notification preferences", e);
+        }
+    }
+
+    @Override
+    public void setUserNotificationPreference(UUID userId, String channelId, boolean enabled) {
+        Objects.requireNonNull(userId, "userId");
+        Objects.requireNonNull(channelId, "channelId");
+        String userIdStr = userId.toString();
+        String normalizedChannel = channelId.trim().toLowerCase(Locale.ROOT);
+        final int maxAttempts = 3;
+        for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+            try {
+                runInTransaction(conn -> {
+                    int updated = runner.execute(conn,
+                            "UPDATE mailbox_user_notification_preferences SET enabled = ? WHERE user_id = ? AND channel_id = ?",
+                            enabled, userIdStr, normalizedChannel);
+                    if (updated == 0) {
+                        runner.execute(conn,
+                                "INSERT INTO mailbox_user_notification_preferences (user_id, channel_id, enabled) VALUES (?, ?, ?)",
+                                userIdStr, normalizedChannel, enabled);
+                    }
+                });
+                return;
+            } catch (SQLException e) {
+                if (isUniqueConstraintViolation(e) && attempt < maxAttempts) {
+                    continue;
+                }
+                LOGGER.error("Failed to set notification preference for user {} channel {}", userId, normalizedChannel, e);
+                throw MailException.databaseError("Failed to set notification preference", e);
+            }
+        }
+    }
+
+    private static boolean isUniqueConstraintViolation(SQLException e) {
+        SQLException current = e;
+        while (current != null) {
+            String state = current.getSQLState();
+            if (state != null && (state.equals("23505") || state.equals("23000"))) {
+                return true;
+            }
+            current = current.getNextException();
+        }
+        return false;
+    }
+
+    @Override
+    public boolean clearUserNotificationPreference(UUID userId, String channelId) {
+        Objects.requireNonNull(userId, "userId");
+        Objects.requireNonNull(channelId, "channelId");
+        try (Connection conn = getConnection()) {
+            return runner.execute(conn,
+                    "DELETE FROM mailbox_user_notification_preferences WHERE user_id = ? AND channel_id = ?",
+                    userId.toString(), channelId.trim().toLowerCase(Locale.ROOT)) > 0;
+        } catch (SQLException e) {
+            LOGGER.error("Failed to clear notification preference for user {} channel {}", userId, channelId, e);
+            throw MailException.databaseError("Failed to clear notification preference", e);
+        }
     }
 
     @Override

@@ -32,7 +32,7 @@ dependencies {
     paperLibrary(libs.h2)
     paperLibrary(libs.mysql)
     implementation(libs.configurate.yaml)
-    compileOnly(libs.vault.api) {
+    compileOnly(libs.vault.unlocked.api) {
         isTransitive = false
     }
     implementation(libs.hikaricp) {
@@ -55,6 +55,9 @@ dependencies {
     testImplementation(libs.adventure.nbt)
     testImplementation(libs.packetevents.spigot)
     testImplementation(libs.placeholderapi)
+    testImplementation(libs.vault.unlocked.api) {
+        isTransitive = false
+    }
     testImplementation(libs.h2)
     testImplementation(libs.commons.lang3)
 }
@@ -116,10 +119,19 @@ paper {
                 "mailbox.inbox" to true,
                 "mailbox.send" to true,
                 "mailbox.attachment.item" to true,
-                "mailbox.attachment.vault" to true,
+                "mailbox.attachment.currency.*" to true,
+                "mailbox.notification.channel.*" to true,
                 "mailbox.cod.send" to true,
                 "mailbox.mailto.namespace.minecraft" to true
             )
+        }
+        register("mailbox.attachment.currency.*") {
+            description = "Allows the user to attach any currency to mail"
+            default = BukkitPluginDescription.Permission.Default.TRUE
+        }
+        register("mailbox.notification.channel.*") {
+            description = "Allows the user to receive and configure notifications on any channel"
+            default = BukkitPluginDescription.Permission.Default.TRUE
         }
     }
 }
@@ -193,7 +205,7 @@ tasks.named("publishPluginPublicationToHangar") {
 
 runPaper.folia.registerTask {
     downloadPlugins {
-        github("SirBlobman", "Vault-Folia", "v1.7.3-folia", "Vault-1.7.3.jar")
+        modrinth("vaultunlocked", "2.20.3")
         modrinth("luckperms", "v5.5.71-bukkit")
         modrinth("placeholderapi", "2.12.3")
         modrinth("emeraldbank", "1.2.5")
@@ -204,7 +216,7 @@ runPaper.folia.registerTask {
 
 tasks.named<RunServer>("runServer") {
     downloadPlugins {
-        github("MilkBowl", "Vault", "1.7.3", "Vault.jar")
+        modrinth("vaultunlocked", "2.20.3")
         modrinth("luckperms", "v5.5.71-bukkit")
         modrinth("placeholderapi", "2.12.3")
         modrinth("emeraldbank", "1.2.5")

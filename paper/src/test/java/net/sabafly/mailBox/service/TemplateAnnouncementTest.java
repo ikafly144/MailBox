@@ -12,7 +12,7 @@ import net.sabafly.mailBox.mail.PluginMailUser;
 import net.sabafly.mailBox.mail.SystemMailUser;
 import net.sabafly.mailBox.mail.TemplateAnnouncementImpl;
 import net.sabafly.mailBox.mail.attachments.CommandAttachment;
-import net.sabafly.mailBox.mail.attachments.VaultValueAttachment;
+import net.sabafly.mailBox.mail.attachments.CurrencyAttachment;
 import net.sabafly.mailbox.api.exception.MailException;
 import net.sabafly.mailbox.api.model.MailMetadata;
 import net.sabafly.mailbox.api.model.MailUser;
@@ -33,6 +33,7 @@ import org.mockito.Mockito;
 
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -304,8 +305,8 @@ class TemplateAnnouncementTest {
                 ((MailException) missingAttErr.getCause()).errorCode());
 
         // COD template with Vault attachment should fail (bypass Paper ItemType deserialization via in-memory lookup)
-        VaultValueAttachment vaultAtt = new VaultValueAttachment(
-                "Coins", false, dummyIcon, null, null, 50.0);
+        CurrencyAttachment vaultAtt = new CurrencyAttachment(
+                "Coins", false, dummyIcon, null, null, new BigDecimal("50.0"));
         MailTemplateImpl vaultCod = new MailTemplateImpl(
                 UUID.randomUUID(), "Vault COD", "Body", List.of(vaultAtt), false,
                 SystemMailUser.SYSTEM_USER, null, null, null, null, 100.0);

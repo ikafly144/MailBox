@@ -11,6 +11,7 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.sabafly.mailBox.MailBox;
+import net.sabafly.mailBox.utils.EconomyUtils;
 import net.sabafly.mailBox.configuration.Messages;
 import net.sabafly.mailBox.mail.MailTemplateImpl;
 import net.sabafly.mailBox.mail.SystemMailUser;
@@ -101,7 +102,7 @@ public class TemplateBasicEditDialogScreen extends DialogScreen {
                 .maxLength(2000)
                 .width(260)
                 .build());
-        if (MailBox.isVaultEnabled()) {
+        if (EconomyUtils.isAvailable()) {
             inputs.add(DialogInput.text("cod_price", miniMessage().deserialize(msg.composeCodPriceLabel))
                     .initial(codPriceInput)
                     .maxLength(32)
@@ -158,7 +159,7 @@ public class TemplateBasicEditDialogScreen extends DialogScreen {
             }
         }
         if (codPrice > 0.0 && template.attachmentsInternal().stream()
-                .anyMatch(a -> a.getType() == AttachmentType.VAULT_VALUE)) {
+                .anyMatch(a -> a.getType() == AttachmentType.CURRENCY)) {
             this.errorMessage = miniMessage().deserialize(msg.templateCodVaultForbidden);
             refresh();
             return;

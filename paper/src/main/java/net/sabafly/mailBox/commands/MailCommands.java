@@ -25,6 +25,17 @@ import net.sabafly.mailbox.api.module.ModuleDescriptor;
 import net.sabafly.mailbox.api.module.ModuleState;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.sabafly.mailBox.MailBox;
+import net.sabafly.mailBox.notification.NotificationService;
+import net.sabafly.mailBox.notification.NotificationChannel;
+import net.sabafly.mailBox.notification.NotificationPermissions;
+import java.util.Locale;
+import com.mojang.brigadier.builder.RequiredArgumentBuilder;
+import net.sabafly.mailbox.api.attachment.CurrencyId;
+import net.sabafly.mailBox.module.extension.CurrencyPermissions;
+import net.sabafly.mailBox.module.extension.ResolvedCurrency;
+import java.math.BigDecimal;
+import net.sabafly.mailBox.module.extension.AttachmentCommandContributor;
+import net.sabafly.mailbox.api.attachment.AttachmentFactory;
 import net.sabafly.mailBox.commands.arguments.DurationArgumentType;
 import net.sabafly.mailBox.commands.arguments.MailTemplateArgumentType;
 import net.sabafly.mailBox.commands.arguments.MailUserArgumentType;
@@ -33,6 +44,7 @@ import net.sabafly.mailBox.mail.MailTemplateImpl;
 import net.sabafly.mailBox.mail.PlayerMailUser;
 import net.sabafly.mailBox.mail.SystemMailUser;
 import net.sabafly.mailBox.mail.attachments.AttachmentFactoryImpl;
+import net.sabafly.mailBox.mail.attachments.CurrencyAttachment;
 import net.sabafly.mailBox.service.MailServiceImpl;
 import net.sabafly.mailBox.ui.core.UiComponents;
 import net.sabafly.mailBox.ui.core.UiManager;
@@ -94,6 +106,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                         return Command.SINGLE_SUCCESS;
                                                                 }))
                                                 .then(buildModuleNode())
+                                                .then(buildNotifyNode())
                                                 .then(Commands.literal("template")
                                                                 .requires(context -> context.getSender()
                                                                                 .hasPermission("mailbox.template"))
@@ -391,7 +404,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                                                                                                         .getTemplateAttachments(
                                                                                                                                                                         template)
                                                                                                                                                         .stream()
-                                                                                                                                                        .anyMatch(a -> a.getType() == AttachmentType.VAULT_VALUE)) {
+                                                                                                                                                        .anyMatch(a -> a.getType() == AttachmentType.CURRENCY)) {
                                                                                                                                                 context.getSource()
                                                                                                                                                                 .getSender()
                                                                                                                                                                 .sendMessage(miniMessage()
@@ -527,7 +540,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
 
         private static <A extends ArgumentBuilder<CommandSourceStack, A>> A addAttachmentNode(A node) {
                 var factory = new AttachmentFactoryImpl();
-                return node.then(Commands.literal("type")
+                var typeNode = Commands.literal("type")
                                 .then(Commands.literal("item")
                                                 .requires(context -> context.getSender()
                                                                 .hasPermission("mailbox.attachment.item"))
@@ -563,22 +576,6 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                                                         String.class);
                                                                                         return factory.command(command);
                                                                                 })))
-                                .then(Commands.literal("vault_value")
-                                                .requires(context -> context.getSender()
-                                                                .hasPermission("mailbox.attachment.vault"))
-                                                .requires(_ -> MailBox.isVaultEnabled())
-                                                .then(
-                                                                attachmentIcon(
-                                                                                Commands.argument("amount",
-                                                                                                FloatArgumentType
-                                                                                                                .floatArg(0.001f)),
-                                                                                c -> {
-                                                                                        var amount = c.getArgument(
-                                                                                                        "amount",
-                                                                                                        Float.class);
-                                                                                        return factory.vaultValue(
-                                                                                                        amount);
-                                                                                })))
                                 .then(Commands.literal("message")
                                                 .requires(context -> context.getSender()
                                                                 .hasPermission("mailbox.attachment.message"))
@@ -591,7 +588,84 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                                                         "message",
                                                                                                         Component.class);
                                                                                         return factory.message(message);
-                                                                                }))));
+                                                                                })));
+                typeNode.then(Commands.literal("money")
+                                .requires(_ -> EconomyUtils.isAvailable())
+                                .requires(ctx -> MailBox.tryExtensions()
+                                                .map(ext -> CurrencyPermissions.hasAnyCurrencyPermission(
+                                                                ctx.getSender(), ext.availableCurrencies()))
+                                                .orElse(false))
+                                .then(attachmentIcon(
+                                                Commands.argument("amount", StringArgumentType.word())
+                                                                .then(attachmentIcon(
+                                                                                Commands.argument("currency", StringArgumentType.string())
+                                                                                                .suggests((ctx, builder) -> {
+                                                                                                        String remaining = builder.getRemainingLowerCase();
+                                                                                                        String stripped = remaining.startsWith("\"") ? remaining.substring(1) : remaining;
+                                                                                                        MailBox.tryExtensions().ifPresent(ext -> {
+                                                                                                                for (ResolvedCurrency resolved : ext.availableCurrencies()) {
+                                                                                                                        if (!CurrencyPermissions.hasPermission(ctx.getSource().getSender(), resolved.id())) {
+                                                                                                                                continue;
+                                                                                                                        }
+                                                                                                                        String key = resolved.id().asString();
+                                                                                                                        if (key.startsWith(stripped)) {
+                                                                                                                                builder.suggest(StringArgumentType.escapeIfRequired(key));
+                                                                                                                        }
+                                                                                                                }
+                                                                                                        });
+                                                                                                        return builder.buildFuture();
+                                                                                                }),
+                                                                                c -> {
+                                                                                        BigDecimal amount = parsePositiveAmount(c.getArgument("amount", String.class));
+                                                                                        CurrencyId currencyId = CurrencyId.parse(c.getArgument("currency", String.class));
+                                                                                        return factory.currency(amount, currencyId);
+                                                                                })),
+                                                c -> {
+                                                        BigDecimal amount = parsePositiveAmount(c.getArgument("amount", String.class));
+                                                        return factory.currency(amount);
+                                                })));
+                                AttachmentCommandContributor.CommandSupport support = new AttachmentCommandContributor.CommandSupport() {
+                        @Override
+                        public AttachmentFactory attachmentFactory() {
+                                return factory;
+                        }
+
+                        @Override
+                        public <B extends ArgumentBuilder<CommandSourceStack, B>> B withIconAndExpiration(
+                                        B argNode,
+                                        Function<CommandContext<CommandSourceStack>, Attachment.Builder<?>> builderSupplier) {
+                                return attachmentIcon(argNode, builderSupplier);
+                        }
+
+                        @Override
+                        public <B extends ArgumentBuilder<CommandSourceStack, B>> B withNameIconAndExpiration(
+                                        B argNode,
+                                        Function<CommandContext<CommandSourceStack>, Attachment.Builder<?>> builderSupplier) {
+                                return attachmentName(argNode, builderSupplier);
+                        }
+                };
+                MailBox.tryExtensions().ifPresent(ext -> {
+                        for (AttachmentCommandContributor contributor : ext.attachmentCommandContributors()) {
+                                typeNode.then(contributor.buildNode(support));
+                        }
+                });
+                return node.then(typeNode);
+        }
+
+        private static BigDecimal parsePositiveAmount(String raw) {
+                BigDecimal amount;
+                try {
+                        amount = new BigDecimal(raw.trim());
+                } catch (NumberFormatException e) {
+                        throw new IllegalArgumentException("Invalid currency amount: " + raw, e);
+                }
+                if (amount.compareTo(BigDecimal.ZERO) <= 0) {
+                        throw new IllegalArgumentException("Currency amount must be positive: " + raw);
+                }
+                if (!CurrencyAttachment.isValidPlainLength(amount)) {
+                        throw new IllegalArgumentException("Currency amount exceeds maximum supported length: " + raw);
+                }
+                return amount;
         }
 
         private static <A extends ArgumentBuilder<CommandSourceStack, A>> A attachmentName(
@@ -648,12 +722,29 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                 return node.executes(context -> {
                         var template = context.getArgument("template", MailTemplateImpl.class);
                         var attachment = attachmentGetter.apply(context).build();
-                        if (template.codPrice() > 0.0 && attachment.type() == AttachmentType.VAULT_VALUE) {
+                        if (template.codPrice() > 0.0 && attachment.type() == AttachmentType.CURRENCY) {
                                 context.getSource().getSender().sendMessage(
                                                 miniMessage().deserialize(messages().templateCodVaultForbidden));
                                 return Command.SINGLE_SUCCESS;
                         }
                         IAttachment<?, ?> internal = IAttachment.templateFromApi(attachment);
+                        if (internal instanceof CurrencyAttachment currencyAttachment) {
+                                CurrencyId requestedId = currencyAttachment.content().currency();
+                                CurrencyId targetId = requestedId != null
+                                                ? requestedId
+                                                : EconomyUtils.resolve(null).map(ResolvedCurrency::id).orElse(null);
+                                if (targetId == null || !CurrencyPermissions.hasPermission(context.getSource().getSender(), targetId)) {
+                                        String requiredNode = targetId != null
+                                                        ? CurrencyPermissions.permissionNode(targetId)
+                                                        : CurrencyPermissions.WILDCARD;
+                                        throw new SimpleCommandExceptionType(
+                                                        () -> "Missing permission: " + requiredNode)
+                                                        .create();
+                                }
+                                if (requestedId == null) {
+                                        internal = currencyAttachment.withCurrency(targetId);
+                                }
+                        }
                         database().createTemplateAttachment(template, internal);
                         context.getSource().getSender().sendMessage(miniMessage().deserialize(
                                         messages().templateAttachmentAddSuccess,
@@ -788,6 +879,202 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                         MailBox.uiManager().openCompose(player, user);
                                                         return Command.SINGLE_SUCCESS;
                                                 }));
+        }
+
+
+        private static LiteralArgumentBuilder<CommandSourceStack> buildNotifyNode() {
+                return Commands.literal("notify")
+                                .requires(ctx -> ctx.getExecutor() instanceof Player)
+                                .executes(context -> {
+                                        if (!(context.getSource().getExecutor() instanceof Player player)) {
+                                                throw ERROR_PLAYER_REQUIRED.create();
+                                        }
+                                        MailBox.uiManager().openNotificationSettings(player);
+                                        return Command.SINGLE_SUCCESS;
+                                })
+                                .then(Commands.literal("list")
+                                                .executes(context -> {
+                                                        if (!(context.getSource().getExecutor() instanceof Player player)) {
+                                                                throw ERROR_PLAYER_REQUIRED.create();
+                                                        }
+                                                        var msg = messages();
+                                                        MailBox.notificationService().listChannelStatuses(player)
+                                                                        .whenComplete((statuses, err) -> ThreadUtils.runSync(player, () -> {
+                                                                                if (err != null) {
+                                                                                        player.sendMessage(Component.text(UiManager.describeError(err), NamedTextColor.RED));
+                                                                                        return;
+                                                                                }
+                                                                                if (statuses.isEmpty()) {
+                                                                                        player.sendMessage(miniMessage().deserialize(msg.notifySettingsEmpty));
+                                                                                        return;
+                                                                                }
+                                                                                player.sendMessage(miniMessage().deserialize(msg.notifyListHeader));
+                                                                                for (NotificationService.ChannelStatus status : statuses) {
+                                                                                        Component state = status.enabled()
+                                                                                                        ? miniMessage().deserialize(msg.notifyStateOn)
+                                                                                                        : miniMessage().deserialize(msg.notifyStateOff);
+                                                                                        player.sendMessage(miniMessage().deserialize(
+                                                                                                        msg.notifyListEntry,
+                                                                                                        Placeholder.component("state", state),
+                                                                                                        Placeholder.component("channel", status.channel().displayName()),
+                                                                                                        Placeholder.unparsed("id", status.channel().id())));
+                                                                                }
+                                                                        }));
+                                                        return Command.SINGLE_SUCCESS;
+                                                }))
+                                .then(Commands.literal("enable")
+                                                .then(notifyChannelArgument(true)
+                                                                .executes(context -> {
+                                                                        if (!(context.getSource().getExecutor() instanceof Player player)) {
+                                                                                throw ERROR_PLAYER_REQUIRED.create();
+                                                                        }
+                                                                        String channelId = context.getArgument("channel", String.class);
+                                                                        executeNotifyEnable(player, channelId);
+                                                                        return Command.SINGLE_SUCCESS;
+                                                                })))
+                                .then(Commands.literal("disable")
+                                                .then(notifyChannelArgument(false)
+                                                                .executes(context -> {
+                                                                        if (!(context.getSource().getExecutor() instanceof Player player)) {
+                                                                                throw ERROR_PLAYER_REQUIRED.create();
+                                                                        }
+                                                                        String channelId = context.getArgument("channel", String.class);
+                                                                        executeNotifyDisable(player, channelId);
+                                                                        return Command.SINGLE_SUCCESS;
+                                                                })))
+                                .then(Commands.literal("toggle")
+                                                .then(notifyChannelArgument(true)
+                                                                .executes(context -> {
+                                                                        if (!(context.getSource().getExecutor() instanceof Player player)) {
+                                                                                throw ERROR_PLAYER_REQUIRED.create();
+                                                                        }
+                                                                        String channelId = context.getArgument("channel", String.class);
+                                                                        executeNotifyToggle(player, channelId);
+                                                                        return Command.SINGLE_SUCCESS;
+                                                                })));
+        }
+
+        private static RequiredArgumentBuilder<CommandSourceStack, String> notifyChannelArgument(boolean requirePermission) {
+                return Commands.argument("channel", StringArgumentType.word())
+                                .suggests((ctx, builder) -> {
+                                        String remaining = builder.getRemainingLowerCase();
+                                        var cfg = MailBox.config();
+                                        var subject = ctx.getSource().getExecutor() instanceof Player p ? p : ctx.getSource().getSender();
+                                        MailBox.tryExtensions().ifPresent(ext -> {
+                                                for (NotificationChannel channel : ext.availableNotificationChannels()) {
+                                                        String canonicalId = channel.id().trim().toLowerCase(Locale.ROOT);
+                                                        if (cfg.notification.channel(canonicalId).enabled
+                                                                        && (!requirePermission || NotificationPermissions.hasPermission(subject, canonicalId))
+                                                                        && canonicalId.startsWith(remaining)) {
+                                                                builder.suggest(canonicalId);
+                                                        }
+                                                }
+                                        });
+                                        return builder.buildFuture();
+                                });
+        }
+
+        private static void executeNotifyToggle(Player player, String channelId) {
+                var msg = messages();
+                MailBox.notificationService().toggleChannel(player, channelId, null)
+                                .whenComplete((toggleResult, err) -> ThreadUtils.runSync(player, () -> {
+                                        if (err != null) {
+                                                player.sendMessage(Component.text(UiManager.describeError(err), NamedTextColor.RED));
+                                                return;
+                                        }
+                                        if (!toggleResult.found()) {
+                                                player.sendMessage(miniMessage().deserialize(
+                                                                msg.notifyUnknownChannel,
+                                                                Placeholder.unparsed("channel", channelId)));
+                                                return;
+                                        }
+                                        if (toggleResult.superseded()) {
+                                                return;
+                                        }
+                                        Component channelName = MailBox.tryExtensions()
+                                                        .flatMap(ext -> ext.notificationChannel(channelId))
+                                                        .map(NotificationChannel::displayName)
+                                                        .orElse(Component.text(channelId));
+                                        if (toggleResult.disabled()) {
+                                                player.sendMessage(miniMessage().deserialize(
+                                                                msg.notifyChannelDisabled,
+                                                                Placeholder.component("channel", channelName)));
+                                                return;
+                                        }
+                                        var result = toggleResult.activationResult();
+                                        if (result == null) {
+                                                return;
+                                        }
+                                        Component response = switch (result.status()) {
+                                                case ACTIVATED -> result.message() != null
+                                                                ? result.message()
+                                                                : miniMessage().deserialize(msg.notifyChannelEnabled,
+                                                                                Placeholder.component("channel", channelName));
+                                                case PENDING -> result.message() != null
+                                                                ? result.message()
+                                                                : miniMessage().deserialize(msg.notifyChannelPending,
+                                                                                Placeholder.component("channel", channelName));
+                                                case DENIED -> result.message() != null
+                                                                ? result.message()
+                                                                : miniMessage().deserialize(msg.notifyChannelDenied,
+                                                                                Placeholder.component("channel", channelName));
+                                        };
+                                        player.sendMessage(response);
+                                }));
+        }
+
+        private static void executeNotifyEnable(Player player, String channelId) {
+                var msg = messages();
+                MailBox.notificationService().requestEnableChannel(player, channelId, null)
+                                .whenComplete((result, err) -> ThreadUtils.runSync(player, () -> {
+                                        if (err != null) {
+                                                player.sendMessage(Component.text(UiManager.describeError(err), NamedTextColor.RED));
+                                                return;
+                                        }
+                                        Component channelName = MailBox.tryExtensions()
+                                                        .flatMap(ext -> ext.notificationChannel(channelId))
+                                                        .map(NotificationChannel::displayName)
+                                                        .orElse(Component.text(channelId));
+                                        Component response = switch (result.status()) {
+                                                case ACTIVATED -> result.message() != null
+                                                                ? result.message()
+                                                                : miniMessage().deserialize(msg.notifyChannelEnabled,
+                                                                                Placeholder.component("channel", channelName));
+                                                case PENDING -> result.message() != null
+                                                                ? result.message()
+                                                                : miniMessage().deserialize(msg.notifyChannelPending,
+                                                                                Placeholder.component("channel", channelName));
+                                                case DENIED -> result.message() != null
+                                                                ? result.message()
+                                                                : miniMessage().deserialize(msg.notifyChannelDenied,
+                                                                                Placeholder.component("channel", channelName));
+                                        };
+                                        player.sendMessage(response);
+                                }));
+        }
+
+        private static void executeNotifyDisable(Player player, String channelId) {
+                var msg = messages();
+                MailBox.notificationService().disableChannel(player, channelId)
+                                .whenComplete((found, err) -> ThreadUtils.runSync(player, () -> {
+                                        if (err != null) {
+                                                player.sendMessage(Component.text(UiManager.describeError(err), NamedTextColor.RED));
+                                                return;
+                                        }
+                                        if (!Boolean.TRUE.equals(found)) {
+                                                player.sendMessage(miniMessage().deserialize(
+                                                                msg.notifyUnknownChannel,
+                                                                Placeholder.unparsed("channel", channelId)));
+                                                return;
+                                        }
+                                        Component channelName = MailBox.tryExtensions()
+                                                        .flatMap(ext -> ext.notificationChannel(channelId))
+                                                        .map(NotificationChannel::displayName)
+                                                        .orElse(Component.text(channelId));
+                                        player.sendMessage(miniMessage().deserialize(
+                                                        msg.notifyChannelDisabled,
+                                                        Placeholder.component("channel", channelName)));
+                                }));
         }
 
         private static LiteralArgumentBuilder<CommandSourceStack> buildModuleNode() {

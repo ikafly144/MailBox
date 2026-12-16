@@ -3,12 +3,14 @@ package net.sabafly.mailBox.service;
 import static net.kyori.adventure.text.minimessage.MiniMessage.miniMessage;
 import static net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText;
 
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -33,11 +35,14 @@ import net.sabafly.mailBox.mail.MailImpl;
 import net.sabafly.mailBox.mail.PlayerMailUser;
 import net.sabafly.mailBox.mail.SystemMailUser;
 import net.sabafly.mailBox.mail.attachments.ItemAttachment;
-import net.sabafly.mailBox.mail.attachments.VaultValueAttachment;
+import net.sabafly.mailBox.mail.attachments.CurrencyAttachment;
+import net.sabafly.mailBox.module.extension.CurrencyPermissions;
+import net.sabafly.mailBox.module.extension.ResolvedCurrency;
 import net.sabafly.mailBox.utils.EconomyUtils;
 import net.sabafly.mailBox.utils.PlaceholderUtils;
 import net.sabafly.mailBox.utils.ThreadUtils;
 import net.sabafly.mailbox.api.attachment.AttachmentType;
+import net.sabafly.mailbox.api.attachment.CurrencyId;
 import net.sabafly.mailbox.api.event.AttachmentClaimEvent;
 import net.sabafly.mailbox.api.event.MailCodExpireEvent;
 import net.sabafly.mailbox.api.event.MailCodPayEvent;
@@ -90,25 +95,30 @@ public class MailServiceImpl implements MailService {
 
     String format(double amount);
 
+    default @Nullable ResolvedCurrency capturePrimaryCurrency() {
+      return null;
+    }
+
     static EconomyOperations vaultDefault() {
       return new EconomyOperations() {
         @Override
+        public @Nullable ResolvedCurrency capturePrimaryCurrency() {
+          return EconomyUtils.resolve(null).orElse(null);
+        }
+
+        @Override
         public boolean has(Player player, double amount) {
-          return EconomyUtils.getEconomy().has(player, amount);
+          return EconomyUtils.primary().has(player, BigDecimal.valueOf(amount));
         }
 
         @Override
         public boolean withdraw(Player player, double amount) {
-          return EconomyUtils.getEconomy()
-              .withdrawPlayer(player, amount)
-              .transactionSuccess();
+          return EconomyUtils.primary().withdraw(player, BigDecimal.valueOf(amount));
         }
 
         @Override
         public boolean deposit(Player player, double amount) {
-          return EconomyUtils.getEconomy()
-              .depositPlayer(player, amount)
-              .transactionSuccess();
+          return EconomyUtils.primary().deposit(player, BigDecimal.valueOf(amount));
         }
 
         @Override
@@ -123,11 +133,23 @@ public class MailServiceImpl implements MailService {
   public interface PayoutAttachmentFactory {
     IAttachment<?, ?> create(double amount, @Nullable Duration expireDuration);
 
+    default IAttachment<?, ?> create(double amount, @Nullable CurrencyId currency, @Nullable Duration expireDuration) {
+      return create(amount, expireDuration);
+    }
+
     static PayoutAttachmentFactory vaultDefault() {
-      return (amount, expireDuration) -> {
-        VaultValueAttachment attachment = VaultValueAttachment.createNew(amount);
-        attachment.setExpireDuration(expireDuration);
-        return attachment;
+      return new PayoutAttachmentFactory() {
+        @Override
+        public IAttachment<?, ?> create(double amount, @Nullable Duration expireDuration) {
+          return create(amount, null, expireDuration);
+        }
+
+        @Override
+        public IAttachment<?, ?> create(double amount, @Nullable CurrencyId currency, @Nullable Duration expireDuration) {
+          CurrencyAttachment attachment = CurrencyAttachment.createNew(BigDecimal.valueOf(amount), currency);
+          attachment.setExpireDuration(expireDuration);
+          return attachment;
+        }
       };
     }
   }
@@ -352,6 +374,19 @@ public class MailServiceImpl implements MailService {
           "Cannot send mail to " + receiver.key().asMinimalString()));
     }
 
+    for (IAttachment<?, ?> attachment : attachments) {
+      if (attachment instanceof CurrencyAttachment currencyAttachment) {
+        @Nullable CurrencyId requestedId = currencyAttachment.content().currency();
+        @Nullable CurrencyId targetId = requestedId != null
+            ? requestedId
+            : EconomyUtils.resolve(null).map(ResolvedCurrency::id).orElse(null);
+        if (targetId != null && !CurrencyPermissions.hasPermission(sender, targetId)) {
+          return CompletableFuture.failedFuture(MailException.permissionDenied(
+              "Missing " + CurrencyPermissions.permissionNode(targetId) + " permission"));
+        }
+      }
+    }
+
     Config config = configSupplier.get();
     boolean isCod = codPrice > 0.0;
     if (isCod) {
@@ -375,7 +410,7 @@ public class MailServiceImpl implements MailService {
             "COD mail requires at least one attachment"));
       }
       if (attachments.stream().anyMatch(
-          a -> a.getType() == AttachmentType.VAULT_VALUE)) {
+          a -> a.getType() == AttachmentType.CURRENCY)) {
         return CompletableFuture.failedFuture(MailException.codInvalidAmount(
             "COD mail cannot include currency attachments"));
       }
@@ -406,39 +441,77 @@ public class MailServiceImpl implements MailService {
                 return;
               }
 
+              World world = sender.getWorld();
+              @Nullable
+              String senderWorld = world != null ? world.getName() : null;
+
               double sendFee = (isCod && !sender.hasPermission("mailbox.cod.fee.bypass"))
                   ? Math.max(0.0, config.cod.sendFee)
                   : 0.0;
               double totalPrice = config.mail.mailPrice +
                   attachments.size() * config.mail.attachmentPrice + sendFee;
               boolean charged = false;
+              @Nullable ResolvedCurrency feeCurrency = null;
               if (totalPrice > 0.0 && vaultEnabledSupplier.getAsBoolean()) {
-                if (!economyOperations.withdraw(sender, totalPrice)) {
+                feeCurrency = economyOperations.capturePrimaryCurrency();
+                boolean withdrewFee = feeCurrency != null
+                    ? feeCurrency.withdraw(sender, senderWorld, totalPrice)
+                    : economyOperations.withdraw(sender, totalPrice);
+                if (!withdrewFee) {
                   consumeFuture.completeExceptionally(
                       MailException.insufficientFunds(
-                          "Need " + economyOperations.format(totalPrice)));
+                          "Need " + (feeCurrency != null
+                              ? feeCurrency.format(totalPrice)
+                              : economyOperations.format(totalPrice))));
                   return;
                 }
                 charged = true;
               }
 
               List<IAttachment<?, ?>> consumed = new ArrayList<>();
+              List<IAttachment<?, ?>> deliveredAttachments = new ArrayList<>(attachments.size());
+              Map<IAttachment<?, ?>, ResolvedCurrency> attachmentCurrencies = new java.util.IdentityHashMap<>();
               for (IAttachment<?, ?> attachment : attachments) {
-                if (!attachment.consumeRequirement(sender)) {
-                  rollbackSendResources(sender, charged ? totalPrice : 0.0,
-                      consumed);
+                boolean ok;
+                @Nullable ResolvedCurrency attCurrency = null;
+                if (attachment instanceof CurrencyAttachment va) {
+                  attCurrency = EconomyUtils.resolve(va.content().currency()).orElse(null);
+                  if (attCurrency != null && !CurrencyPermissions.hasPermission(sender, attCurrency.id())) {
+                    rollbackSendResources(sender, charged ? totalPrice : 0.0, feeCurrency,
+                        consumed, attachmentCurrencies, senderWorld);
+                    consumeFuture.completeExceptionally(
+                        MailException.permissionDenied(
+                            "Missing " + CurrencyPermissions.permissionNode(attCurrency.id()) + " permission"));
+                    return;
+                  }
+                  ok = attCurrency != null
+                      && attCurrency.withdraw(sender, senderWorld, va.content().amount());
+                } else {
+                  ok = attachment.consumeRequirement(sender);
+                }
+                if (!ok) {
+                  rollbackSendResources(sender, charged ? totalPrice : 0.0, feeCurrency,
+                      consumed, attachmentCurrencies, senderWorld);
                   consumeFuture.completeExceptionally(
                       MailException.missingRequirements(
                           "Failed to consume attachment requirements"));
                   return;
                 }
                 consumed.add(attachment);
+                if (attCurrency != null) {
+                  attachmentCurrencies.put(attachment, attCurrency);
+                }
+                if (attachment instanceof CurrencyAttachment va
+                        && va.content().currency() == null
+                        && attCurrency != null) {
+                  deliveredAttachments.add(va.withCurrency(attCurrency.id()));
+                } else {
+                  deliveredAttachments.add(attachment);
+                }
               }
-              World world = sender.getWorld();
-              @Nullable
-              String senderWorld = world != null ? world.getName() : null;
               consumeFuture.complete(new ConsumedSendResources(
-                  charged ? totalPrice : 0.0, consumed, senderWorld));
+                  charged ? totalPrice : 0.0, feeCurrency, consumed, deliveredAttachments,
+                  attachmentCurrencies, senderWorld));
             } catch (Throwable t) {
               consumeFuture.completeExceptionally(t);
             }
@@ -450,7 +523,7 @@ public class MailServiceImpl implements MailService {
                 .receiver(receiver)
                 .subject(subject)
                 .content(MailImpl.escapeMiniMessage(plainContent))
-                .attachments(attachments)
+                .attachments(resources.deliveredAttachments())
                 .codPrice(codPrice)
                 .build();
             MailMetadata.Builder metaBuilder = MailMetadata.builder()
@@ -474,7 +547,8 @@ public class MailServiceImpl implements MailService {
                 playerSyncRunner.accept(sender, () -> {
                   try {
                     rollbackSendResources(sender, resources.chargedAmount(),
-                        resources.consumedAttachments());
+                        resources.feeCurrency(), resources.consumedAttachments(),
+                        resources.attachmentCurrencies(), resources.senderWorld());
                   } finally {
                     refundFuture.complete(null);
                   }
@@ -491,11 +565,20 @@ public class MailServiceImpl implements MailService {
         });
   }
 
-  private void rollbackSendResources(Player sender, double chargedAmount,
-      List<IAttachment<?, ?>> consumed) {
+  private void rollbackSendResources(
+      Player sender,
+      double chargedAmount,
+      @Nullable ResolvedCurrency feeCurrency,
+      List<IAttachment<?, ?>> consumed,
+      Map<IAttachment<?, ?>, ResolvedCurrency> attachmentCurrencies,
+      @Nullable String withdrawalWorld) {
     if (chargedAmount > 0.0) {
       try {
-        economyOperations.deposit(sender, chargedAmount);
+        if (feeCurrency != null) {
+          feeCurrency.deposit(sender, withdrawalWorld, chargedAmount);
+        } else {
+          economyOperations.deposit(sender, chargedAmount);
+        }
       } catch (Throwable t) {
         net.sabafly.mailBox.MailBox.logger().error("Failed to refund mail send fee ({}) to {}", chargedAmount, sender.getUniqueId(), t);
       }
@@ -503,9 +586,14 @@ public class MailServiceImpl implements MailService {
     for (IAttachment<?, ?> attachment : consumed) {
       if (attachment instanceof ItemAttachment itemAttachment) {
         sender.give(itemAttachment.itemStack().clone());
-      } else if (attachment instanceof VaultValueAttachment vaultAttachment) {
+      } else if (attachment instanceof CurrencyAttachment vaultAttachment) {
         try {
-          economyOperations.deposit(sender, vaultAttachment.content().amount());
+          ResolvedCurrency captured = attachmentCurrencies.get(vaultAttachment);
+          if (captured != null) {
+            captured.deposit(sender, withdrawalWorld, vaultAttachment.content().amount());
+          } else {
+            economyOperations.deposit(sender, vaultAttachment.content().amount().doubleValue());
+          }
         } catch (Throwable t) {
           net.sabafly.mailBox.MailBox.logger().error("Failed to refund vault attachment ({}) to {}",
               vaultAttachment.content().amount(), sender.getUniqueId(), t);
@@ -727,11 +815,11 @@ public class MailServiceImpl implements MailService {
 
           CompletableFuture<ExecutedBulkClaim> syncFuture = new CompletableFuture<>();
           playerSyncRunner.accept(player, () -> {
+            List<MailAttachmentPair> claimedPairs = new ArrayList<>();
+            Set<UUID> affectedMailIds = new LinkedHashSet<>();
+            int skipped = prepared.preSkipped();
+            @Nullable Throwable failure = null;
             try {
-              List<MailAttachmentPair> claimedPairs = new ArrayList<>();
-              Set<UUID> affectedMailIds = new LinkedHashSet<>();
-              int skipped = prepared.preSkipped();
-
               for (MailAttachmentPair pair : prepared.claimable()) {
                 AttachmentClaimEvent event = new AttachmentClaimEvent(
                     player.getUniqueId(), pair.mail(), pair.attachment());
@@ -745,15 +833,18 @@ public class MailServiceImpl implements MailService {
                 claimedPairs.add(pair);
                 affectedMailIds.add(pair.mail().id());
               }
-              syncFuture.complete(new ExecutedBulkClaim(
-                  claimedPairs, affectedMailIds.size(), skipped));
             } catch (Throwable t) {
-              syncFuture.completeExceptionally(t);
+              failure = t;
             }
+            syncFuture.complete(new ExecutedBulkClaim(
+                claimedPairs, affectedMailIds.size(), skipped, failure));
           });
 
           return syncFuture.thenCompose(executed -> {
             if (executed.claimedPairs().isEmpty()) {
+              if (executed.failure() != null) {
+                return CompletableFuture.failedFuture(executed.failure());
+              }
               return CompletableFuture.completedFuture(
                   new BulkClaimResult(0, 0, executed.skipped()));
             }
@@ -767,7 +858,9 @@ public class MailServiceImpl implements MailService {
               return new BulkClaimResult(executed.mailsAffected(),
                   executed.claimedPairs().size(),
                   executed.skipped());
-            });
+            }).thenCompose(result -> executed.failure() != null
+                ? CompletableFuture.failedFuture(executed.failure())
+                : CompletableFuture.completedFuture(result));
           });
         });
   }
@@ -882,7 +975,7 @@ public class MailServiceImpl implements MailService {
           return new PreparedCodPayment(mail, price, tax, netAmount, cfg);
         })
         .thenCompose(prepared -> {
-          CompletableFuture<Void> withdrawFuture = new CompletableFuture<>();
+          CompletableFuture<PaidCodContext> withdrawFuture = new CompletableFuture<>();
           playerSyncRunner.accept(payer, () -> {
             try {
               MailCodPayEvent event = new MailCodPayEvent(payer.getUniqueId(), prepared.mail(), prepared.price(),
@@ -893,21 +986,30 @@ public class MailServiceImpl implements MailService {
                     MailException.cancelled("MailCodPayEvent was cancelled"));
                 return;
               }
-              if (!economyOperations.has(payer, prepared.price()) ||
-                  !economyOperations.withdraw(payer, prepared.price())) {
+              World world = payer.getWorld();
+              @Nullable String payerWorld = world != null ? world.getName() : null;
+              @Nullable ResolvedCurrency paidCurrency = economyOperations.capturePrimaryCurrency();
+              boolean paid = paidCurrency != null
+                  ? (paidCurrency.has(payer, payerWorld, BigDecimal.valueOf(prepared.price()))
+                      && paidCurrency.withdraw(payer, payerWorld, prepared.price()))
+                  : (economyOperations.has(payer, prepared.price())
+                      && economyOperations.withdraw(payer, prepared.price()));
+              if (!paid) {
                 withdrawFuture.completeExceptionally(
                     MailException.insufficientFunds(
-                        "Need " + economyOperations.format(prepared.price())));
+                        "Need " + (paidCurrency != null
+                            ? paidCurrency.format(prepared.price())
+                            : economyOperations.format(prepared.price()))));
                 return;
               }
-              withdrawFuture.complete(null);
+              withdrawFuture.complete(new PaidCodContext(paidCurrency, payerWorld));
             } catch (Throwable t) {
               withdrawFuture.completeExceptionally(t);
             }
           });
 
           return withdrawFuture
-              .thenCompose(_ -> executor.supplyAsync(() -> {
+              .thenCompose(paidCtx -> executor.supplyAsync(() -> {
                 LocalDateTime paidAt = LocalDateTime.now();
                 boolean transitioned = database.transitionCodStatus(
                     mailId, CodStatus.PENDING, CodStatus.PAID, paidAt, paidAt);
@@ -919,20 +1021,23 @@ public class MailServiceImpl implements MailService {
                     prepared.netAmount() > 0.0) {
                   sendCodPayoutMail(prepared.mail(), payer, prepared.price(),
                       prepared.tax(), prepared.netAmount(),
-                      prepared.cfg());
+                      paidCtx.currency(), prepared.cfg());
                 }
                 statsInvalidator.accept(payer.getUniqueId());
                 return Optional.<Mail>of(database.getMail(mailId).orElseThrow(
                     () -> MailException.mailNotFound(mailId)));
-              }))
-              .thenCompose(optUpdated -> {
+              }).thenCompose(optUpdated -> {
                 if (optUpdated.isPresent()) {
                   return CompletableFuture.completedFuture(optUpdated.get());
                 }
                 CompletableFuture<Void> refundFuture = new CompletableFuture<>();
                 playerSyncRunner.accept(payer, () -> {
                   try {
-                    economyOperations.deposit(payer, prepared.price());
+                    if (paidCtx.currency() != null) {
+                      paidCtx.currency().deposit(payer, paidCtx.worldName(), prepared.price());
+                    } else {
+                      economyOperations.deposit(payer, prepared.price());
+                    }
                   } finally {
                     refundFuture.complete(null);
                   }
@@ -941,7 +1046,7 @@ public class MailServiceImpl implements MailService {
                     _ -> CompletableFuture.failedFuture(
                         MailException.codStateInvalid(
                             "COD mail is no longer pending or has expired")));
-              });
+              }));
         });
   }
 
@@ -1032,20 +1137,25 @@ public class MailServiceImpl implements MailService {
   }
 
   private void sendCodPayoutMail(MailImpl original, Player buyer, double price,
-      double tax, double netAmount, Config cfg) {
+      double tax, double netAmount, @Nullable ResolvedCurrency paidCurrency, Config cfg) {
     Messages msg = messagesSupplier.get();
     String subject = plainText().serialize(miniMessage().deserialize(
         msg.codPayoutMailSubject,
         Placeholder.unparsed("subject", original.subject())));
+    String formattedPrice = paidCurrency != null ? paidCurrency.format(price) : economyOperations.format(price);
+    String formattedTax = paidCurrency != null ? paidCurrency.format(tax) : economyOperations.format(tax);
+    String formattedNet = paidCurrency != null ? paidCurrency.format(netAmount) : economyOperations.format(netAmount);
     String content = miniMessage().serialize(miniMessage().deserialize(
         msg.codPayoutMailContent,
         Placeholder.unparsed("subject", original.subject()),
         Placeholder.unparsed("buyer", buyer.getName()),
-        Placeholder.unparsed("price", economyOperations.format(price)),
-        Placeholder.unparsed("tax", economyOperations.format(tax)),
-        Placeholder.unparsed("net", economyOperations.format(netAmount))));
+        Placeholder.unparsed("price", formattedPrice),
+        Placeholder.unparsed("tax", formattedTax),
+        Placeholder.unparsed("net", formattedNet)));
     IAttachment<?, ?> payoutAttachment = payoutAttachmentFactory.create(
-        netAmount, cfg.cod.getReturnExpirationDuration());
+        netAmount,
+        paidCurrency != null ? paidCurrency.id() : null,
+        cfg.cod.getReturnExpirationDuration());
     MailUser existingSystem = database.getUser(SystemMailUser.SYSTEM_UUID);
     MailUser systemSender = existingSystem != null
         ? existingSystem
@@ -1466,7 +1576,7 @@ public class MailServiceImpl implements MailService {
         return CompletableFuture.failedFuture(
             MailException.missingRequirements("COD mail requires at least one attachment"));
       }
-      if (attachments.stream().anyMatch(a -> a.getType() == AttachmentType.VAULT_VALUE)) {
+      if (attachments.stream().anyMatch(a -> a.getType() == AttachmentType.CURRENCY)) {
         return CompletableFuture.failedFuture(
             MailException.codInvalidAmount("COD mail cannot include currency attachments"));
       }
@@ -1557,8 +1667,12 @@ public class MailServiceImpl implements MailService {
     });
   }
 
-  private record ConsumedSendResources(double chargedAmount,
+  private record ConsumedSendResources(
+      double chargedAmount,
+      @Nullable ResolvedCurrency feeCurrency,
       List<IAttachment<?, ?>> consumedAttachments,
+      List<IAttachment<?, ?>> deliveredAttachments,
+      Map<IAttachment<?, ?>, ResolvedCurrency> attachmentCurrencies,
       @Nullable String senderWorld) {
   }
 
@@ -1572,7 +1686,10 @@ public class MailServiceImpl implements MailService {
   private record PreparedBulkClaim(List<MailAttachmentPair> claimable, int preSkipped) {
   }
 
+  private record PaidCodContext(@Nullable ResolvedCurrency currency, @Nullable String worldName) {
+  }
+
   private record ExecutedBulkClaim(List<MailAttachmentPair> claimedPairs,
-      int mailsAffected, int skipped) {
+      int mailsAffected, int skipped, @Nullable Throwable failure) {
   }
 }

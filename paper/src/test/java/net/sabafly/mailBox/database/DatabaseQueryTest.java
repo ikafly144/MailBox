@@ -362,4 +362,51 @@ class DatabaseQueryTest {
                 database.deleteMailTemplate(loadedTemplate);
                 assertTrue(database.getTemplateMetadata(template.id()).isEmpty());
         }
+
+    @Test
+    void notificationPreferencesPersistUpdateAndClear() {
+        UUID userId = UUID.randomUUID();
+        assertTrue(database.getUserNotificationPreferences(userId).isEmpty());
+
+        database.setUserNotificationPreference(userId, "chat", false);
+        database.setUserNotificationPreference(userId, "Toast", true);
+        var prefs = database.getUserNotificationPreferences(userId);
+        assertEquals(Boolean.FALSE, prefs.get("chat"));
+        assertEquals(Boolean.TRUE, prefs.get("toast"));
+
+        database.setUserNotificationPreference(userId, "chat", true);
+        assertEquals(Boolean.TRUE, database.getUserNotificationPreferences(userId).get("chat"));
+
+        assertTrue(database.clearUserNotificationPreference(userId, "toast"));
+        assertFalse(database.getUserNotificationPreferences(userId).containsKey("toast"));
+    }
+
+    @Test
+    void concurrentFirstTimeNotificationPreferenceWritesSucceed() throws Exception {
+        UUID userId = UUID.randomUUID();
+        int threads = 8;
+        var startLatch = new java.util.concurrent.CountDownLatch(1);
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(threads);
+        try {
+            List<java.util.concurrent.Future<?>> futures = new java.util.ArrayList<>();
+            for (int i = 0; i < threads; i++) {
+                final boolean value = (i % 2 == 0);
+                futures.add(pool.submit(() -> {
+                    try {
+                        startLatch.await();
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                    database.setUserNotificationPreference(userId, "chat", value);
+                }));
+            }
+            startLatch.countDown();
+            for (var f : futures) {
+                f.get();
+            }
+            assertTrue(database.getUserNotificationPreferences(userId).containsKey("chat"));
+        } finally {
+            pool.shutdownNow();
+        }
+    }
 }

@@ -1,7 +1,8 @@
-package net.sabafly.mailBox.module.builtin;
+package net.sabafly.mailBox.module.builtin.placeholderapi;
 
 import net.sabafly.mailBox.MailBox;
-import net.sabafly.mailBox.hook.MailBoxPlaceholderExpansion;
+import net.sabafly.mailBox.module.extension.ExtensionRegistration;
+import net.sabafly.mailBox.module.extension.ModuleExtensions;
 import net.sabafly.mailBox.service.PlayerMailStatsCache;
 import net.sabafly.mailBox.utils.ThreadUtils;
 import net.sabafly.mailbox.api.module.MailBoxModule;
@@ -14,11 +15,10 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.List;
 import java.util.Objects;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Built-in module that registers MailBox PlaceholderAPI expansions.
+ * Built-in module that registers MailBox PlaceholderAPI expansions and a
+ * {@link PlaceholderApiResolver} into {@link ModuleExtensions}.
  */
 @NullMarked
 public final class PlaceholderApiModule implements MailBoxModule {
@@ -27,13 +27,19 @@ public final class PlaceholderApiModule implements MailBoxModule {
 
     private final MailBox plugin;
     private final PlayerMailStatsCache statsCache;
-    private final AtomicBoolean active = new AtomicBoolean(false);
-    private final AtomicReference<@Nullable Runnable> unregisterAction = new AtomicReference<>();
-    private volatile boolean available;
+    private final ModuleExtensions extensions;
+    private final Object stateLock = new Object();
+    private boolean active;
+    private @Nullable Runnable expansionUnregister;
+    private @Nullable ExtensionRegistration resolverRegistration;
 
-    public PlaceholderApiModule(MailBox plugin, PlayerMailStatsCache statsCache) {
+    public PlaceholderApiModule(
+            MailBox plugin,
+            PlayerMailStatsCache statsCache,
+            ModuleExtensions extensions) {
         this.plugin = Objects.requireNonNull(plugin, "plugin");
         this.statsCache = Objects.requireNonNull(statsCache, "statsCache");
+        this.extensions = Objects.requireNonNull(extensions, "extensions");
     }
 
     public static ModuleDescriptor descriptor(String version, List<String> authors) {
@@ -44,22 +50,32 @@ public final class PlaceholderApiModule implements MailBoxModule {
                 .build();
     }
 
-    public boolean isAvailable() {
-        return available;
-    }
-
     @Override
     public void onEnable(ModuleContext context) {
-        active.set(true);
+        synchronized (stateLock) {
+            active = true;
+        }
         ThreadUtils.runSync(() -> {
-            if (!active.get()) {
-                return;
+            synchronized (stateLock) {
+                if (!active) {
+                    return;
+                }
             }
             if (!plugin.getServer().getPluginManager().isPluginEnabled("PlaceholderAPI")) {
                 return;
             }
             context.logger().info("PlaceholderAPI found! Enabling support for it.");
-            available = true;
+            ExtensionRegistration reg;
+            synchronized (stateLock) {
+                if (!active) {
+                    return;
+                }
+                if (resolverRegistration != null) {
+                    resolverRegistration.unregister();
+                }
+                reg = extensions.registerPlaceholderResolver(new PlaceholderApiResolver());
+                resolverRegistration = reg;
+            }
             try {
                 String authors = String.join(", ", plugin.getPluginMeta().getAuthors());
                 String version = plugin.getPluginMeta().getVersion();
@@ -67,12 +83,15 @@ public final class PlaceholderApiModule implements MailBoxModule {
                         authors, version, statsCache, MailBox::config, MailBox::messages);
                 if (expansion.register()) {
                     Runnable unregister = expansion::unregister;
-                    if (!active.get()) {
-                        unregister.run();
-                        available = false;
-                        return;
+                    Runnable previous;
+                    synchronized (stateLock) {
+                        if (!active) {
+                            safeRun(unregister, context);
+                            return;
+                        }
+                        previous = expansionUnregister;
+                        expansionUnregister = unregister;
                     }
-                    Runnable previous = unregisterAction.getAndSet(unregister);
                     if (previous != null) {
                         safeRun(previous, context);
                     }
@@ -91,12 +110,21 @@ public final class PlaceholderApiModule implements MailBoxModule {
 
     @Override
     public void onDisable() {
-        active.set(false);
-        available = false;
-        Runnable action = unregisterAction.getAndSet(null);
-        if (action != null) {
+        Runnable unregisterExpansion;
+        ExtensionRegistration unregisterResolver;
+        synchronized (stateLock) {
+            active = false;
+            unregisterExpansion = expansionUnregister;
+            expansionUnregister = null;
+            unregisterResolver = resolverRegistration;
+            resolverRegistration = null;
+        }
+        if (unregisterResolver != null) {
+            unregisterResolver.unregister();
+        }
+        if (unregisterExpansion != null) {
             try {
-                action.run();
+                unregisterExpansion.run();
             } catch (Throwable t) {
                 MailBox.logger().warn("Failed to unregister PlaceholderAPI expansion", t);
             }
@@ -107,7 +135,7 @@ public final class PlaceholderApiModule implements MailBoxModule {
         try {
             action.run();
         } catch (Throwable t) {
-            context.logger().warn("Failed to unregister previous PlaceholderAPI expansion", t);
+            context.logger().warn("Failed to unregister PlaceholderAPI expansion", t);
         }
     }
 }

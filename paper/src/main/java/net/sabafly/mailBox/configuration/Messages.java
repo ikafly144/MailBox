@@ -354,6 +354,23 @@ public class Messages {
         public String toastUnreadMail = "<green>Unread Mail (<count>)</green>";
         public String toastUnreceivedAttachment = "<yellow>Unclaimed Attachments (<count>)</yellow>";
         public String toastPendingCodMail = "<gold>Unpaid COD Mail (<count>)</gold>";
+
+        // Notification settings UI & commands
+        public String notifyChannelChatName = "Chat";
+        public String notifyChannelToastName = "Toast";
+        public String notifySettingsButton = "Notifications";
+        public String notifySettingsTitle = "Notification Settings";
+        public String notifySettingsDescription = "<gray>Choose which notification channels you want to receive mail alerts on.</gray>";
+        public String notifySettingsEmpty = "<gray>No notification channels are currently available.</gray>";
+        public String notifyStateOn = "<green>[ON]</green>";
+        public String notifyStateOff = "<red>[OFF]</red>";
+        public String notifyChannelEnabled = "<green>Enabled notifications for <white><channel></white>.</green>";
+        public String notifyChannelDisabled = "<yellow>Disabled notifications for <white><channel></white>.</yellow>";
+        public String notifyChannelPending = "<aqua>Follow the registration steps to finish enabling <white><channel></white>.</aqua>";
+        public String notifyChannelDenied = "<red>Could not enable notifications for <white><channel></white>.</red>";
+        public String notifyListHeader = "<gold>Notification Channels:</gold>";
+        public String notifyListEntry = "<gray>- </gray><state> <white><channel></white> <gray>(<id>)</gray>";
+        public String notifyUnknownChannel = "<red>Unknown or unavailable notification channel: <channel></red>";
         // Template UI & announcement messages
         public String templateListSummary = "<gray>Templates: <white><total></white> | Auto-Send: <green><auto_send></green> | Page <white><page>/<total_pages></white></gray>";
         public String templateListEmpty = "<gray>No templates found.</gray>";

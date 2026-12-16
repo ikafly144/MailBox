@@ -5,7 +5,7 @@ package net.sabafly.mailbox.api.attachment;
  */
 public enum AttachmentType {
     ITEM,
-    VAULT_VALUE,
+    CURRENCY,
     COMMAND,
     MESSAGE
 }

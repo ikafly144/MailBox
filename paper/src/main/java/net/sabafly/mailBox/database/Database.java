@@ -161,6 +161,12 @@ public interface Database {
 
     List<MailImpl> getAllUserNotification(MailUser user);
 
+    Map<String, Boolean> getUserNotificationPreferences(UUID userId);
+
+    void setUserNotificationPreference(UUID userId, String channelId, boolean enabled);
+
+    boolean clearUserNotificationPreference(UUID userId, String channelId);
+
     boolean transitionCodStatus(
             UUID mailId,
             CodStatus expectedStatus,

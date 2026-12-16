@@ -7,6 +7,7 @@ import net.sabafly.mailBox.service.TemplateServiceImpl;
 import net.sabafly.mailBox.ui.compose.ComposeDialogScreen;
 import net.sabafly.mailBox.ui.dialog.NoticeDialogScreen;
 import net.sabafly.mailBox.ui.inbox.InboxDialogScreen;
+import net.sabafly.mailBox.ui.inbox.NotificationSettingsDialogScreen;
 import net.sabafly.mailBox.ui.inventory.InventoryScreen;
 import net.sabafly.mailBox.ui.template.TemplateListDialogScreen;
 import net.sabafly.mailbox.api.exception.MailException;
@@ -87,6 +88,12 @@ public final class UiManager implements Listener, MailBoxUI {
             return;
         }
         openCompose(viewer, recipient);
+    }
+
+    public void openNotificationSettings(Player viewer) {
+        Objects.requireNonNull(viewer, "viewer");
+        ScreenNavigator nav = navigator(viewer);
+        nav.openRoot(new NotificationSettingsDialogScreen(viewer, nav, MailBox.notificationService()));
     }
 
     public void openInbox(Player viewer) {

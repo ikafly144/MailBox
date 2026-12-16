@@ -30,7 +30,7 @@ class MailDraftCodTest {
                 when(itemAttachment.type()).thenReturn(AttachmentType.ITEM);
 
                 Attachment<?> vaultAttachment = Mockito.mock(Attachment.class);
-                when(vaultAttachment.type()).thenReturn(AttachmentType.VAULT_VALUE);
+                when(vaultAttachment.type()).thenReturn(AttachmentType.CURRENCY);
 
                 assertThrows(IllegalArgumentException.class, () -> MailDraft.builder()
                                 .sender(sender)
@@ -56,7 +56,7 @@ class MailDraftCodTest {
                                 .codPrice(100.0)
                                 .build());
 
-                // COD mail cannot contain VAULT_VALUE attachment
+                // COD mail cannot contain CURRENCY attachment
                 assertThrows(IllegalArgumentException.class, () -> MailDraft.builder()
                                 .sender(sender)
                                 .receiver(receiver)
@@ -98,7 +98,7 @@ class MailDraftCodTest {
                 when(itemAttachment.type()).thenReturn(AttachmentType.ITEM);
 
                 Attachment<?> vaultAttachment = Mockito.mock(Attachment.class);
-                when(vaultAttachment.type()).thenReturn(AttachmentType.VAULT_VALUE);
+                when(vaultAttachment.type()).thenReturn(AttachmentType.CURRENCY);
 
                 assertThrows(IllegalArgumentException.class, () -> MailTemplateDraft.builder()
                                 .subject("Bad")

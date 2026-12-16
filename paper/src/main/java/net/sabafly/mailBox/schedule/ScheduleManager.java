@@ -3,6 +3,7 @@ package net.sabafly.mailBox.schedule;
 import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
 import net.kyori.adventure.util.TriState;
 import net.sabafly.mailBox.MailBox;
+import net.sabafly.mailBox.utils.EconomyUtils;
 import net.sabafly.mailBox.database.Database;
 import net.sabafly.mailBox.mail.MailImpl;
 import net.sabafly.mailBox.mail.MailTemplateImpl;
@@ -176,9 +177,9 @@ public class ScheduleManager {
             return true;
         }
         return !template.attachmentsInternal().isEmpty()
-                && template.attachmentsInternal().stream().noneMatch(a -> a.getType() == AttachmentType.VAULT_VALUE)
+                && template.attachmentsInternal().stream().noneMatch(a -> a.getType() == AttachmentType.CURRENCY)
                 && MailBox.config().cod.enabled
-                && MailBox.isVaultEnabled();
+                && EconomyUtils.isAvailable();
     }
 
     public void checkNotify(Player player, PlayerMailUser user, boolean login) {

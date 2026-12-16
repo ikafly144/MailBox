@@ -1,6 +1,7 @@
 package net.sabafly.mailBox.service;
 
 import net.sabafly.mailBox.MailBox;
+import net.sabafly.mailBox.utils.EconomyUtils;
 import net.sabafly.mailBox.configuration.Config;
 import net.sabafly.mailBox.database.Database;
 import net.sabafly.mailBox.mail.MailImpl;
@@ -54,7 +55,7 @@ public class TemplateServiceImpl implements TemplateService {
                 executor,
                 mailService,
                 () -> MailBox.tryConfig().orElseGet(Config::new),
-                MailBox::isVaultEnabled,
+                EconomyUtils::isAvailable,
                 _ -> {
                 });
     }
@@ -100,7 +101,7 @@ public class TemplateServiceImpl implements TemplateService {
         template.metadata().keys().forEach(MailMetadataKeys::requireNotReserved);
         return executor.supplyAsync(() -> {
             if (template.codPrice() > 0.0
-                    && template.attachments().stream().anyMatch(a -> a.type() == AttachmentType.VAULT_VALUE)) {
+                    && template.attachments().stream().anyMatch(a -> a.type() == AttachmentType.CURRENCY)) {
                 throw MailException.codInvalidAmount("COD mail template cannot contain Vault currency attachments");
             }
             MailTemplateImpl impl = template instanceof MailTemplateImpl existing
@@ -356,7 +357,7 @@ public class TemplateServiceImpl implements TemplateService {
         if (template.attachmentsInternal().isEmpty()) {
             throw MailException.missingRequirements("COD template requires at least one attachment");
         }
-        if (template.attachmentsInternal().stream().anyMatch(a -> a.getType() == AttachmentType.VAULT_VALUE)) {
+        if (template.attachmentsInternal().stream().anyMatch(a -> a.getType() == AttachmentType.CURRENCY)) {
             throw MailException.codInvalidAmount("COD mail template cannot contain Vault currency attachments");
         }
     }
@@ -369,6 +370,6 @@ public class TemplateServiceImpl implements TemplateService {
         return cfg.cod.enabled
                 && vaultEnabledSupplier.getAsBoolean()
                 && !announcement.attachmentsInternal().isEmpty()
-                && announcement.attachmentsInternal().stream().noneMatch(a -> a.getType() == AttachmentType.VAULT_VALUE);
+                && announcement.attachmentsInternal().stream().noneMatch(a -> a.getType() == AttachmentType.CURRENCY);
     }
 }

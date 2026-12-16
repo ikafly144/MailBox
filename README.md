@@ -54,6 +54,16 @@ Press `G` to open the mail dialogue GUI, allowing you to quickly access your inb
 - `/mail template edit <name> attachment list` - List all item attachments in a mail template (admin only).
 - `/mail template send <player> <template>` - Send a mail using a template (admin only).
 
+## Upgrading from v1
+
+When upgrading from v1 configurations, `notification.mode` is migrated per channel as follows:
+
+- `notification.mode: TOAST` with `notification.toast.enabled: false`: migrates to `chat.enabled: false` and `toast.enabled: false`, stopping notifications until re-enabled.
+- `notification.mode: TOAST` with `notification.toast.enabled: true` on servers without PacketEvents: migrates to `chat.enabled: false` and `toast.enabled: true`, so notifications will not fall back to chat if PacketEvents is unavailable.
+- `notification.mode: BOTH`: keeps `chat.enabled: true`.
+
+To restore chat notifications after migrating from a `TOAST`-only configuration, set `notification.channels.chat.enabled: true` in `config.yml` and run `/mail reload`.
+
 ## APIs
 
 > [!CAUTION]
