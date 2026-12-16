@@ -2,9 +2,6 @@ package net.sabafly.mailBox.configuration;
 
 import net.sabafly.mailBox.configuration.type.Duration;
 import net.sabafly.mailBox.configuration.type.DurationOrDisabled;
-import net.sabafly.mailBox.database.Database;
-import net.sabafly.mailBox.database.impl.H2;
-import net.sabafly.mailBox.database.impl.MySQL;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import net.sabafly.mailBox.notification.NotificationKind;
@@ -19,42 +16,11 @@ public class Config extends BaseConfig {
 
     public String locale = "en";
 
-    public DatabaseConfig database = new DatabaseConfig();
+    public StorageConfig storage = new StorageConfig();
 
     @ConfigSerializable
-    public static class DatabaseConfig extends BaseConfig {
-
-        public Type type = Type.H2;
-
-        public enum Type {
-            MYSQL,
-            H2
-        }
-
-        public String host = "localhost";
-        public int port = 3306;
-        public String database = "mailBox";
-        public String username = "root";
-        public String password = "password";
-        public boolean useSsl = false;
-        public PoolConfig pool = new PoolConfig();
-
-        @ConfigSerializable
-        public static class PoolConfig extends BaseConfig {
-            public int maximumPoolSize = 10;
-            public int minimumIdle = 10;
-            public long connectionTimeoutMs = 5000L;
-            public long maxLifetimeMs = 1_800_000L;
-            public long keepaliveTimeMs = 60_000L;
-            public long leakDetectionThresholdMs = 0L;
-        }
-
-        public Database loadDatabase() {
-            return switch (type) {
-                case MYSQL -> new MySQL();
-                case H2 -> new H2();
-            };
-        }
+    public static class StorageConfig extends BaseConfig {
+        public String provider = "h2";
     }
 
     public boolean enableGameMenuShortcut = true;

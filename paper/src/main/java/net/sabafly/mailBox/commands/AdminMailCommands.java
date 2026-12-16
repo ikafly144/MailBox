@@ -1,5 +1,6 @@
 package net.sabafly.mailBox.commands;
 
+import net.sabafly.mailbox.api.storage.StoredMail;
 import com.mojang.brigadier.Command;
 import com.mojang.brigadier.arguments.BoolArgumentType;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
@@ -48,7 +49,8 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
 import static net.kyori.adventure.text.minimessage.MiniMessage.miniMessage;
-import static net.sabafly.mailBox.MailBox.database;
+import static net.sabafly.mailBox.MailBox.dataStore;
+import static net.sabafly.mailBox.storage.StorageFutures.await;
 import static net.sabafly.mailBox.MailBox.messages;
 
 @NullMarked
@@ -260,10 +262,10 @@ public final class AdminMailCommands {
             MailServiceImpl mailService) {
         String actor = MailServiceImpl.actorLabel(sender);
         MailBox.executor().supplyAsync(() -> {
-            List<UUID> ids = database()
-                    .getMails(target, readOnly ? TriState.TRUE : TriState.NOT_SET, Integer.MAX_VALUE, 0)
+            List<UUID> ids = await(dataStore().mails()
+                    .getMails(target, readOnly ? TriState.TRUE : TriState.NOT_SET, Integer.MAX_VALUE, 0))
                     .stream()
-                    .map(MailImpl::id)
+                    .map(StoredMail::id)
                     .toList();
             return mailService.adminDeleteBulk(actor, target, ids, true).join();
         }).whenComplete((result, err) -> {

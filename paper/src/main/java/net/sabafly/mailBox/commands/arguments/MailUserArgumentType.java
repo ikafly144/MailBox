@@ -19,7 +19,8 @@ import org.jspecify.annotations.NonNull;
 
 import java.util.concurrent.CompletableFuture;
 
-import static net.sabafly.mailBox.MailBox.database;
+import static net.sabafly.mailBox.MailBox.dataStore;
+import static net.sabafly.mailBox.storage.StorageFutures.await;
 
 public class MailUserArgumentType implements CustomArgumentType<MailUser, Key> {
 
@@ -44,7 +45,7 @@ public class MailUserArgumentType implements CustomArgumentType<MailUser, Key> {
     public @NonNull MailUser parse(@NonNull StringReader reader) throws CommandSyntaxException {
         @SuppressWarnings("PatternValidation")
         var key = ArgumentTypes.key().parse(reader);
-        var user = database().getUserByAddress(key);
+        var user = await(dataStore().users().getUserByAddress(key)).orElse(null);
         if (user == null) {
             throw NO_SUCH_USER_EXCEPTION.create(key);
         }
@@ -71,7 +72,7 @@ public class MailUserArgumentType implements CustomArgumentType<MailUser, Key> {
             SuggestionsBuilder builder) {
         final var sender = context.getSource() instanceof CommandSourceStack source ? source.getSender() : null;
         return MailBox.executor().supplyAsync(() -> {
-            database().getAllUserAddresses().stream()
+            await(dataStore().users().getAllUserAddresses()).stream()
                     .filter(key -> !perm || (sender != null && checkPermission(sender, key)))
                     .map(Key::asMinimalString)
                     .forEach(builder::suggest);

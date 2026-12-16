@@ -2,7 +2,8 @@ package net.sabafly.mailBox.service;
 
 import net.sabafly.mailBox.configuration.Config;
 import net.sabafly.mailBox.database.ItemCodec;
-import net.sabafly.mailBox.database.impl.H2;
+import net.sabafly.mailBox.module.builtin.storage.h2.H2DataStore;
+import net.sabafly.mailBox.storage.StorageMapper;
 import net.sabafly.mailBox.mail.IAttachment;
 import net.sabafly.mailBox.mail.MailImpl;
 import net.sabafly.mailBox.mail.SystemMailUser;
@@ -27,7 +28,8 @@ import static org.mockito.Mockito.when;
 
 class MailServiceBulkLogicTest {
 
-    private H2 database;
+    private H2DataStore database;
+    private StorageMapper mapper;
     private AsyncExecutor executor;
     private MailServiceImpl mailService;
     private MailUser receiver;
@@ -55,12 +57,14 @@ class MailServiceBulkLogicTest {
             }
         };
 
-        database = new H2("jdbc:h2:mem:bulk_test_" + UUID.randomUUID() + ";mode=MySQL;DB_CLOSE_DELAY=-1", stubCodec);
-        database.setup();
+        mapper = new StorageMapper(stubCodec);
+        database = new H2DataStore("jdbc:h2:mem:bulk_test_" + UUID.randomUUID() + ";mode=MySQL;DB_CLOSE_DELAY=-1", Runnable::run);
+        database.initialize().join();
         executor = new AsyncExecutor("Test-Worker", 2);
 
         mailService = new MailServiceImpl(
                 database,
+                mapper,
                 executor,
                 Config::new,
                 () -> false,
@@ -69,7 +73,11 @@ class MailServiceBulkLogicTest {
                         deleteEvent.setCancelled(true);
                     }
                 },
-                (_, task) -> task.run());
+                (_, task) -> task.run(),
+                net.sabafly.mailBox.configuration.Messages::new,
+                MailServiceImpl.EconomyOperations.vaultDefault(),
+                MailServiceImpl.PayoutAttachmentFactory.vaultDefault(),
+                _ -> {});
 
         receiver = SystemMailUser.createUser(UUID.randomUUID(), "Receiver", "receiver", null);
         database.getOrCreateUser(receiver);
@@ -78,7 +86,7 @@ class MailServiceBulkLogicTest {
     @AfterEach
     void tearDown() {
         executor.shutdown();
-        database.close();
+        database.closeAsync().join();
     }
 
     @Test
@@ -106,11 +114,11 @@ class MailServiceBulkLogicTest {
                 "body", List.of(), false, now);
         blockedMailId = cancelledByEvent.id();
 
-        database.createMail(noAttachments);
-        database.createMail(onlyClaimed);
-        database.createMail(onlyExpired);
-        database.createMail(withUnclaimed);
-        database.createMail(cancelledByEvent);
+        database.createMail(mapper.toStoredMail(noAttachments));
+        database.createMail(mapper.toStoredMail(onlyClaimed));
+        database.createMail(mapper.toStoredMail(onlyExpired));
+        database.createMail(mapper.toStoredMail(withUnclaimed));
+        database.createMail(mapper.toStoredMail(cancelledByEvent));
 
         BulkOperationResult result = mailService.deleteBulk(
                 List.of(noAttachments.id(), onlyClaimed.id(), onlyExpired.id(), withUnclaimed.id(),
@@ -136,8 +144,8 @@ class MailServiceBulkLogicTest {
                 List.of(), false, now);
         MailImpl alreadyRead = new MailImpl(UUID.randomUUID(), SystemMailUser.SYSTEM_USER, receiver, "Read", "body",
                 List.of(), true, now);
-        database.createMail(unread);
-        database.createMail(alreadyRead);
+        database.createMail(mapper.toStoredMail(unread));
+        database.createMail(mapper.toStoredMail(alreadyRead));
 
         BulkOperationResult result = mailService.markReadBulk(List.of(unread.id(), alreadyRead.id()), true).join();
         assertEquals(1, result.succeeded());

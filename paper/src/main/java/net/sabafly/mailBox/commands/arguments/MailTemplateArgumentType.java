@@ -16,7 +16,9 @@ import org.jspecify.annotations.NonNull;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
-import static net.sabafly.mailBox.MailBox.database;
+import net.sabafly.mailBox.storage.StorageMapper;
+import static net.sabafly.mailBox.MailBox.dataStore;
+import static net.sabafly.mailBox.storage.StorageFutures.await;
 
 public class MailTemplateArgumentType implements CustomArgumentType<MailTemplateImpl, String> {
 
@@ -28,12 +30,12 @@ public class MailTemplateArgumentType implements CustomArgumentType<MailTemplate
         var input = getNativeType().parse(reader);
         try {
             var id = UUID.fromString(input);
-            var template = database().getMailTemplate(id).orElse(null);
+            var template = dataStore().templates().flatMap(ts -> await(ts.getTemplate(id))).map(StorageMapper.DEFAULT::fromStoredTemplate).orElse(null);
             if (template != null)
                 return template;
         } catch (IllegalArgumentException ignored) {
         }
-        var result = database().getMailTemplateBySubject(input, true).orElse(null);
+        var result = dataStore().templates().flatMap(ts -> await(ts.getTemplateBySubject(input, true))).map(StorageMapper.DEFAULT::fromStoredTemplate).orElse(null);
         if (result == null) {
             throw NO_SUCH_TEMPLATE_EXCEPTION.create(input);
         }
@@ -45,7 +47,7 @@ public class MailTemplateArgumentType implements CustomArgumentType<MailTemplate
             SuggestionsBuilder builder) {
         var input = builder.getRemainingLowerCase();
         return MailBox.executor().supplyAsync(() -> {
-            database().getAllTemplateSubjects().stream()
+            dataStore().templates().map(ts -> await(ts.getAllTemplateSubjects())).orElse(java.util.List.of()).stream()
                     .filter(title -> title.toLowerCase().startsWith(input))
                     .map(StringArgumentType::escapeIfRequired)
                     .forEach(builder::suggest);

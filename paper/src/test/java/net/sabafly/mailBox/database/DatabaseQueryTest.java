@@ -1,7 +1,10 @@
 package net.sabafly.mailBox.database;
 
 import net.kyori.adventure.key.Key;
-import net.sabafly.mailBox.database.impl.H2;
+import net.sabafly.mailBox.module.builtin.storage.h2.H2DataStore;
+import net.sabafly.mailBox.storage.StorageMapper;
+import net.sabafly.mailbox.api.storage.StoredMail;
+import net.sabafly.mailbox.api.storage.StoredMailTemplate;
 import net.sabafly.mailBox.mail.IAttachment;
 import net.sabafly.mailBox.mail.MailImpl;
 import net.sabafly.mailBox.mail.MailTemplateImpl;
@@ -37,7 +40,8 @@ import static org.mockito.Mockito.when;
 
 class DatabaseQueryTest {
 
-        private H2 database;
+        private H2DataStore database;
+        private StorageMapper mapper;
         private ItemStack dummyIcon;
         private MailUser alice;
         private MailUser bob;
@@ -65,8 +69,9 @@ class DatabaseQueryTest {
                 };
 
                 String jdbcUrl = "jdbc:h2:mem:db_query_test_" + UUID.randomUUID() + ";mode=MySQL;DB_CLOSE_DELAY=-1";
-                database = new H2(jdbcUrl, stubCodec);
-                database.setup();
+                mapper = new StorageMapper(stubCodec);
+                database = new H2DataStore(jdbcUrl, Runnable::run);
+                database.initialize().join();
 
                 alice = SystemMailUser.createUser(UUID.randomUUID(), "Alice", "alice", null);
                 bob = PluginMailUser.createPlugin(UUID.randomUUID(), "ShopBot", "shop", null, null);
@@ -76,7 +81,7 @@ class DatabaseQueryTest {
 
         @AfterEach
         void tearDown() {
-                database.close();
+                database.closeAsync().join();
         }
 
         private MailImpl createMail(
@@ -89,7 +94,7 @@ class DatabaseQueryTest {
                         List<IAttachment<?, ?>> attachments) {
                 MailImpl mail = new MailImpl(UUID.randomUUID(), sender, receiver, subject, content, attachments, read,
                                 sentAt);
-                database.createMail(mail);
+                database.createMail(mapper.toStoredMail(mail));
                 return mail;
         }
 
@@ -102,16 +107,16 @@ class DatabaseQueryTest {
                 createMail(SystemMailUser.SYSTEM_USER, alice, "1000X bonus notice", "Other body", false,
                                 now.minusMinutes(1), List.of());
 
-                List<MailImpl> byWildcard = database.queryMails(alice,
+                List<StoredMail> byWildcard = database.queryMails(alice,
                                 MailQuery.builder().searchText("100%_bonus!").build());
                 assertEquals(1, byWildcard.size());
                 assertEquals("100%_bonus! notice", byWildcard.getFirst().subject());
 
-                List<MailImpl> byContent = database.queryMails(alice, MailQuery.builder().searchText("GEMS").build());
+                List<StoredMail> byContent = database.queryMails(alice, MailQuery.builder().searchText("GEMS").build());
                 assertEquals(1, byContent.size());
                 assertEquals("Weekly Reward", byContent.getFirst().subject());
 
-                List<MailImpl> bySender = database.queryMails(alice,
+                List<StoredMail> bySender = database.queryMails(alice,
                                 MailQuery.builder().searchText("shop:shopbot").build());
                 assertEquals(1, bySender.size());
                 assertEquals("Weekly Reward", bySender.getFirst().subject());
@@ -137,21 +142,21 @@ class DatabaseQueryTest {
                                 List.of(expiredUnclaimed));
                 MailImpl m4 = createMail(bob, alice, "No Attachments", "c4", true, now.minusMinutes(1), List.of());
 
-                List<MailImpl> unread = database.queryMails(alice,
+                List<StoredMail> unread = database.queryMails(alice,
                                 MailQuery.builder().readFilter(ReadFilter.UNREAD).build());
-                assertEquals(List.of(m1.id(), m3.id()), unread.stream().map(MailImpl::id).toList());
+                assertEquals(List.of(m1.id(), m3.id()), unread.stream().map(StoredMail::id).toList());
 
-                List<MailImpl> read = database.queryMails(alice,
+                List<StoredMail> read = database.queryMails(alice,
                                 MailQuery.builder().readFilter(ReadFilter.READ).build());
-                assertEquals(List.of(m4.id(), m2.id()), read.stream().map(MailImpl::id).toList());
+                assertEquals(List.of(m4.id(), m2.id()), read.stream().map(StoredMail::id).toList());
 
-                List<MailImpl> hasUnclaimed = database.queryMails(alice,
+                List<StoredMail> hasUnclaimed = database.queryMails(alice,
                                 MailQuery.builder().attachmentFilter(AttachmentFilter.HAS_UNCLAIMED).build());
-                assertEquals(List.of(m1.id()), hasUnclaimed.stream().map(MailImpl::id).toList());
+                assertEquals(List.of(m1.id()), hasUnclaimed.stream().map(StoredMail::id).toList());
 
-                List<MailImpl> none = database.queryMails(alice,
+                List<StoredMail> none = database.queryMails(alice,
                                 MailQuery.builder().attachmentFilter(AttachmentFilter.NONE).build());
-                assertEquals(List.of(m4.id()), none.stream().map(MailImpl::id).toList());
+                assertEquals(List.of(m4.id()), none.stream().map(StoredMail::id).toList());
         }
 
         @Test
@@ -161,18 +166,18 @@ class DatabaseQueryTest {
                 MailImpl middleUnread = createMail(bob, alice, "M2", "b2", false, base.plusMinutes(2), List.of());
                 MailImpl newestRead = createMail(bob, alice, "M3", "b3", true, base.plusMinutes(3), List.of());
 
-                List<MailImpl> unreadFirst = database.queryMails(alice,
+                List<StoredMail> unreadFirst = database.queryMails(alice,
                                 MailQuery.builder().sort(MailSort.UNREAD_FIRST).build());
                 assertEquals(List.of(middleUnread.id(), newestRead.id(), oldestRead.id()),
-                                unreadFirst.stream().map(MailImpl::id).toList());
+                                unreadFirst.stream().map(StoredMail::id).toList());
 
                 MailQuery page1Query = MailQuery.builder().sort(MailSort.OLDEST_FIRST).page(1).pageSize(2).build();
                 MailQuery page2Query = MailQuery.builder().sort(MailSort.OLDEST_FIRST).page(2).pageSize(2).build();
                 assertEquals(3L, database.countMails(alice, page1Query));
                 assertEquals(List.of(oldestRead.id(), middleUnread.id()),
-                                database.queryMails(alice, page1Query).stream().map(MailImpl::id).toList());
+                                database.queryMails(alice, page1Query).stream().map(StoredMail::id).toList());
                 assertEquals(List.of(newestRead.id()),
-                                database.queryMails(alice, page2Query).stream().map(MailImpl::id).toList());
+                                database.queryMails(alice, page2Query).stream().map(StoredMail::id).toList());
 
                 int updated = database.markMailsRead(List.of(middleUnread.id()), true);
                 assertEquals(1, updated);
@@ -209,11 +214,11 @@ class DatabaseQueryTest {
                                 false, now.minusHours(5), 300.0, CodStatus.PENDING, now.minusMinutes(5), null);
                 MailImpl regular = createMail(bob, alice, "Normal", "body", false, now, List.of());
 
-                database.createMail(pendingCod);
-                database.createMail(paidCod);
-                database.createMail(overdueCod);
+                database.createMail(mapper.toStoredMail(pendingCod));
+                database.createMail(mapper.toStoredMail(paidCod));
+                database.createMail(mapper.toStoredMail(overdueCod));
 
-                MailImpl loadedPending = database.getMail(pendingCod.id()).orElseThrow();
+                MailImpl loadedPending = mapper.fromStoredMail(database.getMail(pendingCod.id()).orElseThrow());
                 assertEquals(150.0, loadedPending.codPrice());
                 assertEquals(CodStatus.PENDING, loadedPending.codStatus());
                 assertNotNull(loadedPending.codExpiresAt());
@@ -222,24 +227,24 @@ class DatabaseQueryTest {
                 // CodFilter queries
                 assertEquals(List.of(pendingCod.id(), overdueCod.id()),
                                 database.queryMails(alice, MailQuery.builder().codFilter(CodFilter.PENDING).build())
-                                                .stream().map(MailImpl::id).toList());
+                                                .stream().map(StoredMail::id).toList());
                 assertEquals(List.of(paidCod.id()),
                                 database.queryMails(alice, MailQuery.builder().codFilter(CodFilter.PAID).build())
-                                                .stream().map(MailImpl::id).toList());
+                                                .stream().map(StoredMail::id).toList());
                 assertEquals(List.of(regular.id()),
                                 database.queryMails(alice, MailQuery.builder().codFilter(CodFilter.NON_COD).build())
-                                                .stream().map(MailImpl::id).toList());
+                                                .stream().map(StoredMail::id).toList());
 
                 // HAS_UNCLAIMED excludes PENDING COD mails
                 assertEquals(List.of(paidCod.id()),
                                 database.queryMails(alice,
                                                 MailQuery.builder().attachmentFilter(AttachmentFilter.HAS_UNCLAIMED)
                                                                 .build())
-                                                .stream().map(MailImpl::id).toList());
+                                                .stream().map(StoredMail::id).toList());
 
                 // Expired pending COD query returns only overdue pending mail
-                List<MailImpl> expiredList = database.getExpiredPendingCodMails(now);
-                assertEquals(List.of(overdueCod.id()), expiredList.stream().map(MailImpl::id).toList());
+                List<StoredMail> expiredList = database.getExpiredPendingCodMails(now);
+                assertEquals(List.of(overdueCod.id()), expiredList.stream().map(StoredMail::id).toList());
 
                 // CAS prevents paying an already overdue COD mail when requireNotExpiredAt is
                 // provided
@@ -255,7 +260,7 @@ class DatabaseQueryTest {
 
                 LocalDateTime resetTime = now.plusMinutes(1);
                 database.resetMailAttachmentsReceiveTime(pendingCod.id(), resetTime);
-                MailImpl reloaded = database.getMail(pendingCod.id()).orElseThrow();
+                MailImpl reloaded = mapper.fromStoredMail(database.getMail(pendingCod.id()).orElseThrow());
                 assertEquals(CodStatus.PAID, reloaded.codStatus());
                 assertNotNull(reloaded.codPaidAt());
                 assertEquals(resetTime.withNano(0),
@@ -294,11 +299,11 @@ class DatabaseQueryTest {
                                                 .put(MailMetadataKeys.SOURCE, MailMetadataKeys.SOURCE_API)
                                                 .build());
 
-                database.createMail(aliceOrder);
-                database.createMail(aliceSilver);
-                database.createMail(bobGold);
+                database.createMail(mapper.toStoredMail(aliceOrder));
+                database.createMail(mapper.toStoredMail(aliceSilver));
+                database.createMail(mapper.toStoredMail(bobGold));
 
-                MailImpl loaded = database.getMail(aliceOrder.id()).orElseThrow();
+                MailImpl loaded = mapper.fromStoredMail(database.getMail(aliceOrder.id()).orElseThrow());
                 assertEquals("ORD-1", loaded.metadata().getString(orderKey).orElseThrow());
                 assertEquals("gold", loaded.metadata().getString(tierKey).orElseThrow());
                 assertEquals(MailMetadataKeys.SOURCE_API,
@@ -308,7 +313,7 @@ class DatabaseQueryTest {
                 MailQuery aliceHasOrder = MailQuery.builder().hasMetadata(orderKey).sort(MailSort.OLDEST_FIRST).build();
                 assertEquals(2L, database.countMails(alice, aliceHasOrder));
                 assertEquals(List.of(aliceOrder.id(), aliceSilver.id()),
-                                database.queryMails(alice, aliceHasOrder).stream().map(MailImpl::id).toList());
+                                database.queryMails(alice, aliceHasOrder).stream().map(StoredMail::id).toList());
 
                 MailQuery aliceGoldApi = MailQuery.builder()
                                 .metadataEquals(tierKey, "gold")
@@ -316,17 +321,17 @@ class DatabaseQueryTest {
                                 .build();
                 assertEquals(1L, database.countMails(alice, aliceGoldApi));
                 assertEquals(List.of(aliceOrder.id()),
-                                database.queryMails(alice, aliceGoldApi).stream().map(MailImpl::id).toList());
+                                database.queryMails(alice, aliceGoldApi).stream().map(StoredMail::id).toList());
 
                 // Cross-inbox query & pagination
                 List<MetadataFilter> goldFilter = List.of(MetadataFilter.equalsValue(tierKey, "gold"));
                 assertEquals(2L, database.countMailsByMetadata(goldFilter));
                 assertEquals(List.of(bobGold.id(), aliceOrder.id()),
                                 database.queryMailsByMetadata(goldFilter, MailSort.NEWEST_FIRST, 1, 10)
-                                                .stream().map(MailImpl::id).toList());
+                                                .stream().map(StoredMail::id).toList());
                 assertEquals(List.of(aliceOrder.id()),
                                 database.queryMailsByMetadata(goldFilter, MailSort.OLDEST_FIRST, 1, 1)
-                                                .stream().map(MailImpl::id).toList());
+                                                .stream().map(StoredMail::id).toList());
 
                 // Single-key upsert / delete / bulk replace
                 database.setMailMetadata(aliceSilver.id(), tierKey, "platinum");
@@ -338,7 +343,7 @@ class DatabaseQueryTest {
                 assertFalse(database.getMail(aliceSilver.id()).orElseThrow().metadata().containsKey(tierKey));
 
                 database.replaceMailMetadata(aliceOrder.id(), MailMetadata.of(orderKey, "ORD-REPLACED"));
-                MailImpl replaced = database.getMail(aliceOrder.id()).orElseThrow();
+                MailImpl replaced = mapper.fromStoredMail(database.getMail(aliceOrder.id()).orElseThrow());
                 assertEquals(1, replaced.metadata().size());
                 assertEquals("ORD-REPLACED", replaced.metadata().getString(orderKey).orElseThrow());
 
@@ -351,16 +356,16 @@ class DatabaseQueryTest {
                                 UUID.randomUUID(), "Season Pass", "Reward", List.of(), false,
                                 SystemMailUser.SYSTEM_USER, null, null, null, null, 0.0,
                                 MailMetadata.of(Key.key("seasons", "season"), "4"));
-                database.createMailTemplate(template);
-                MailTemplateImpl loadedTemplate = database.getMailTemplate(template.id()).orElseThrow();
+                database.createMailTemplate(mapper.toStoredTemplate(template));
+                MailTemplateImpl loadedTemplate = mapper.fromStoredTemplate(database.getMailTemplate(template.id()).orElseThrow());
                 assertEquals("4", loadedTemplate.metadata().getString(Key.key("seasons", "season")).orElseThrow());
 
                 loadedTemplate.setMetadata(MailMetadata.of(Key.key("seasons", "season"), "5"));
-                database.updateMailTemplate(loadedTemplate);
+                database.updateMailTemplate(mapper.toStoredTemplate(loadedTemplate));
                 assertEquals("5", database.getTemplateMetadata(template.id())
                                 .getString(Key.key("seasons", "season")).orElseThrow());
 
-                database.deleteMailTemplate(loadedTemplate);
+                database.deleteMailTemplate(loadedTemplate.id());
                 assertTrue(database.getTemplateMetadata(template.id()).isEmpty());
         }
 
@@ -437,7 +442,7 @@ class DatabaseQueryTest {
                 null,
                 null);
 
-        assertThrows(IllegalStateException.class, () -> database.createMail(mail));
+        assertThrows(IllegalStateException.class, () -> database.createMail(mapper.toStoredMail(mail)));
         assertTrue(database.getMail(mailId).isEmpty(), "Orphaned mail row must be rolled back");
     }
 
@@ -450,10 +455,10 @@ class DatabaseQueryTest {
                 attId, "HugeLegacy", false, legacyBytes, dummyIcon, LocalDateTime.now(), null);
 
         MailImpl mail = createMail(bob, alice, "Huge", "body", false, LocalDateTime.now(), List.of(legacyMsg));
-        assertFalse(database.getMail(mail.id()).orElseThrow().attachmentsInternal().getFirst().opened());
+        assertFalse(database.getMail(mail.id()).orElseThrow().attachments().getFirst().received());
 
         database.setMailAttachmentOpened(attId, true);
-        MailImpl reloaded = database.getMail(mail.id()).orElseThrow();
+        MailImpl reloaded = mapper.fromStoredMail(database.getMail(mail.id()).orElseThrow());
         assertTrue(reloaded.attachmentsInternal().getFirst().opened());
         assertEquals(oversizedText, net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText()
                 .serialize(((MessageAttachment) reloaded.attachmentsInternal().getFirst()).content().value()));

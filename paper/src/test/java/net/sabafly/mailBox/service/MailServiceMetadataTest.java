@@ -5,7 +5,8 @@ import net.kyori.adventure.util.TriState;
 import net.sabafly.mailBox.configuration.Config;
 import net.sabafly.mailBox.configuration.Messages;
 import net.sabafly.mailBox.database.ItemCodec;
-import net.sabafly.mailBox.database.impl.H2;
+import net.sabafly.mailBox.module.builtin.storage.h2.H2DataStore;
+import net.sabafly.mailBox.storage.StorageMapper;
 import net.sabafly.mailBox.mail.MailImpl;
 import net.sabafly.mailBox.mail.MailTemplateImpl;
 import net.sabafly.mailBox.mail.PlayerMailUser;
@@ -59,6 +60,7 @@ import static org.mockito.Mockito.when;
 class MailServiceMetadataTest {
 
     private TestH2 database;
+    private StorageMapper mapper;
     private AsyncExecutor executor;
     private Config config;
     private AtomicBoolean vaultEnabled;
@@ -95,9 +97,9 @@ class MailServiceMetadataTest {
             }
         };
 
-        database = new TestH2("jdbc:h2:mem:meta_test_" + UUID.randomUUID() + ";mode=MySQL;DB_CLOSE_DELAY=-1",
-                stubCodec);
-        database.setup();
+        mapper = new StorageMapper(stubCodec);
+        database = new TestH2("jdbc:h2:mem:meta_test_" + UUID.randomUUID() + ";mode=MySQL;DB_CLOSE_DELAY=-1");
+        database.initialize().join();
         executor = new AsyncExecutor("Meta-Test-Worker", 2);
         config = new Config();
         vaultEnabled = new AtomicBoolean(true);
@@ -137,6 +139,7 @@ class MailServiceMetadataTest {
 
         mailService = new MailServiceImpl(
                 database,
+                mapper,
                 executor,
                 () -> config,
                 vaultEnabled::get,
@@ -144,8 +147,9 @@ class MailServiceMetadataTest {
                 (_, task) -> task.run(),
                 Messages::new,
                 economyOps,
-                payoutFactory);
-        templateService = new TemplateServiceImpl(database, executor, mailService);
+                payoutFactory,
+                _ -> {});
+        templateService = new TemplateServiceImpl(database, mapper, executor, mailService, () -> config, () -> true, _ -> {});
 
         sellerPlayer = createMockPlayer(UUID.randomUUID(), "seller", "world_nether");
         buyerPlayer = createMockPlayer(UUID.randomUUID(), "buyer", null);
@@ -161,7 +165,7 @@ class MailServiceMetadataTest {
     @AfterEach
     void tearDown() {
         executor.shutdown();
-        database.close();
+        database.closeAsync().join();
     }
 
     private Player createMockPlayer(UUID id, String name, @Nullable String worldName) {
@@ -264,9 +268,9 @@ class MailServiceMetadataTest {
         assertFalse(sent.metadata().containsKey(MailMetadataKeys.TEMPLATE_INTERVAL));
 
         // Auto-send records template_auto and interval count
-        MailTemplateImpl impl = database.getMailTemplate(created.id()).orElseThrow();
+        MailTemplateImpl impl = mapper.fromStoredTemplate(database.getMailTemplate(created.id()).orElseThrow());
         MailImpl autoMail = impl.createAutoSendMail(sellerUser, 7L);
-        database.createMail(autoMail);
+        database.createMail(mapper.toStoredMail(autoMail));
 
         Mail loadedAuto = mailService.findById(autoMail.id()).join().orElseThrow();
         assertEquals("spring_2026", loadedAuto.metadata().getString(eventKey).orElseThrow());
@@ -445,11 +449,11 @@ class MailServiceMetadataTest {
         assertEquals("pending", reloadedMail2.metadata().getString(k1).orElseThrow());
     }
 
-    private static final class TestH2 extends H2 {
+    private static final class TestH2 extends H2DataStore {
         private final Map<UUID, MailUser> registered = new ConcurrentHashMap<>();
 
-        private TestH2(String jdbcUrl, ItemCodec itemCodec) {
-            super(jdbcUrl, itemCodec);
+        private TestH2(String jdbcUrl) {
+            super(jdbcUrl, Runnable::run);
         }
 
         private void registerTestUser(MailUser user) {

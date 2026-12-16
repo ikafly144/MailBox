@@ -1,0 +1,133 @@
+package net.sabafly.mailBox.module.builtin.storage.mysql;
+
+import net.sabafly.mailBox.configuration.LegacyConfigMigrator;
+import net.sabafly.mailBox.module.builtin.storage.jdbc.JdbcPoolConfig;
+import org.jspecify.annotations.NullMarked;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.spongepowered.configurate.CommentedConfigurationNode;
+import org.spongepowered.configurate.objectmapping.ConfigSerializable;
+import org.spongepowered.configurate.yaml.NodeStyle;
+import org.spongepowered.configurate.yaml.YamlConfigurationLoader;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+
+/**
+ * Module-scoped configuration for the built-in MySQL datastore module
+ * ({@code modules/mysql-datastore/config.yml}).
+ */
+@NullMarked
+@ConfigSerializable
+public class MySqlDataStoreConfig {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(MySqlDataStoreConfig.class);
+    private static final List<String> LEGACY_DATABASE_PATH = List.of("database");
+
+    public String host = "localhost";
+    public int port = 3306;
+    public String database = "mailBox";
+    public String username = "root";
+    public String password = "password";
+    public boolean useSsl = false;
+    public JdbcPoolConfig pool = new JdbcPoolConfig();
+
+    public static MySqlDataStoreConfig loadOrCreate(Path configFile) {
+        return loadOrMigrate(configFile, LegacyConfigMigrator.NO_OP);
+    }
+
+    public static MySqlDataStoreConfig loadOrMigrate(Path configFile, LegacyConfigMigrator migrator) {
+        try {
+            Path parent = configFile.getParent();
+            if (parent != null) {
+                Files.createDirectories(parent);
+            }
+            YamlConfigurationLoader loader = YamlConfigurationLoader.builder()
+                    .path(configFile)
+                    .nodeStyle(NodeStyle.BLOCK)
+                    .indent(2)
+                    .build();
+            Path migratedMarker = configFile.resolveSibling(".mysql_migrated");
+            if (!Files.exists(configFile)) {
+                MySqlDataStoreConfig initial = new MySqlDataStoreConfig();
+                boolean migrated = migrator.migrateSection(LEGACY_DATABASE_PATH, legacyNode -> {
+                    String type = legacyNode.node("type").getString("H2");
+                    if (!"MYSQL".equalsIgnoreCase(type)) {
+                        return false;
+                    }
+                    applyLegacyNode(initial, legacyNode);
+                    if (!save(loader, initial)) {
+                        return false;
+                    }
+                    writeMarker(migratedMarker);
+                    return true;
+                });
+                if (migrated) {
+                    deleteMarkerQuietly(migratedMarker);
+                    LOGGER.info("Migrated legacy MySQL 'database' settings to {}", configFile.getFileName());
+                } else if (!Files.exists(migratedMarker)) {
+                    save(loader, initial);
+                }
+                return initial;
+            }
+            var node = loader.load();
+            MySqlDataStoreConfig loaded = node.get(MySqlDataStoreConfig.class);
+            if (Files.exists(migratedMarker) && migrator.migrateSection(LEGACY_DATABASE_PATH, legacyNode -> {
+                String type = legacyNode.node("type").getString("H2");
+                return "MYSQL".equalsIgnoreCase(type);
+            })) {
+                deleteMarkerQuietly(migratedMarker);
+            }
+            if (loaded == null) {
+                return new MySqlDataStoreConfig();
+            }
+            if (loaded.pool == null) {
+                loaded.pool = new JdbcPoolConfig();
+            }
+            return loaded;
+        } catch (Exception e) {
+            LOGGER.warn("Failed to load MySQL datastore config from {}", configFile, e);
+            return new MySqlDataStoreConfig();
+        }
+    }
+
+    private static void applyLegacyNode(MySqlDataStoreConfig target, CommentedConfigurationNode legacyNode) {
+        target.host = legacyNode.node("host").getString(target.host);
+        target.port = legacyNode.node("port").getInt(target.port);
+        target.database = legacyNode.node("database").getString(target.database);
+        target.username = legacyNode.node("username").getString(target.username);
+        target.password = legacyNode.node("password").getString(target.password);
+        target.useSsl = legacyNode.node("use-ssl").getBoolean(
+                legacyNode.node("useSsl").getBoolean(target.useSsl));
+        target.pool = JdbcPoolConfig.fromLegacyNode(legacyNode.node("pool"));
+    }
+
+    private static boolean save(YamlConfigurationLoader loader, MySqlDataStoreConfig config) {
+        try {
+            var root = loader.createNode();
+            root.set(MySqlDataStoreConfig.class, config);
+            loader.save(root);
+            return true;
+        } catch (Exception e) {
+            LOGGER.warn("Failed to save MySQL datastore config", e);
+            return false;
+        }
+    }
+
+    private static void writeMarker(Path marker) {
+        try {
+            Files.writeString(marker, "migrated");
+        } catch (Exception e) {
+            LOGGER.warn("Failed to write migration marker {}", marker, e);
+        }
+    }
+
+    private static void deleteMarkerQuietly(Path marker) {
+        try {
+            Files.deleteIfExists(marker);
+        } catch (Exception e) {
+            LOGGER.warn("Failed to delete migration marker {}", marker, e);
+        }
+    }
+}

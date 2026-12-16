@@ -5,7 +5,7 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.util.TriState;
 import net.sabafly.mailBox.configuration.Config;
 import net.sabafly.mailBox.configuration.Messages;
-import net.sabafly.mailBox.database.Database;
+import net.sabafly.mailbox.api.storage.LoginNotificationSummary;
 import org.bukkit.entity.Player;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentMatchers;
@@ -160,7 +160,7 @@ class NotificationServiceTest {
         };
 
         var service = new NotificationService(() -> cfg, () -> msg, () -> List.of(chat), store);
-        service.notifyLogin(player, new Database.LoginNotificationSummary(3, 2, 1), 0);
+        service.notifyLogin(player, new LoginNotificationSummary(3, 2, 1), 0);
 
         assertEquals(List.of(NotificationKind.UNRECEIVED_ATTACHMENT, NotificationKind.PENDING_COD_MAIL), receivedKinds);
     }

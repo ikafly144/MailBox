@@ -6,7 +6,9 @@ import net.kyori.adventure.util.TriState;
 import net.sabafly.mailBox.configuration.Config;
 import net.sabafly.mailBox.configuration.Messages;
 import net.sabafly.mailBox.database.ItemCodec;
-import net.sabafly.mailBox.database.impl.H2;
+import net.sabafly.mailBox.module.builtin.storage.h2.H2DataStore;
+import net.sabafly.mailBox.storage.StorageMapper;
+import net.sabafly.mailbox.api.storage.StoredMail;
 import net.sabafly.mailBox.mail.IAttachment;
 import net.sabafly.mailBox.mail.MailImpl;
 import net.sabafly.mailBox.mail.PlayerMailUser;
@@ -72,6 +74,7 @@ import static org.mockito.Mockito.when;
 class MailServiceCodTest {
 
     private TestH2 database;
+    private StorageMapper mapper;
     private AsyncExecutor executor;
     private Config config;
     private AtomicBoolean vaultEnabled;
@@ -110,8 +113,9 @@ class MailServiceCodTest {
             }
         };
 
-        database = new TestH2("jdbc:h2:mem:cod_test_" + UUID.randomUUID() + ";mode=MySQL;DB_CLOSE_DELAY=-1", stubCodec);
-        database.setup();
+        mapper = new StorageMapper(stubCodec);
+        database = new TestH2("jdbc:h2:mem:cod_test_" + UUID.randomUUID() + ";mode=MySQL;DB_CLOSE_DELAY=-1");
+        database.initialize().join();
         executor = new AsyncExecutor("COD-Test-Worker", 2);
         config = new Config();
         vaultEnabled = new AtomicBoolean(true);
@@ -154,6 +158,7 @@ class MailServiceCodTest {
 
         mailService = new MailServiceImpl(
                 database,
+                mapper,
                 executor,
                 () -> config,
                 vaultEnabled::get,
@@ -164,8 +169,9 @@ class MailServiceCodTest {
                 (_, task) -> task.run(),
                 Messages::new,
                 economyOps,
-                payoutFactory);
-        templateService = new TemplateServiceImpl(database, executor, mailService);
+                payoutFactory,
+                _ -> {});
+        templateService = new TemplateServiceImpl(database, mapper, executor, mailService, () -> config, () -> true, _ -> {});
 
         sellerPlayer = createMockPlayer(UUID.randomUUID(), "seller", true, false);
         buyerPlayer = createMockPlayer(UUID.randomUUID(), "buyer", true, false);
@@ -181,7 +187,7 @@ class MailServiceCodTest {
     @AfterEach
     void tearDown() {
         executor.shutdown();
-        database.close();
+        database.closeAsync().join();
     }
 
     private Player createMockPlayer(UUID id, String name, boolean canCodSend, boolean feeBypass) {
@@ -305,7 +311,7 @@ class MailServiceCodTest {
                 CodStatus.PENDING,
                 LocalDateTime.now().plusDays(1),
                 null);
-        database.createMail(codMail);
+        database.createMail(mapper.toStoredMail(codMail));
 
         // Before paying, claiming is blocked
         assertThrowsMailException(MailException.ErrorCode.COD_PAYMENT_REQUIRED, () -> mailService
@@ -317,9 +323,9 @@ class MailServiceCodTest {
         assertEquals(800.0, balances.get(buyerPlayer.getUniqueId()), 0.001);
 
         // Seller receives payout mail (200 - 10% tax = 180)
-        List<MailImpl> sellerMails = database.queryMails(sellerUser, MailQuery.defaultQuery());
+        List<StoredMail> sellerMails = database.queryMails(sellerUser, MailQuery.defaultQuery());
         assertEquals(1, sellerMails.size());
-        MailImpl payoutMail = sellerMails.getFirst();
+        MailImpl payoutMail = mapper.fromStoredMail(sellerMails.getFirst());
         assertEquals(SystemMailUser.SYSTEM_USER.id(), payoutMail.sender().id());
         assertEquals(1, payoutMail.attachments().size());
         assertTrue(payoutMail.attachments().getFirst().name().contains("180"));
@@ -391,7 +397,7 @@ class MailServiceCodTest {
         assertTrue(firedEvents.stream().anyMatch(MailCodRejectEvent.class::isInstance));
 
         // Seller receives return mail with cloned attachment
-        List<MailImpl> sellerInbox = database.queryMails(sellerUser, MailQuery.defaultQuery());
+        List<StoredMail> sellerInbox = database.queryMails(sellerUser, MailQuery.defaultQuery());
         assertEquals(1, sellerInbox.size());
         assertEquals(1, sellerInbox.getFirst().attachments().size());
         assertEquals(CodStatus.NONE, sellerInbox.getFirst().codStatus());
@@ -431,8 +437,8 @@ class MailServiceCodTest {
                 CodStatus.PENDING,
                 now.plusDays(1),
                 null);
-        database.createMail(overdue);
-        database.createMail(active);
+        database.createMail(mapper.toStoredMail(overdue));
+        database.createMail(mapper.toStoredMail(active));
 
         int count = mailService.processExpiredCodMails();
         assertEquals(1, count);
@@ -442,7 +448,7 @@ class MailServiceCodTest {
         assertEquals(CodStatus.PENDING, database.getMail(active.id()).orElseThrow().codStatus());
         assertTrue(firedEvents.stream().anyMatch(MailCodExpireEvent.class::isInstance));
 
-        List<MailImpl> sellerInbox = database.queryMails(sellerUser, MailQuery.defaultQuery());
+        List<StoredMail> sellerInbox = database.queryMails(sellerUser, MailQuery.defaultQuery());
         assertEquals(1, sellerInbox.size());
         assertEquals(1, sellerInbox.getFirst().attachments().size());
     }
@@ -557,9 +563,9 @@ class MailServiceCodTest {
         assertEquals(1, givenItems.size());
         var reloaded = database.getMail(mail.id()).orElseThrow().attachments();
         // First attachment must already be persisted as opened to prevent item duplication
-        assertTrue(reloaded.get(0).claimed());
+        assertTrue(reloaded.get(0).received());
         // Failed second attachment must remain unopened
-        assertFalse(reloaded.get(1).claimed());
+        assertFalse(reloaded.get(1).received());
     }
 
     @Test
@@ -617,7 +623,8 @@ class MailServiceCodTest {
             }
         };
         MailServiceImpl service = new MailServiceImpl(
-                database, executor, () -> config, vaultEnabled::get,
+                database,
+                mapper, executor, () -> config, vaultEnabled::get,
                 event -> {
                     firedEvents.add(event);
                     customEventHook.accept(event);
@@ -685,7 +692,8 @@ class MailServiceCodTest {
                 new CurrencyAttachment(String.valueOf(amount), false, dummyIcon, null, expireDuration,
                         BigDecimal.valueOf(amount), null);
         MailServiceImpl service = new MailServiceImpl(
-                database, executor, () -> config, vaultEnabled::get,
+                database,
+                mapper, executor, () -> config, vaultEnabled::get,
                 event -> {
                     firedEvents.add(event);
                     customEventHook.accept(event);
@@ -749,7 +757,8 @@ class MailServiceCodTest {
                 new CurrencyAttachment(String.valueOf(amount), false, dummyIcon, null, expireDuration,
                         BigDecimal.valueOf(amount), null);
         MailServiceImpl service = new MailServiceImpl(
-                database, executor, () -> config, vaultEnabled::get,
+                database,
+                mapper, executor, () -> config, vaultEnabled::get,
                 event -> {
                     firedEvents.add(event);
                     customEventHook.accept(event);
@@ -795,7 +804,7 @@ class MailServiceCodTest {
                 CodStatus.PENDING,
                 LocalDateTime.now().plusDays(1),
                 null);
-        database.createMail(pendingCod);
+        database.createMail(mapper.toStoredMail(pendingCod));
 
         double buyerBalanceBefore = balances.get(buyerPlayer.getUniqueId());
         assertThrowsMailException(MailException.ErrorCode.COD_STATE_INVALID,
@@ -823,25 +832,26 @@ class MailServiceCodTest {
                 CodStatus.PENDING,
                 LocalDateTime.now().plusDays(1),
                 null);
-        database.createMail(pendingCod);
+        database.createMail(mapper.toStoredMail(pendingCod));
 
         Mail rejected = mailService.rejectCod(buyerPlayer, pendingCod.id()).join();
         assertEquals(CodStatus.REJECTED, rejected.codStatus());
 
-        List<MailImpl> sellerInbox = database.queryMails(sellerUser, MailQuery.defaultQuery());
+        List<StoredMail> sellerInbox = database.queryMails(sellerUser, MailQuery.defaultQuery());
         assertEquals(1, sellerInbox.size());
-        assertEquals(1, sellerInbox.getFirst().attachmentsInternal().size());
+        MailImpl returnedMail = mapper.fromStoredMail(sellerInbox.getFirst());
+        assertEquals(1, returnedMail.attachmentsInternal().size());
         MessageAttachment returned = assertInstanceOf(
-                MessageAttachment.class, sellerInbox.getFirst().attachmentsInternal().getFirst());
+                MessageAttachment.class, returnedMail.attachmentsInternal().getFirst());
         assertEquals(oversizedText, net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText()
                 .serialize(returned.content().value()));
     }
 
-    private static final class TestH2 extends H2 {
+    private static final class TestH2 extends H2DataStore {
         private final Map<UUID, MailUser> registered = new ConcurrentHashMap<>();
 
-        private TestH2(String jdbcUrl, ItemCodec itemCodec) {
-            super(jdbcUrl, itemCodec);
+        private TestH2(String jdbcUrl) {
+            super(jdbcUrl, Runnable::run);
         }
 
         private void registerTestUser(MailUser user) {

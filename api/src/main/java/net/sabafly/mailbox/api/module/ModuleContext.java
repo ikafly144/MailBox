@@ -2,6 +2,7 @@ package net.sabafly.mailbox.api.module;
 
 import net.sabafly.mailbox.api.MailBoxAPI;
 import net.sabafly.mailbox.api.event.EventBus;
+import net.sabafly.mailbox.api.storage.DataStoreProvider;
 import org.slf4j.Logger;
 
 import java.nio.file.Path;
@@ -48,4 +49,15 @@ public interface ModuleContext {
      *         {@code "fabric"})
      */
     String platform();
+
+    /**
+     * Registers a {@link DataStoreProvider} supplied by this module.
+     * Registered providers are automatically unregistered when this module is
+     * disabled.
+     *
+     * @param provider datastore provider to register
+     */
+    default void registerDataStoreProvider(DataStoreProvider provider) {
+        throw new UnsupportedOperationException("DataStoreProvider registration is not supported in this context");
+    }
 }

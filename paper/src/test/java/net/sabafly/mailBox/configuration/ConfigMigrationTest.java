@@ -160,8 +160,7 @@ class ConfigMigrationTest {
         };
         loader.reload();
 
-        assertEquals(Config.DatabaseConfig.Type.MYSQL, loader.config().database.type);
-        assertEquals("custom_mailbox", loader.config().database.database);
+        assertEquals("mysql", loader.config().storage.provider);
         assertTrue(loader.config().notification.channel("chat").enabled);
         assertFalse(loader.config().notification.channel("toast").enabled);
         assertEquals(Locale.JA_JP, loader.localeManager().currentLocale());
@@ -224,8 +223,8 @@ class ConfigMigrationTest {
     void doesNotPersistStrippedLegacySectionWhenConfigConversionFails(@TempDir Path tempDir) throws Exception {
         String invalidCoreYaml = """
                 locale: en
-                database:
-                  type: INVALID_TYPE
+                placeholder:
+                  cache-ttl-seconds: not-a-number
                 notification:
                   toast:
                     login-delay-ticks: 90

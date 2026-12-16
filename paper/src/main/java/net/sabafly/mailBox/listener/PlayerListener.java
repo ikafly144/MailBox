@@ -16,7 +16,8 @@ import org.slf4j.LoggerFactory;
 
 import java.util.Objects;
 
-import static net.sabafly.mailBox.MailBox.database;
+import static net.sabafly.mailBox.MailBox.dataStore;
+import static net.sabafly.mailBox.storage.StorageFutures.await;
 
 @NullMarked
 public class PlayerListener implements Listener {
@@ -48,7 +49,7 @@ public class PlayerListener implements Listener {
         statsCache.warmUp(player.getUniqueId());
         var mailUser = new PlayerMailUser(player, PlayerMailUser.keyOf(player));
         Bukkit.getAsyncScheduler().runNow(plugin, _ -> {
-            var user = database().getOrCreateUser(mailUser);
+            var user = await(dataStore().users().getOrCreateUser(mailUser));
             try {
                 templateService.deliverActiveAnnouncements(user);
             } catch (Exception e) {

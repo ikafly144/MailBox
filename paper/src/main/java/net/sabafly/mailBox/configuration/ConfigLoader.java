@@ -83,6 +83,11 @@ public class ConfigLoader implements LegacyConfigMigrator {
                         dirty = true;
                     }
 
+                    // Legacy migration: convert database.type to storage.provider (keeping database for storage modules to claim)
+                    if (migrateLegacyStorageProvider(root)) {
+                        dirty = true;
+                    }
+
                     // Legacy migration: convert notification.mode / notification.toast.* flags to notification.channels
                     if (migrateLegacyNotificationChannels(root)) {
                         dirty = true;
@@ -119,6 +124,26 @@ public class ConfigLoader implements LegacyConfigMigrator {
      * can subsequently claim toast display settings via
      * {@link #migrateSection(List, Predicate)}.
      */
+    /**
+     * Migrates legacy {@code database.type} into {@code storage.provider} when
+     * {@code storage} is absent. Preserves {@code database} so the matching
+     * datastore module can claim and migrate connection settings via
+     * {@link #migrateSection(List, Predicate)}.
+     */
+    private static boolean migrateLegacyStorageProvider(CommentedConfigurationNode root) throws Exception {
+        CommentedConfigurationNode databaseNode = root.node("database");
+        if (databaseNode.virtual() || !root.node("storage").virtual()) {
+            return false;
+        }
+        String rawType = databaseNode.node("type").getString("H2");
+        String provider = (rawType == null || rawType.isBlank())
+                ? "h2"
+                : rawType.trim().toLowerCase(java.util.Locale.ROOT);
+        root.node("storage", "provider").set(provider);
+        logger.info("Migrated legacy 'database.type' to 'storage.provider: {}'.", provider);
+        return true;
+    }
+
     private static boolean migrateLegacyNotificationChannels(CommentedConfigurationNode root) throws Exception {
         CommentedConfigurationNode notificationNode = root.node("notification");
         if (notificationNode.virtual() || !notificationNode.node("channels").virtual()) {
@@ -181,9 +206,10 @@ public class ConfigLoader implements LegacyConfigMigrator {
                 if (target.virtual()) {
                     return false;
                 }
-                // Ensure core notification.channels migration is committed before any
-                // module claims and removes a legacy section (e.g. notification.toast).
-                boolean coreMigrated = migrateLegacyNotificationChannels(root);
+                // Ensure core storage.provider and notification.channels migrations are committed before
+                // any module claims and removes a legacy section (e.g. database or notification.toast).
+                boolean coreMigrated = migrateLegacyStorageProvider(root)
+                        | migrateLegacyNotificationChannels(root);
                 if (!migrator.test(target)) {
                     if (coreMigrated) {
                         Config converted = root.get(Config.class, this.config);
