@@ -127,6 +127,8 @@ public interface Database {
 
     void updateMailAttachment(MailImpl mail, IAttachment<?, ?> attachment);
 
+    void setMailAttachmentOpened(UUID attachmentId, boolean opened);
+
     List<IAttachment<?, ?>> getMailAttachments(MailImpl mail);
 
     Map<UUID, List<IAttachment<?, ?>>> getMailAttachmentsBatch(Collection<UUID> mailIds);

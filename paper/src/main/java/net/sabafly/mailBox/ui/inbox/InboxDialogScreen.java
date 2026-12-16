@@ -197,7 +197,7 @@ public class InboxDialogScreen extends DialogScreen {
                                 currentState.owner(),
                                 mail,
                                 mailService)));
-                if (isOwnInbox() && mail.canClaimAttachments() && mail.hasUnclaimedAttachments()) {
+                if (isOwnInbox() && mail.hasClaimableAttachments()) {
                     row = row.appendSpace().append(clicks.actionBadge(
                             miniMessage().deserialize(msg.inboxQuickClaimAction),
                             NamedTextColor.GREEN,

@@ -1,6 +1,7 @@
 package net.sabafly.mailBox.module.extension;
 
 import net.sabafly.mailBox.notification.NotificationChannel;
+import net.sabafly.mailbox.api.attachment.AttachmentType;
 import net.sabafly.mailbox.api.attachment.CurrencyId;
 import org.bukkit.OfflinePlayer;
 import org.jspecify.annotations.NullMarked;
@@ -49,6 +50,8 @@ public final class ModuleExtensions {
     private final CopyOnWriteArrayList<RegistrationEntry<AttachmentUiContributor>> attachmentUiContributors =
             new CopyOnWriteArrayList<>();
     private final CopyOnWriteArrayList<RegistrationEntry<AttachmentCommandContributor>> attachmentCommandContributors =
+            new CopyOnWriteArrayList<>();
+    private final CopyOnWriteArrayList<RegistrationEntry<AttachmentHandler>> attachmentHandlers =
             new CopyOnWriteArrayList<>();
 
     // ---- Economy (namespaced multi-currency) ----
@@ -273,5 +276,36 @@ public final class ModuleExtensions {
         }
         list.sort(Comparator.comparingInt(AttachmentCommandContributor::priority).reversed());
         return List.copyOf(list);
+    }
+
+    // ---- Attachment handlers ----
+
+    public ExtensionRegistration registerAttachmentHandler(AttachmentHandler handler) {
+        Objects.requireNonNull(handler, "handler");
+        Objects.requireNonNull(handler.type(), "handler.type()");
+        RegistrationEntry<AttachmentHandler> entry = new RegistrationEntry<>(handler);
+        attachmentHandlers.add(entry);
+        return () -> attachmentHandlers.remove(entry);
+    }
+
+    public Optional<AttachmentHandler> attachmentHandler(AttachmentType type) {
+        Objects.requireNonNull(type, "type");
+        return attachmentHandlers.stream()
+                .map(e -> e.value)
+                .filter(h -> h.type().equals(type))
+                .max(Comparator.comparingInt(AttachmentHandler::priority));
+    }
+
+    public List<AttachmentHandler> attachmentHandlers() {
+        List<AttachmentHandler> sorted = new ArrayList<>(attachmentHandlers.size());
+        for (RegistrationEntry<AttachmentHandler> entry : attachmentHandlers) {
+            sorted.add(entry.value);
+        }
+        sorted.sort(Comparator.comparingInt(AttachmentHandler::priority).reversed());
+        Map<AttachmentType, AttachmentHandler> byType = new LinkedHashMap<>();
+        for (AttachmentHandler handler : sorted) {
+            byType.putIfAbsent(handler.type(), handler);
+        }
+        return List.copyOf(byType.values());
     }
 }

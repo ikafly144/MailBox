@@ -5,7 +5,11 @@ import net.sabafly.mailbox.api.attachment.CommandContent;
 import net.sabafly.mailbox.api.attachment.CurrencyContent;
 import net.sabafly.mailbox.api.attachment.CurrencyId;
 import net.sabafly.mailbox.api.attachment.ItemContent;
+import net.kyori.adventure.key.Key;
+import net.sabafly.mailbox.api.attachment.AttachmentNbt;
+import net.sabafly.mailbox.api.attachment.AttachmentType;
 import net.sabafly.mailbox.api.attachment.MailItem;
+import net.sabafly.mailbox.api.attachment.NbtAttachmentContent;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
@@ -60,5 +64,41 @@ class AttachmentContentTest {
         assertThrows(IllegalArgumentException.class, () -> CurrencyId.parse("ns:"));
         assertThrows(IllegalArgumentException.class, () -> CurrencyId.parse("a:b:c"));
         assertThrows(IllegalArgumentException.class, () -> CurrencyId.parse("bad ns:gold"));
+    }
+
+    @Test
+    void attachmentTypeParsesBuiltinsLegacyNamesAndCustomKeys() {
+        assertSame(AttachmentType.ITEM, AttachmentType.parse("ITEM"));
+        assertSame(AttachmentType.ITEM, AttachmentType.parse("mailbox:item"));
+        assertSame(AttachmentType.CURRENCY, AttachmentType.parse("VAULT_VALUE"));
+        assertSame(AttachmentType.CURRENCY, AttachmentType.parse("mailbox:currency"));
+        assertSame(AttachmentType.COMMAND, AttachmentType.parse("command"));
+        assertSame(AttachmentType.MESSAGE, AttachmentType.parse("MESSAGE"));
+
+        AttachmentType custom = AttachmentType.parse("myplugin:voucher");
+        assertEquals(Key.key("myplugin", "voucher"), custom.key());
+        assertEquals("myplugin:voucher", custom.asString());
+        assertEquals(AttachmentType.of("myplugin", "voucher"), custom);
+
+        assertThrows(IllegalArgumentException.class, () -> AttachmentType.parse("   "));
+        assertThrows(IllegalArgumentException.class, () -> AttachmentType.parse("not valid key!"));
+        assertThrows(IllegalArgumentException.class, () -> AttachmentType.of("ns", "a".repeat(255)));
+    }
+
+    @Test
+    void nbtAttachmentContentAndGzipRoundTripPreservePayload() {
+        AttachmentType customType = AttachmentType.of("custom", "reward");
+        CompoundBinaryTag payload = CompoundBinaryTag.builder()
+                .putString("tier", "legendary")
+                .putInt("points", 500)
+                .build();
+
+        NbtAttachmentContent content = new NbtAttachmentContent(customType, payload);
+        assertEquals(customType, content.type());
+        assertEquals(payload, content.value());
+
+        byte[] gzip = AttachmentNbt.toGzipBytes(payload);
+        assertTrue(AttachmentNbt.looksLikeGzip(gzip));
+        assertEquals(payload, AttachmentNbt.fromGzipBytes(gzip));
     }
 }

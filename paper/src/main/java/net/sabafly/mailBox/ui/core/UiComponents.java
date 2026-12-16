@@ -13,6 +13,7 @@ import net.sabafly.mailBox.configuration.Messages;
 import net.sabafly.mailBox.mail.IAttachment;
 import net.sabafly.mailBox.utils.DateUtils;
 import net.sabafly.mailBox.utils.EconomyUtils;
+import net.sabafly.mailBox.mail.attachments.UnknownAttachment;
 import net.sabafly.mailbox.api.attachment.MailAttachment;
 import net.sabafly.mailbox.api.model.CodStatus;
 import net.sabafly.mailbox.api.model.Mail;
@@ -185,6 +186,8 @@ public final class UiComponents {
             status = messages.codAttachmentLocked;
         } else if (codStatus == CodStatus.REJECTED || codStatus == CodStatus.EXPIRED) {
             status = messages.codAttachmentReturned;
+        } else if (attachment instanceof UnknownAttachment) {
+            status = messages.unsupportedAttachment.replace("<type>", attachment.type().asString());
         } else {
             status = attachment.claimed()
                     ? messages.received

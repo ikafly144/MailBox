@@ -1,20 +1,27 @@
 package net.sabafly.mailBox.mail;
 
+import net.kyori.adventure.nbt.CompoundBinaryTag;
 import net.kyori.adventure.text.Component;
+import net.sabafly.mailBox.MailBox;
 import net.sabafly.mailBox.database.ItemCodec;
 import net.sabafly.mailBox.mail.attachments.CommandAttachment;
+import net.sabafly.mailBox.mail.attachments.CurrencyAttachment;
 import net.sabafly.mailBox.mail.attachments.ItemAttachment;
 import net.sabafly.mailBox.mail.attachments.MessageAttachment;
-import net.sabafly.mailBox.mail.attachments.CurrencyAttachment;
+import net.sabafly.mailBox.mail.attachments.UnknownAttachment;
+import net.sabafly.mailBox.module.extension.AttachmentHandler;
+import net.sabafly.mailBox.module.extension.ModuleExtensions;
 import net.sabafly.mailbox.api.attachment.Attachment;
 import net.sabafly.mailbox.api.attachment.AttachmentContent;
+import net.sabafly.mailbox.api.attachment.AttachmentNbt;
 import net.sabafly.mailbox.api.attachment.AttachmentType;
 import net.sabafly.mailbox.api.attachment.CommandContent;
+import net.sabafly.mailbox.api.attachment.CurrencyContent;
 import net.sabafly.mailbox.api.attachment.ItemContent;
 import net.sabafly.mailbox.api.attachment.MailAttachment;
 import net.sabafly.mailbox.api.attachment.MailItem;
 import net.sabafly.mailbox.api.attachment.MessageContent;
-import net.sabafly.mailbox.api.attachment.CurrencyContent;
+import net.sabafly.mailbox.api.attachment.NbtAttachmentContent;
 import net.sabafly.mailbox.api.paper.PaperMailItems;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
@@ -96,7 +103,9 @@ public interface IAttachment<T extends IAttachment<T, C>, C extends AttachmentCo
         return Optional.of(receivedTime.plus(expireDuration));
     }
 
-    byte[] serialize();
+    default byte[] serialize() {
+        return AttachmentNbt.toGzipBytes(toNbt());
+    }
 
     default byte[] serialize(ItemCodec codec) {
         return serialize();
@@ -124,93 +133,228 @@ public interface IAttachment<T extends IAttachment<T, C>, C extends AttachmentCo
             @Nullable LocalDateTime receivedTime,
             @Nullable Duration expireTime,
             ItemCodec codec) {
-        return switch (type) {
-            case ITEM ->
-                ItemAttachment.deserialize(uuid, name, received, data, previewItem, receivedTime, expireTime, codec);
-            case CURRENCY ->
-                CurrencyAttachment.deserialize(uuid, name, received, data, previewItem, receivedTime, expireTime);
-            case COMMAND ->
-                CommandAttachment.deserialize(uuid, name, received, data, previewItem, receivedTime, expireTime);
-            case MESSAGE ->
-                MessageAttachment.deserialize(uuid, name, received, data, previewItem, receivedTime, expireTime);
-        };
+        return deserialize(
+                type,
+                uuid,
+                name,
+                received,
+                data,
+                previewItem,
+                receivedTime,
+                expireTime,
+                codec,
+                MailBox.tryExtensions().orElse(null));
+    }
+
+    static IAttachment<?, ?> deserialize(
+            AttachmentType type,
+            UUID uuid,
+            String name,
+            boolean received,
+            byte[] data,
+            ItemStack previewItem,
+            @Nullable LocalDateTime receivedTime,
+            @Nullable Duration expireTime,
+            ItemCodec codec,
+            @Nullable ModuleExtensions extensions) {
+        if (extensions != null) {
+            Optional<AttachmentHandler> handler = extensions.attachmentHandler(type);
+            if (handler.isEmpty()) {
+                return UnknownAttachment.fromRawBytes(
+                        uuid, name, type, received, data, previewItem, receivedTime, expireTime);
+            }
+            try {
+                if (AttachmentNbt.looksLikeGzip(data)
+                        && !(type.equals(AttachmentType.CURRENCY) && data.length == 8)) {
+                    CompoundBinaryTag nbt = null;
+                    try {
+                        nbt = AttachmentNbt.fromGzipBytes(data);
+                    } catch (IllegalArgumentException ignored) {
+                        // Fall back to legacy decoding (e.g., legacy GZIP ItemStack exceeding
+                        // AttachmentNbt.MAX_UNCOMPRESSED_BYTES).
+                    }
+                    if (nbt != null) {
+                        return handler.get().deserializeNbt(
+                                uuid,
+                                name,
+                                received,
+                                nbt,
+                                previewItem,
+                                receivedTime,
+                                expireTime,
+                                codec);
+                    }
+                }
+                return handler.get().deserializeLegacy(
+                        uuid, name, received, data, previewItem, receivedTime, expireTime, codec);
+            } catch (RuntimeException e) {
+                MailBox.logger().warn(
+                        "Failed to deserialize attachment {} of type {}; preserving losslessly as UnknownAttachment",
+                        uuid, type.asString(), e);
+                return UnknownAttachment.fromRawBytes(
+                        uuid, name, type, received, data, previewItem, receivedTime, expireTime);
+            }
+        }
+
+        // Standalone unit-test fallback when MailBox plugin/ModuleExtensions is not booted
+        if (type.equals(AttachmentType.ITEM)) {
+            return ItemAttachment.deserialize(uuid, name, received, data, previewItem, receivedTime, expireTime, codec);
+        } else if (type.equals(AttachmentType.CURRENCY)) {
+            return CurrencyAttachment.deserialize(uuid, name, received, data, previewItem, receivedTime, expireTime);
+        } else if (type.equals(AttachmentType.COMMAND)) {
+            return CommandAttachment.deserialize(uuid, name, received, data, previewItem, receivedTime, expireTime);
+        } else if (type.equals(AttachmentType.MESSAGE)) {
+            return MessageAttachment.deserialize(uuid, name, received, data, previewItem, receivedTime, expireTime);
+        }
+        return UnknownAttachment.fromRawBytes(
+                uuid, name, type, received, data, previewItem, receivedTime, expireTime);
     }
 
     static IAttachment<?, ?> fromApi(Attachment<?> attachment) {
-        if (attachment instanceof IAttachment<?, ?> internal) {
-            return internal.create();
-        }
-        ItemStack iconStack = PaperMailItems.toItemStack(attachment.icon());
-        return switch (attachment.content()) {
-            case ItemContent itemContent -> new ItemAttachment(
-                    UUID.randomUUID(),
-                    attachment.name(),
-                    false,
-                    iconStack,
-                    LocalDateTime.now(),
-                    attachment.expireDuration(),
-                    PaperMailItems.toItemStack(itemContent.value()));
-            case CommandContent commandContent -> new CommandAttachment(
-                    attachment.name(),
-                    false,
-                    iconStack,
-                    LocalDateTime.now(),
-                    attachment.expireDuration(),
-                    commandContent.value());
-            case MessageContent messageContent -> new MessageAttachment(
-                    attachment.name(),
-                    false,
-                    iconStack,
-                    LocalDateTime.now(),
-                    attachment.expireDuration(),
-                    messageContent.value());
-            case CurrencyContent vaultContent -> new CurrencyAttachment(
-                    attachment.name(),
-                    false,
-                    iconStack,
-                    LocalDateTime.now(),
-                    attachment.expireDuration(),
-                    vaultContent.amount(),
-                    vaultContent.currency());
-        };
+        return convertFromApi(attachment, false, MailBox.tryExtensions().orElse(null));
+    }
+
+    static IAttachment<?, ?> fromApi(Attachment<?> attachment, @Nullable ModuleExtensions extensions) {
+        return convertFromApi(attachment, false, extensions);
     }
 
     static IAttachment<?, ?> templateFromApi(Attachment<?> attachment) {
+        return convertFromApi(attachment, true, MailBox.tryExtensions().orElse(null));
+    }
+
+    static IAttachment<?, ?> templateFromApi(Attachment<?> attachment, @Nullable ModuleExtensions extensions) {
+        return convertFromApi(attachment, true, extensions);
+    }
+
+    private static IAttachment<?, ?> convertFromApi(
+            Attachment<?> attachment, boolean template, @Nullable ModuleExtensions extensions) {
+        LocalDateTime receivedTime = template ? null : LocalDateTime.now();
+        if (attachment instanceof UnknownAttachment unknown) {
+            Optional<AttachmentHandler> handler = Optional.ofNullable(extensions)
+                    .flatMap(ext -> ext.attachmentHandler(unknown.type()));
+            if (handler.isPresent()) {
+                if (unknown.isNbtBacked()) {
+                    try {
+                        return handler.get().deserializeNbt(
+                                UUID.randomUUID(),
+                                unknown.getPlainName(),
+                                false,
+                                unknown.toNbt(),
+                                unknown.getPreviewItem().clone(),
+                                receivedTime,
+                                unknown.expireDuration(),
+                                ItemCodec.BUKKIT);
+                    } catch (RuntimeException ignored) {
+                        // Preserve original UnknownAttachment losslessly if handler cannot decode.
+                    }
+                } else {
+                    IAttachment<?, ?> resolved = deserialize(
+                            unknown.getType(),
+                            UUID.randomUUID(),
+                            unknown.getPlainName(),
+                            false,
+                            unknown.serialize(),
+                            unknown.getPreviewItem().clone(),
+                            receivedTime,
+                            unknown.expireDuration(),
+                            ItemCodec.BUKKIT,
+                            extensions);
+                    if (!(resolved instanceof UnknownAttachment)) {
+                        return resolved;
+                    }
+                }
+            }
+            return template ? unknown.createTemplateCopy() : unknown.create();
+        }
         if (attachment instanceof IAttachment<?, ?> internal) {
-            return internal.createTemplateCopy();
+            return template ? internal.createTemplateCopy() : internal.create();
         }
         ItemStack iconStack = PaperMailItems.toItemStack(attachment.icon());
-        return switch (attachment.content()) {
-            case ItemContent itemContent -> new ItemAttachment(
+        AttachmentType type = attachment.type();
+        AttachmentContent<?> content = attachment.content();
+        if (type.equals(AttachmentType.ITEM) && content instanceof ItemContent itemContent) {
+            return new ItemAttachment(
                     UUID.randomUUID(),
                     attachment.name(),
                     false,
                     iconStack,
-                    null,
+                    receivedTime,
                     attachment.expireDuration(),
                     PaperMailItems.toItemStack(itemContent.value()));
-            case CommandContent commandContent -> new CommandAttachment(
+        }
+        if (type.equals(AttachmentType.COMMAND) && content instanceof CommandContent commandContent) {
+            return new CommandAttachment(
                     attachment.name(),
                     false,
                     iconStack,
-                    null,
+                    receivedTime,
                     attachment.expireDuration(),
                     commandContent.value());
-            case MessageContent messageContent -> new MessageAttachment(
+        }
+        if (type.equals(AttachmentType.MESSAGE) && content instanceof MessageContent messageContent) {
+            return new MessageAttachment(
                     attachment.name(),
                     false,
                     iconStack,
-                    null,
+                    receivedTime,
                     attachment.expireDuration(),
                     messageContent.value());
-            case CurrencyContent vaultContent -> new CurrencyAttachment(
+        }
+        if (type.equals(AttachmentType.CURRENCY) && content instanceof CurrencyContent vaultContent) {
+            return new CurrencyAttachment(
                     attachment.name(),
                     false,
                     iconStack,
-                    null,
+                    receivedTime,
                     attachment.expireDuration(),
                     vaultContent.amount(),
                     vaultContent.currency());
+        }
+
+        CompoundBinaryTag nbt = extractApiNbt(attachment);
+        Optional<AttachmentHandler> handler = Optional.ofNullable(extensions)
+                .flatMap(ext -> ext.attachmentHandler(type));
+        if (handler.isPresent()) {
+            try {
+                return handler.get().deserializeNbt(
+                        UUID.randomUUID(),
+                        attachment.name(),
+                        false,
+                        nbt,
+                        iconStack,
+                        receivedTime,
+                        attachment.expireDuration(),
+                        ItemCodec.BUKKIT);
+            } catch (RuntimeException ignored) {
+                // Fall through to UnknownAttachment preservation below.
+            }
+        }
+        return UnknownAttachment.fromNbt(
+                UUID.randomUUID(),
+                attachment.name(),
+                type,
+                false,
+                nbt,
+                iconStack,
+                receivedTime,
+                attachment.expireDuration());
+    }
+
+    private static CompoundBinaryTag extractApiNbt(Attachment<?> attachment) {
+        CompoundBinaryTag explicit = attachment.toNbt();
+        if (!explicit.keySet().isEmpty()) {
+            return explicit;
+        }
+        return switch (attachment.content()) {
+            case NbtAttachmentContent nbtContent -> nbtContent.value();
+            case ItemContent itemContent -> CompoundBinaryTag.builder()
+                    .putByteArray("item", itemContent.value().toGzipBytes())
+                    .build();
+            case CommandContent commandContent -> CommandAttachment.encodeNbt(commandContent.value());
+            case MessageContent messageContent -> MessageAttachment.encodeNbt(messageContent.value());
+            case CurrencyContent currencyContent ->
+                    CurrencyAttachment.encodeNbt(currencyContent.amount(), currencyContent.currency());
+            default -> explicit;
         };
     }
 

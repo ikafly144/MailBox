@@ -1,6 +1,10 @@
 package net.sabafly.mailBox.mail.attachments;
 
+import net.kyori.adventure.nbt.BinaryTag;
+import net.kyori.adventure.nbt.CompoundBinaryTag;
+import net.kyori.adventure.nbt.StringBinaryTag;
 import net.kyori.adventure.text.Component;
+import net.sabafly.mailbox.api.attachment.AttachmentNbt;
 import net.sabafly.mailBox.module.extension.ResolvedCurrency;
 import net.sabafly.mailBox.utils.EconomyUtils;
 import net.sabafly.mailbox.api.attachment.Attachment;
@@ -57,6 +61,19 @@ public class CurrencyAttachment extends BaseAttachment<CurrencyAttachment, Curre
         this.value = new CurrencyContent(amount, currency);
     }
 
+    public CurrencyAttachment(
+            UUID id,
+            String name,
+            boolean received,
+            ItemStack previewItem,
+            @Nullable LocalDateTime receivedTime,
+            @Nullable Duration expireDuration,
+            BigDecimal amount,
+            @Nullable CurrencyId currency) {
+        super(id, name, AttachmentType.CURRENCY, received, previewItem, receivedTime, expireDuration);
+        this.value = new CurrencyContent(amount, currency);
+    }
+
     private CurrencyAttachment(@Nullable LocalDateTime receivedTime, @Nullable Duration expireDuration,
             BigDecimal amount, @Nullable CurrencyId currency) {
         this(EconomyUtils.formatSafe(amount, currency), false, ItemType.EMERALD.createItemStack(),
@@ -98,9 +115,27 @@ public class CurrencyAttachment extends BaseAttachment<CurrencyAttachment, Curre
                 .orElse(false);
     }
 
+    public static CompoundBinaryTag encodeNbt(BigDecimal amount, @Nullable CurrencyId currency) {
+        if (!isValidPlainLength(amount)) {
+            throw new IllegalArgumentException(
+                    "Currency amount plain representation exceeds maximum length of " + MAX_PLAIN_AMOUNT_LENGTH);
+        }
+        CompoundBinaryTag.Builder builder = CompoundBinaryTag.builder()
+                .putString("amount", amount.toPlainString());
+        if (currency != null) {
+            builder.putString("currency", currency.asString());
+        }
+        return builder.build();
+    }
+
+    @Override
+    public CompoundBinaryTag toNbt() {
+        return encodeNbt(content().amount(), content().currency());
+    }
+
     @Override
     public byte[] serialize() {
-        return encodePayload(content().amount(), content().currency());
+        return AttachmentNbt.toGzipBytes(toNbt());
     }
 
     /**
@@ -158,10 +193,19 @@ public class CurrencyAttachment extends BaseAttachment<CurrencyAttachment, Curre
      * and legacy 8-byte IEEE-754 {@code double} payloads.
      */
     public static CurrencyContent decodePayload(byte[] data) {
-        // Exact 8-byte payloads are always legacy IEEE-754 double values (v1 requires at least 9 bytes).
-        // Handle this before checking V1_MAGIC because some finite doubles start with 'M','B','C',1.
+        // Exact 8-byte payloads are always legacy IEEE-754 double values (v1 requires at least 9 bytes
+        // and valid GZIP requires at least 18 bytes). Handle this before GZIP/V1_MAGIC checks because
+        // finite doubles can begin with 0x1F 0x8B or 'M','B','C',1.
         if (data.length == LEGACY_BINARY_LENGTH) {
             return new CurrencyContent(ByteBuffer.wrap(data).getDouble(), null);
+        }
+        if (AttachmentNbt.looksLikeGzip(data)) {
+            try {
+                CompoundBinaryTag tag = AttachmentNbt.fromGzipBytes(data);
+                return decodeNbtContent(tag);
+            } catch (IllegalArgumentException ignored) {
+                // Legacy double+currencyId payloads whose double begins with 0x1F 0x8B are not GZIP.
+            }
         }
         if (data.length >= V1_MAGIC.length + 5
                 && data[0] == V1_MAGIC[0]
@@ -214,16 +258,76 @@ public class CurrencyAttachment extends BaseAttachment<CurrencyAttachment, Curre
         return new CurrencyContent(amount, currency);
     }
 
+    private static CurrencyContent decodeNbtContent(CompoundBinaryTag payload) {
+        BinaryTag amountTag = payload.get("amount");
+        if (!(amountTag instanceof StringBinaryTag amountStr)) {
+            throw new IllegalArgumentException(
+                    "Missing or unsupported 'amount' tag in CurrencyAttachment NBT: " + amountTag);
+        }
+        BigDecimal amount = new BigDecimal(amountStr.value());
+        if (!isValidPlainLength(amount)) {
+            throw new IllegalArgumentException(
+                    "Currency amount plain representation exceeds maximum length of " + MAX_PLAIN_AMOUNT_LENGTH);
+        }
+        BinaryTag currencyTag = payload.get("currency");
+        @Nullable CurrencyId currency;
+        if (currencyTag == null) {
+            currency = null;
+        } else if (currencyTag instanceof StringBinaryTag currencyStr) {
+            currency = currencyStr.value().isEmpty() ? null : CurrencyId.parse(currencyStr.value());
+        } else {
+            throw new IllegalArgumentException(
+                    "Unsupported 'currency' tag in CurrencyAttachment NBT: " + currencyTag);
+        }
+        return new CurrencyContent(amount, currency);
+    }
+
+    public static CurrencyAttachment deserializeNbt(
+            UUID id,
+            String ignoredName,
+            boolean received,
+            CompoundBinaryTag payload,
+            ItemStack previewItem,
+            @Nullable LocalDateTime receivedTime,
+            @Nullable Duration expireDuration) {
+        CurrencyContent decoded = decodeNbtContent(payload);
+        return new CurrencyAttachment(
+                id,
+                EconomyUtils.formatSafe(decoded.amount(), decoded.currency()),
+                received,
+                previewItem,
+                receivedTime,
+                expireDuration,
+                decoded.amount(),
+                decoded.currency());
+    }
+
     public static CurrencyAttachment deserialize(
             UUID id,
             String ignoredName,
             boolean received,
             byte[] data,
-            ItemStack ignoredPreviewItem,
+            ItemStack previewItem,
             @Nullable LocalDateTime receivedTime,
             @Nullable Duration expireDuration) {
+        if (data.length != LEGACY_BINARY_LENGTH && AttachmentNbt.looksLikeGzip(data)) {
+            try {
+                return deserializeNbt(id, ignoredName, received, AttachmentNbt.fromGzipBytes(data),
+                        previewItem, receivedTime, expireDuration);
+            } catch (IllegalArgumentException ignored) {
+                // Fall through to legacy decoding (e.g., legacy double+currencyId starting with 0x1F 0x8B).
+            }
+        }
         CurrencyContent decoded = decodePayload(data);
-        return new CurrencyAttachment(id, received, receivedTime, expireDuration, decoded.amount(), decoded.currency());
+        return new CurrencyAttachment(
+                id,
+                EconomyUtils.formatSafe(decoded.amount(), decoded.currency()),
+                received,
+                previewItem,
+                receivedTime,
+                expireDuration,
+                decoded.amount(),
+                decoded.currency());
     }
 
     @Override

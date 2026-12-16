@@ -36,6 +36,7 @@ import net.sabafly.mailBox.mail.PlayerMailUser;
 import net.sabafly.mailBox.mail.SystemMailUser;
 import net.sabafly.mailBox.mail.attachments.ItemAttachment;
 import net.sabafly.mailBox.mail.attachments.CurrencyAttachment;
+import net.sabafly.mailBox.mail.attachments.UnknownAttachment;
 import net.sabafly.mailBox.module.extension.CurrencyPermissions;
 import net.sabafly.mailBox.module.extension.ResolvedCurrency;
 import net.sabafly.mailBox.utils.EconomyUtils;
@@ -410,7 +411,7 @@ public class MailServiceImpl implements MailService {
             "COD mail requires at least one attachment"));
       }
       if (attachments.stream().anyMatch(
-          a -> a.getType() == AttachmentType.CURRENCY)) {
+          a -> a.getType().equals(AttachmentType.CURRENCY))) {
         return CompletableFuture.failedFuture(MailException.codInvalidAmount(
             "COD mail cannot include currency attachments"));
       }
@@ -753,7 +754,7 @@ public class MailServiceImpl implements MailService {
               return CompletableFuture.completedFuture(false);
             }
             return executor.supplyAsync(() -> {
-              database.updateMailAttachment(pair.mail(), pair.attachment());
+              database.setMailAttachmentOpened(pair.attachment().getId(), true);
               statsInvalidator.accept(pair.mail().receiver().id());
               return true;
             });
@@ -851,7 +852,7 @@ public class MailServiceImpl implements MailService {
             return executor.supplyAsync(() -> {
               Set<UUID> affectedReceivers = new LinkedHashSet<>();
               for (MailAttachmentPair pair : executed.claimedPairs()) {
-                database.updateMailAttachment(pair.mail(), pair.attachment());
+                database.setMailAttachmentOpened(pair.attachment().getId(), true);
                 affectedReceivers.add(pair.mail().receiver().id());
               }
               affectedReceivers.forEach(statsInvalidator);
@@ -963,6 +964,12 @@ public class MailServiceImpl implements MailService {
           if (mail.codExpiresTime() != null &&
               !mail.codExpiresTime().isAfter(now)) {
             throw MailException.codStateInvalid("COD mail has expired");
+          }
+          boolean hasUnsupportedAttachment = mail.attachments().stream()
+              .anyMatch(attachment -> attachment instanceof UnknownAttachment);
+          if (hasUnsupportedAttachment) {
+            throw MailException.codStateInvalid(
+                "COD mail contains unsupported attachments that cannot be claimed");
           }
           double price = mail.codPrice();
           if (!Double.isFinite(price) || price <= 0.0) {
@@ -1576,7 +1583,7 @@ public class MailServiceImpl implements MailService {
         return CompletableFuture.failedFuture(
             MailException.missingRequirements("COD mail requires at least one attachment"));
       }
-      if (attachments.stream().anyMatch(a -> a.getType() == AttachmentType.CURRENCY)) {
+      if (attachments.stream().anyMatch(a -> a.getType().equals(AttachmentType.CURRENCY))) {
         return CompletableFuture.failedFuture(
             MailException.codInvalidAmount("COD mail cannot include currency attachments"));
       }

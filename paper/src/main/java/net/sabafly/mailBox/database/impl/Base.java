@@ -1469,10 +1469,7 @@ public abstract class Base implements Database {
     }
 
     public static AttachmentType parseAttachmentType(String raw) {
-        if ("VAULT_VALUE".equals(raw)) {
-            return AttachmentType.CURRENCY;
-        }
-        return AttachmentType.valueOf(raw);
+        return AttachmentType.parse(raw);
     }
 
     private IAttachment<?, ?> deserializeAttachmentRow(ResultSet rs, boolean includeReceiveTime) throws SQLException {
@@ -1499,7 +1496,7 @@ public abstract class Base implements Database {
         return new Object[] {
                 attachment.getId().toString(),
                 mail.id().toString(),
-                attachment.getType().name(),
+                attachment.getType().asString(),
                 attachment.getPlainName(),
                 attachment.opened(),
                 itemCodec.serialize(attachment.getPreviewItem()),
@@ -1511,7 +1508,7 @@ public abstract class Base implements Database {
 
     private Object[] attachmentUpdateParams(IAttachment<?, ?> attachment) {
         return new Object[] {
-                attachment.getType().name(),
+                attachment.getType().asString(),
                 attachment.getPlainName(),
                 attachment.opened(),
                 itemCodec.serialize(attachment.getPreviewItem()),
@@ -1525,7 +1522,7 @@ public abstract class Base implements Database {
         return new Object[] {
                 attachment.getId().toString(),
                 template.id().toString(),
-                attachment.getType().name(),
+                attachment.getType().asString(),
                 attachment.getPlainName(),
                 attachment.opened(),
                 itemCodec.serialize(attachment.getPreviewItem()),
@@ -1637,6 +1634,19 @@ public abstract class Base implements Database {
         } catch (SQLException e) {
             LOGGER.error("Failed to update mail attachment: {}", attachment.getId(), e);
             throw MailException.databaseError("Failed to update mail attachment", e);
+        }
+    }
+
+    @Override
+    public void setMailAttachmentOpened(UUID attachmentId, boolean opened) {
+        try (Connection conn = getConnection()) {
+            runner.execute(conn,
+                    "UPDATE mailbox_mail_attachments SET received = ? WHERE id = ?",
+                    opened,
+                    attachmentId.toString());
+        } catch (SQLException e) {
+            LOGGER.error("Failed to update opened state for mail attachment: {}", attachmentId, e);
+            throw MailException.databaseError("Failed to update mail attachment opened state", e);
         }
     }
 
@@ -2606,7 +2616,7 @@ public abstract class Base implements Database {
             params[i] = new Object[] {
                     attachment.getId().toString(),
                     annIdStr,
-                    attachment.getType().name(),
+                    attachment.getType().asString(),
                     attachment.getPlainName(),
                     attachment.opened(),
                     itemCodec.serialize(attachment.getPreviewItem()),
@@ -2914,13 +2924,22 @@ public abstract class Base implements Database {
                 T result = work.execute(conn);
                 conn.commit();
                 return result;
-            } catch (SQLException e) {
+            } catch (Throwable t) {
                 try {
                     conn.rollback();
                 } catch (SQLException rollbackEx) {
-                    e.addSuppressed(rollbackEx);
+                    t.addSuppressed(rollbackEx);
                 }
-                throw e;
+                if (t instanceof SQLException sqlEx) {
+                    throw sqlEx;
+                }
+                if (t instanceof RuntimeException runtimeEx) {
+                    throw runtimeEx;
+                }
+                if (t instanceof Error err) {
+                    throw err;
+                }
+                throw new RuntimeException(t);
             } finally {
                 if (prevAutoCommit) {
                     try {

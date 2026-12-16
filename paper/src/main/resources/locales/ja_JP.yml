@@ -405,3 +405,4 @@ notify-channel-denied: "<red><white><channel></white> の通知を有効化で�
 notify-list-header: "<gold>通知チャンネル一覧:</gold>"
 notify-list-entry: "<gray>- </gray><state> <white><channel></white> <gray>(<id>)</gray>"
 notify-unknown-channel: "<red>指定された通知チャンネルは存在しないか利用できません: <channel></red>"
+unsupported-attachment: "<dark_red>未対応 (<type>)</dark_red>"

@@ -11,6 +11,7 @@ import net.sabafly.mailBox.database.Database;
 import net.sabafly.mailBox.listener.PlayerListener;
 import net.sabafly.mailBox.mail.SystemMailUser;
 import net.sabafly.mailBox.module.ModuleManagerImpl;
+import net.sabafly.mailBox.module.builtin.attachments.BuiltinAttachmentsModule;
 import net.sabafly.mailBox.module.builtin.packetevents.PacketEventsModule;
 import net.sabafly.mailBox.module.builtin.placeholderapi.PlaceholderApiModule;
 import net.sabafly.mailBox.module.builtin.vault.VaultModule;
@@ -156,6 +157,9 @@ public final class MailBox extends JavaPlugin {
     private void registerBuiltinModules(ModuleManagerImpl manager) {
         String pluginVersion = getPluginMeta().getVersion();
         List<String> pluginAuthors = getPluginMeta().getAuthors();
+        manager.registerBuiltin(
+                BuiltinAttachmentsModule.descriptor(pluginVersion, pluginAuthors),
+                new BuiltinAttachmentsModule(this.extensions));
         manager.registerBuiltin(
                 VaultModule.descriptor(pluginVersion, pluginAuthors),
                 new VaultModule(this, this.extensions));
