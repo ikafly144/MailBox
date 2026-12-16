@@ -30,9 +30,17 @@ public final class NotificationPermissions {
      * Returns the permission node for a specific notification channel, e.g.
      * {@code mailbox.notification.channel.toast}.
      */
-    public static String permissionNode(String channelId) {
+    public static String normalizeChannelId(String channelId) {
         Objects.requireNonNull(channelId, "channelId");
-        return PREFIX + channelId.trim().toLowerCase(Locale.ROOT);
+        String normalized = channelId.trim().toLowerCase(Locale.ROOT);
+        if (normalized.isEmpty() || "*".equals(normalized)) {
+            throw new IllegalArgumentException("Invalid notification channel id: '" + channelId + "'");
+        }
+        return normalized;
+    }
+
+    public static String permissionNode(String channelId) {
+        return PREFIX + normalizeChannelId(channelId);
     }
 
     /**

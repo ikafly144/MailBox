@@ -205,6 +205,7 @@ class ConfigMigrationTest {
         ToastChannelConfig first = ToastChannelConfig.loadOrMigrate(moduleCfgPath, loader);
         assertEquals(120, first.loginDelayTicks);
         assertTrue(Files.exists(moduleCfgPath));
+        assertTrue(Files.exists(moduleCfgPath.resolveSibling(".toast_migrated")));
         assertFalse(loadYaml(coreConfig).node("notification", "toast").virtual());
 
         // Customize module config to verify subsequent retry does NOT overwrite it
@@ -216,5 +217,50 @@ class ConfigMigrationTest {
         ToastChannelConfig second = ToastChannelConfig.loadOrMigrate(moduleCfgPath, loader);
         assertEquals(240, second.loginDelayTicks);
         assertTrue(loadYaml(coreConfig).node("notification", "toast").virtual());
+        assertFalse(Files.exists(moduleCfgPath.resolveSibling(".toast_migrated")));
+    }
+
+    @Test
+    void doesNotPersistStrippedLegacySectionWhenConfigConversionFails(@TempDir Path tempDir) throws Exception {
+        String invalidCoreYaml = """
+                locale: en
+                database:
+                  type: INVALID_TYPE
+                notification:
+                  toast:
+                    login-delay-ticks: 90
+                """;
+        Path coreConfig = tempDir.resolve("config.yml");
+        Files.writeString(coreConfig, invalidCoreYaml);
+
+        ConfigLoader loader = new ConfigLoader(tempDir);
+        Path moduleCfgPath = tempDir.resolve("modules/packetevents/config.yml");
+        ToastChannelConfig.loadOrMigrate(moduleCfgPath, loader);
+
+        // Core config conversion failed, so notification.toast must NOT be stripped from disk
+        CommentedConfigurationNode onDisk = loadYaml(coreConfig);
+        assertEquals(90, onDisk.node("notification", "toast", "login-delay-ticks").getInt());
+    }
+
+    @Test
+    void doesNotRemoveCoreLegacyToastWhenModuleConfigHasNoMigrationMarker(@TempDir Path tempDir) throws Exception {
+        String coreYaml = """
+                locale: en
+                notification:
+                  toast:
+                    login-delay-ticks: 90
+                """;
+        Path coreConfig = tempDir.resolve("config.yml");
+        Files.writeString(coreConfig, coreYaml);
+
+        // Simulate existing module config written with defaults (no .toast_migrated marker)
+        Path moduleCfgPath = tempDir.resolve("modules/packetevents/config.yml");
+        Files.createDirectories(moduleCfgPath.getParent());
+        Files.writeString(moduleCfgPath, "login-delay-ticks: 40\n");
+
+        ConfigLoader loader = new ConfigLoader(tempDir);
+        ToastChannelConfig loaded = ToastChannelConfig.loadOrMigrate(moduleCfgPath, loader);
+        assertEquals(40, loaded.loginDelayTicks);
+        assertEquals(90, loadYaml(coreConfig).node("notification", "toast", "login-delay-ticks").getInt());
     }
 }

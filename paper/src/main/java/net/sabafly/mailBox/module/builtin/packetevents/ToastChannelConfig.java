@@ -57,28 +57,52 @@ public class ToastChannelConfig {
                     .path(file)
                     .nodeStyle(NodeStyle.BLOCK)
                     .build();
+            Path migratedMarker = file.resolveSibling(".toast_migrated");
             if (!Files.exists(file)) {
                 ToastChannelConfig initial = new ToastChannelConfig();
                 boolean migrated = migrator.migrateSection(LEGACY_TOAST_PATH, legacyNode -> {
                     applyLegacyNode(initial, legacyNode);
-                    return save(loader, initial);
+                    if (!save(loader, initial)) {
+                        return false;
+                    }
+                    writeMarker(migratedMarker);
+                    return true;
                 });
-                if (!migrated) {
-                    save(loader, initial);
-                } else {
+                if (migrated) {
+                    deleteMarkerQuietly(migratedMarker);
                     LOGGER.info("Migrated legacy 'notification.toast' settings to {}", file.getFileName());
+                } else if (!Files.exists(migratedMarker)) {
+                    save(loader, initial);
                 }
                 return initial;
             }
             var node = loader.load();
             ToastChannelConfig loaded = node.get(ToastChannelConfig.class);
-            // Retry removing core notification.toast if a previous migration saved this file
-            // before core config.yml write-back succeeded, without overwriting this file.
-            migrator.migrateSection(LEGACY_TOAST_PATH, _ -> true);
+            // Only retry removing core notification.toast if this module config was previously
+            // saved from legacy settings (tracked by .toast_migrated), without overwriting file.
+            if (Files.exists(migratedMarker) && migrator.migrateSection(LEGACY_TOAST_PATH, _ -> true)) {
+                deleteMarkerQuietly(migratedMarker);
+            }
             return loaded != null ? loaded : new ToastChannelConfig();
         } catch (Exception e) {
             LOGGER.warn("Failed to load toast channel config from {}", file, e);
             return new ToastChannelConfig();
+        }
+    }
+
+    private static void writeMarker(Path marker) {
+        try {
+            Files.writeString(marker, "migrated");
+        } catch (Exception e) {
+            LOGGER.warn("Failed to write migration marker {}", marker, e);
+        }
+    }
+
+    private static void deleteMarkerQuietly(Path marker) {
+        try {
+            Files.deleteIfExists(marker);
+        } catch (Exception e) {
+            LOGGER.warn("Failed to delete migration marker {}", marker, e);
         }
     }
 

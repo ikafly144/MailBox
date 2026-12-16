@@ -25,6 +25,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
 /**
@@ -239,6 +240,7 @@ public class NotificationService {
 
         synchronized CompletableFuture<Boolean> enqueueActivateIfValid(
                 long expectedGeneration,
+                BooleanSupplier permissionGuard,
                 Supplier<CompletableFuture<Void>> writeAction) {
             CompletableFuture<Void> prevTail = tail;
             CompletableFuture<Void> slot = new CompletableFuture<>();
@@ -250,6 +252,9 @@ public class NotificationService {
                             if (generation != expectedGeneration) {
                                 return CompletableFuture.completedFuture(false);
                             }
+                        }
+                        if (!permissionGuard.getAsBoolean()) {
+                            return CompletableFuture.completedFuture(false);
                         }
                         return writeAction.get().thenApply(_ -> true);
                     });
@@ -320,6 +325,7 @@ public class NotificationService {
         Objects.requireNonNull(player, "player");
         UUID playerId = player.getUniqueId();
         List<NotificationChannel> channels = channelsSupplier.get();
+        Map<String, Boolean> permissionSnapshot = snapshotPermissions(player, channels);
         return preferenceStore.getPreferences(playerId).thenApply(prefs -> {
             Config cfg = configSupplier.get();
             List<ChannelStatus> result = new ArrayList<>();
@@ -330,7 +336,7 @@ public class NotificationService {
                     }
                     String canonicalId = canonicalChannelId(channel.id());
                     boolean serverAllowed = cfg.notification.channel(canonicalId).enabled;
-                    if (!serverAllowed || !NotificationPermissions.hasPermission(player, canonicalId)) {
+                    if (!serverAllowed || !Boolean.TRUE.equals(permissionSnapshot.get(canonicalId))) {
                         continue;
                     }
                     boolean enabled = isEffectivelyEnabled(channel, cfg, prefs);
@@ -420,7 +426,7 @@ public class NotificationService {
             ActivationSaveTracker saveTracker = new ActivationSaveTracker();
             CompletableFuture<NotificationChannel.ActivationResult> flow = invokeRequestEnable(
                     player, playerId, latestChannel, canonicalId, navigator, state, effectiveGeneration, saveTracker);
-            return finalizeActivationFlow(playerId, canonicalId, state, effectiveGeneration, saveTracker, flow, false);
+            return finalizeActivationFlow(player, playerId, canonicalId, state, effectiveGeneration, saveTracker, flow, false);
         });
     }
 
@@ -529,7 +535,7 @@ public class NotificationService {
                     NotificationChannel.ActivationResult immediate = flow.getNow(null);
                     if (immediate == null || immediate.status() != NotificationChannel.ActivationResult.Status.ACTIVATED) {
                         return finalizeActivationFlow(
-                                        playerId, canonicalId, state, enableGeneration, saveTracker, flow, true)
+                                        player, playerId, canonicalId, state, enableGeneration, saveTracker, flow, true)
                                 .thenApply(res -> new ToggleQueueOutcome.Completed(ToggleResult.enableAttempt(res)));
                     }
                     // Try claiming direct in-queue persistence atomically; if another thread already
@@ -537,7 +543,8 @@ public class NotificationService {
                     boolean[] claimedDirect = {false};
                     CompletableFuture<Boolean> claimedFuture = saveTracker.saveOnce(() -> {
                         claimedDirect[0] = true;
-                        if (state.currentGeneration() != enableGeneration) {
+                        if (state.currentGeneration() != enableGeneration
+                                || !NotificationPermissions.hasPermission(player, canonicalId)) {
                             return CompletableFuture.completedFuture(false);
                         }
                         return preferenceStore.setPreference(playerId, canonicalId, true)
@@ -562,7 +569,7 @@ public class NotificationService {
         return queued.thenCompose(outcome -> switch (outcome) {
             case ToggleQueueOutcome.Completed completed -> CompletableFuture.completedFuture(completed.result());
             case ToggleQueueOutcome.ExternalFlowPending pending -> finalizeActivationFlow(
-                    playerId, canonicalId, state, pending.requestGeneration(), pending.saveTracker(),
+                    player, playerId, canonicalId, state, pending.requestGeneration(), pending.saveTracker(),
                     pending.flow(), false)
                     .thenApply(ToggleResult::enableAttempt);
         });
@@ -592,6 +599,7 @@ public class NotificationService {
             public CompletableFuture<Boolean> completeActivation() {
                 return saveTracker.saveOnce(() -> state.enqueueActivateIfValid(
                         requestGeneration,
+                        () -> NotificationPermissions.hasPermission(player, canonicalId),
                         () -> preferenceStore.setPreference(playerId, canonicalId, true)));
             }
         };
@@ -610,6 +618,7 @@ public class NotificationService {
     }
 
     private CompletableFuture<NotificationChannel.ActivationResult> finalizeActivationFlow(
+            Player player,
             UUID playerId,
             String canonicalId,
             ChannelMutationState state,
@@ -631,7 +640,8 @@ public class NotificationService {
                 }
                 if (alreadySerialized) {
                     CompletableFuture<Boolean> save = saveTracker.saveOnce(() -> {
-                        if (state.currentGeneration() != requestGeneration) {
+                        if (state.currentGeneration() != requestGeneration
+                                || !NotificationPermissions.hasPermission(player, canonicalId)) {
                             return CompletableFuture.completedFuture(false);
                         }
                         return preferenceStore.setPreference(playerId, canonicalId, true)
@@ -643,6 +653,7 @@ public class NotificationService {
                 }
                 return saveTracker.saveOnce(() -> state.enqueueActivateIfValid(
                                 requestGeneration,
+                                () -> NotificationPermissions.hasPermission(player, canonicalId),
                                 () -> preferenceStore.setPreference(playerId, canonicalId, true)))
                         .thenApply(applied -> Boolean.TRUE.equals(applied)
                                 ? result
@@ -709,6 +720,7 @@ public class NotificationService {
         }
         UUID playerId = player.getUniqueId();
         Map<String, DispatchSnapshot> snapshotGenerations = new HashMap<>(channels.size());
+        Map<String, Boolean> permissionSnapshot = snapshotPermissions(player, channels);
         for (NotificationChannel channel : channels) {
             try {
                 String canonicalId = canonicalChannelId(channel.id());
@@ -741,7 +753,7 @@ public class NotificationService {
                     if (!stillValid) {
                         continue;
                     }
-                    if (!NotificationPermissions.hasPermission(player, canonicalId)
+                    if (!Boolean.TRUE.equals(permissionSnapshot.get(canonicalId))
                             || !isEffectivelyEnabled(channel, latestCfg, prefs)) {
                         continue;
                     }
@@ -763,6 +775,19 @@ public class NotificationService {
                 }
             }
         });
+    }
+
+    private Map<String, Boolean> snapshotPermissions(Player player, List<NotificationChannel> channels) {
+        Map<String, Boolean> snapshot = new HashMap<>(channels.size());
+        for (NotificationChannel channel : channels) {
+            try {
+                String canonicalId = canonicalChannelId(channel.id());
+                snapshot.put(canonicalId, NotificationPermissions.hasPermission(player, canonicalId));
+            } catch (Throwable t) {
+                LOGGER.warn("Notification channel failed while checking permissions for {}", player.getUniqueId(), t);
+            }
+        }
+        return snapshot;
     }
 
     int trackedMutationStateCount() {

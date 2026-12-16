@@ -56,7 +56,13 @@ Press `G` to open the mail dialogue GUI, allowing you to quickly access your inb
 
 ## Upgrading from v1
 
-When upgrading from v1 configurations that used `notification.mode: TOAST` together with `notification.toast.enabled: false` (or servers where PacketEvents toast notifications were unavailable and fell back to chat), the automatic migration preserves `chat.enabled: false` and `toast.enabled: false`, which stops mail notifications from being delivered until re-enabled. To restore chat notifications after migrating, set `notification.channels.chat.enabled: true` in `config.yml` and run `/mail reload`.
+When upgrading from v1 configurations, `notification.mode` is migrated per channel as follows:
+
+- `notification.mode: TOAST` with `notification.toast.enabled: false`: migrates to `chat.enabled: false` and `toast.enabled: false`, stopping notifications until re-enabled.
+- `notification.mode: TOAST` with `notification.toast.enabled: true` on servers without PacketEvents: migrates to `chat.enabled: false` and `toast.enabled: true`, so notifications will not fall back to chat if PacketEvents is unavailable.
+- `notification.mode: BOTH`: keeps `chat.enabled: true`.
+
+To restore chat notifications after migrating from a `TOAST`-only configuration, set `notification.channels.chat.enabled: true` in `config.yml` and run `/mail reload`.
 
 ## APIs
 

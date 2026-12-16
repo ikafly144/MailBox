@@ -194,6 +194,9 @@ public final class ModuleExtensions {
             throw new IllegalArgumentException("NotificationChannel id must not be null or blank");
         }
         String normalizedId = rawId.trim().toLowerCase(Locale.ROOT);
+        if ("*".equals(normalizedId)) {
+            throw new IllegalArgumentException("NotificationChannel id '*' is reserved");
+        }
         if (normalizedId.length() > NotificationChannel.MAX_ID_LENGTH) {
             throw new IllegalArgumentException(
                     "NotificationChannel id '" + normalizedId + "' exceeds maximum length of "

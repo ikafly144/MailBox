@@ -27,6 +27,15 @@ class NotificationPermissionsTest {
     }
 
     @Test
+    void rejectsBlankAndWildcardChannelIds() {
+        Permissible subject = mockPermissible(Map.of("mailbox.notification.channel.*", TriState.TRUE));
+        assertThrows(IllegalArgumentException.class, () -> NotificationPermissions.permissionNode("*"));
+        assertThrows(IllegalArgumentException.class, () -> NotificationPermissions.permissionNode(" * "));
+        assertThrows(IllegalArgumentException.class, () -> NotificationPermissions.permissionNode("   "));
+        assertThrows(IllegalArgumentException.class, () -> NotificationPermissions.hasPermission(subject, "*"));
+    }
+
+    @Test
     void wildcardTrueAllowsAnyChannelAndSpecificFalseOverridesIt() {
         Permissible subject = mockPermissible(Map.of(
                 "mailbox.notification.channel.*", TriState.TRUE,

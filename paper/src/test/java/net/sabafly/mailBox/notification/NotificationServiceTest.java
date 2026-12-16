@@ -1222,6 +1222,56 @@ class NotificationServiceTest {
         assertEquals(List.of("chat"), sent);
     }
 
+    @Test
+    void revokingPermissionWhilePendingOrDelayedActivationPreventsPersistingTrue() {
+        Config cfg = new Config();
+        Messages msg = new Messages();
+        InMemoryPreferenceStore store = new InMemoryPreferenceStore();
+        Player player = mockOnlinePlayer();
+
+        AtomicReference<NotificationChannel.ActivationContext> pendingCtx = new AtomicReference<>();
+        NotificationChannel discord = new NotificationChannel() {
+            @Override public String id() { return "discord"; }
+            @Override public Component displayName() { return Component.text("Discord"); }
+            @Override public boolean isAvailable() { return true; }
+            @Override public boolean defaultEnabled() { return false; }
+            @Override public void send(Player p, MailNotification n) {}
+            @Override public CompletableFuture<ActivationResult> requestEnable(ActivationContext context) {
+                pendingCtx.set(context);
+                return CompletableFuture.completedFuture(ActivationResult.pending(null));
+            }
+        };
+
+        CompletableFuture<NotificationChannel.ActivationResult> delayedFlow = new CompletableFuture<>();
+        NotificationChannel delayed = new NotificationChannel() {
+            @Override public String id() { return "delayed"; }
+            @Override public Component displayName() { return Component.text("Delayed"); }
+            @Override public boolean isAvailable() { return true; }
+            @Override public boolean defaultEnabled() { return false; }
+            @Override public void send(Player p, MailNotification n) {}
+            @Override public CompletableFuture<ActivationResult> requestEnable(ActivationContext context) {
+                return delayedFlow;
+            }
+        };
+
+        var service = new NotificationService(() -> cfg, () -> msg, () -> List.of(discord, delayed), store);
+
+        // 1. External PENDING flow: permission revoked before completeActivation()
+        assertEquals(NotificationChannel.ActivationResult.Status.PENDING,
+                service.requestEnableChannel(player, "discord", null).join().status());
+        when(player.permissionValue("mailbox.notification.channel.discord")).thenReturn(TriState.FALSE);
+        assertFalse(pendingCtx.get().completeActivation().join());
+        assertNull(store.get(player.getUniqueId(), "discord"));
+
+        // 2. Delayed ACTIVATED flow: permission revoked before future completes
+        CompletableFuture<NotificationChannel.ActivationResult> delayedFuture =
+                service.requestEnableChannel(player, "delayed", null);
+        when(player.permissionValue("mailbox.notification.channel.delayed")).thenReturn(TriState.FALSE);
+        delayedFlow.complete(NotificationChannel.ActivationResult.activated());
+        assertEquals(NotificationChannel.ActivationResult.Status.DENIED, delayedFuture.join().status());
+        assertNull(store.get(player.getUniqueId(), "delayed"));
+    }
+
     private static NotificationChannel stubChannel(
             String id, boolean defaultEnabled, boolean available, List<String> deliveries) {
         return new NotificationChannel() {

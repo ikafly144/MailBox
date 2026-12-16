@@ -238,6 +238,12 @@ class ModuleExtensionsTest {
         reg64.unregister();
         assertThrows(IllegalArgumentException.class,
                 () -> extensions.registerNotificationChannel(stubChannel(id65, 0, true)));
+        assertThrows(IllegalArgumentException.class,
+                () -> extensions.registerNotificationChannel(stubChannel("*", 0, true)));
+        assertThrows(IllegalArgumentException.class,
+                () -> extensions.registerNotificationChannel(stubChannel(" * ", 0, true)));
+        assertThrows(IllegalArgumentException.class,
+                () -> extensions.registerNotificationChannel(stubChannel("   ", 0, true)));
     }
 
     @Test
