@@ -177,9 +177,14 @@ public class ItemAttachment extends BaseAttachment<ItemAttachment, ItemContent> 
             ItemCodec codec
     ) {
         if (AttachmentNbt.looksLikeGzip(data)) {
-            CompoundBinaryTag tag = AttachmentNbt.fromGzipBytes(data);
-            if (tag.keySet().contains("item")) {
-                return deserializeNbt(id, name, received, tag, previewItem, receivedTime, expireDuration, codec);
+            try {
+                CompoundBinaryTag tag = AttachmentNbt.fromGzipBytes(data);
+                if (tag.keySet().contains("item")) {
+                    return deserializeNbt(id, name, received, tag, previewItem, receivedTime, expireDuration, codec);
+                }
+            } catch (IllegalArgumentException ignored) {
+                // Legacy GZIP ItemStack payloads may exceed AttachmentNbt.MAX_UNCOMPRESSED_BYTES;
+                // fall back to direct ItemCodec decoding.
             }
         }
         ItemStack item = codec.deserialize(data);

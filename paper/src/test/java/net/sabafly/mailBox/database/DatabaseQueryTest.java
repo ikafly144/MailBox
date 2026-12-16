@@ -409,4 +409,34 @@ class DatabaseQueryTest {
             pool.shutdownNow();
         }
     }
+
+    @Test
+    void createMailRollsBackWhenAttachmentSerializationThrowsRuntimeException() {
+        IAttachment<?, ?> failingAttachment = Mockito.mock(IAttachment.class);
+        when(failingAttachment.getId()).thenReturn(UUID.randomUUID());
+        when(failingAttachment.getType()).thenReturn(net.sabafly.mailbox.api.attachment.AttachmentType.MESSAGE);
+        when(failingAttachment.getPlainName()).thenReturn("Broken");
+        when(failingAttachment.opened()).thenReturn(false);
+        when(failingAttachment.getPreviewItem()).thenReturn(dummyIcon);
+        when(failingAttachment.serialize()).thenThrow(new IllegalStateException("serialization boom"));
+        when(failingAttachment.serialize(Mockito.any())).thenThrow(new IllegalStateException("serialization boom"));
+
+        UUID mailId = UUID.randomUUID();
+        MailImpl mail = new MailImpl(
+                mailId,
+                bob,
+                alice,
+                "Should Rollback",
+                "body",
+                List.of(failingAttachment),
+                false,
+                LocalDateTime.now(),
+                0.0,
+                CodStatus.NONE,
+                null,
+                null);
+
+        assertThrows(IllegalStateException.class, () -> database.createMail(mail));
+        assertTrue(database.getMail(mailId).isEmpty(), "Orphaned mail row must be rolled back");
+    }
 }

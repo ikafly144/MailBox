@@ -1,5 +1,7 @@
 package net.sabafly.mailBox.mail.attachments;
 
+import net.kyori.adventure.nbt.BinaryTagIO;
+import net.kyori.adventure.nbt.ByteArrayBinaryTag;
 import net.kyori.adventure.nbt.CompoundBinaryTag;
 import net.kyori.adventure.text.Component;
 import net.sabafly.mailBox.database.ItemCodec;
@@ -211,5 +213,154 @@ class AttachmentModularizationTest {
                 voucherType, id, "VIP Voucher", false, nbtBytes, icon, now, Duration.ofDays(7), ItemCodec.BUKKIT, extensions);
         assertInstanceOf(UnknownAttachment.class, reverted);
         assertArrayEquals(nbtBytes, reverted.serialize());
+    }
+
+    @Test
+    void hasClaimableAttachmentsExcludesClaimedMessageAttachments() {
+        ItemStack icon = Mockito.mock(ItemStack.class);
+        LocalDateTime now = LocalDateTime.now();
+
+        MessageAttachment claimedMessage = new MessageAttachment(
+                UUID.randomUUID(), "Notice", true, icon, now, Duration.ofDays(7),
+                net.kyori.adventure.text.Component.text("Read me"));
+        assertTrue(claimedMessage.canOpen());
+        assertTrue(claimedMessage.claimed());
+
+        Mail mailWithClaimedMessage = Mockito.mock(Mail.class, Mockito.CALLS_REAL_METHODS);
+        when(mailWithClaimedMessage.codStatus()).thenReturn(CodStatus.NONE);
+        when(mailWithClaimedMessage.attachments()).thenReturn(List.<MailAttachment<?>>of(claimedMessage));
+        assertFalse(mailWithClaimedMessage.hasClaimableAttachments());
+
+        MessageAttachment unclaimedMessage = new MessageAttachment(
+                UUID.randomUUID(), "Notice", false, icon, now, Duration.ofDays(7),
+                net.kyori.adventure.text.Component.text("Read me"));
+        Mail mailWithUnclaimedMessage = Mockito.mock(Mail.class, Mockito.CALLS_REAL_METHODS);
+        when(mailWithUnclaimedMessage.codStatus()).thenReturn(CodStatus.NONE);
+        when(mailWithUnclaimedMessage.attachments()).thenReturn(List.<MailAttachment<?>>of(unclaimedMessage));
+        assertTrue(mailWithUnclaimedMessage.hasClaimableAttachments());
+    }
+
+    @Test
+    void longMessageAndCommandAttachmentsExceeding65535Utf8BytesRoundTrip() {
+        ModuleExtensions extensions = new ModuleExtensions();
+        BuiltinAttachmentsModule.registerDefaultHandlers(extensions);
+
+        ItemStack icon = Mockito.mock(ItemStack.class);
+        LocalDateTime now = LocalDateTime.now();
+        String longText = "a".repeat(70_000);
+
+        MessageAttachment msg = new MessageAttachment(
+                UUID.randomUUID(), "LongMsg", false, icon, now, null,
+                net.kyori.adventure.text.Component.text(longText));
+        assertInstanceOf(ByteArrayBinaryTag.class, msg.toNbt().get("message"));
+        byte[] msgBytes = msg.serialize();
+        IAttachment<?, ?> decodedMsg = IAttachment.deserialize(
+                AttachmentType.MESSAGE, msg.getId(), "LongMsg", false, msgBytes, icon, now, null,
+                ItemCodec.BUKKIT, extensions);
+        assertInstanceOf(MessageAttachment.class, decodedMsg);
+        assertEquals(longText, net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText()
+                .serialize(((MessageAttachment) decodedMsg).content().value()));
+
+        CommandAttachment cmd = new CommandAttachment(
+                UUID.randomUUID(), "LongCmd", false, icon, now, null, "say " + longText);
+        assertInstanceOf(ByteArrayBinaryTag.class, cmd.toNbt().get("command"));
+        byte[] cmdBytes = cmd.serialize();
+        IAttachment<?, ?> decodedCmd = IAttachment.deserialize(
+                AttachmentType.COMMAND, cmd.getId(), "LongCmd", false, cmdBytes, icon, now, null,
+                ItemCodec.BUKKIT, extensions);
+        assertInstanceOf(CommandAttachment.class, decodedCmd);
+        assertEquals("say " + longText, ((CommandAttachment) decodedCmd).content().value());
+    }
+
+    @Test
+    void legacy8ByteCurrencyStartingWithGzipMagicDecodesAsDouble() {
+        ModuleExtensions extensions = new ModuleExtensions();
+        BuiltinAttachmentsModule.registerDefaultHandlers(extensions);
+
+        byte[] trickyLegacyDouble = new byte[] { 0x1F, (byte) 0x8B, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
+        double expected = java.nio.ByteBuffer.wrap(trickyLegacyDouble).getDouble();
+        assertTrue(AttachmentNbt.looksLikeGzip(trickyLegacyDouble));
+        assertTrue(Double.isFinite(expected) && expected > 0.0);
+
+        assertEquals(0, java.math.BigDecimal.valueOf(expected)
+                .compareTo(CurrencyAttachment.decodePayload(trickyLegacyDouble).amount()));
+
+        ItemStack icon = Mockito.mock(ItemStack.class);
+        LocalDateTime now = LocalDateTime.now();
+        IAttachment<?, ?> decoded = IAttachment.deserialize(
+                AttachmentType.CURRENCY, UUID.randomUUID(), "OldGold", false, trickyLegacyDouble,
+                icon, now, null, ItemCodec.BUKKIT, extensions);
+        assertInstanceOf(CurrencyAttachment.class, decoded);
+        assertEquals(0, java.math.BigDecimal.valueOf(expected)
+                .compareTo(((CurrencyAttachment) decoded).content().amount()));
+    }
+
+    @Test
+    void legacyOversizedGzipItemPayloadFallsBackToItemCodec() throws Exception {
+        ModuleExtensions extensions = new ModuleExtensions();
+        BuiltinAttachmentsModule.registerDefaultHandlers(extensions);
+
+        // Build a valid GZIP NBT compound larger than AttachmentNbt.MAX_UNCOMPRESSED_BYTES (256 KiB)
+        byte[] largeData = new byte[300_000];
+        java.util.Arrays.fill(largeData, (byte) 42);
+        CompoundBinaryTag largeTag = CompoundBinaryTag.builder()
+                .putByteArray("legacy_shulker_data", largeData)
+                .build();
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        BinaryTagIO.writer().write(largeTag, out, BinaryTagIO.Compression.GZIP);
+        byte[] oversizedLegacyGzip = out.toByteArray();
+
+        assertTrue(AttachmentNbt.looksLikeGzip(oversizedLegacyGzip));
+        assertThrows(IllegalArgumentException.class, () -> AttachmentNbt.fromGzipBytes(oversizedLegacyGzip));
+
+        ItemStack icon = Mockito.mock(ItemStack.class);
+        ItemStack expectedItem = Mockito.mock(ItemStack.class);
+        java.util.concurrent.atomic.AtomicBoolean codecCalled = new java.util.concurrent.atomic.AtomicBoolean(false);
+        ItemCodec stubCodec = new ItemCodec() {
+            @Override
+            public byte[] serialize(ItemStack item) {
+                return oversizedLegacyGzip;
+            }
+
+            @Override
+            public ItemStack deserialize(byte[] data) {
+                assertArrayEquals(oversizedLegacyGzip, data);
+                codecCalled.set(true);
+                return expectedItem;
+            }
+
+            @Override
+            public byte[] fallbackPreviewBytes() {
+                return new byte[0];
+            }
+        };
+
+        LocalDateTime now = LocalDateTime.now();
+        IAttachment<?, ?> decoded = IAttachment.deserialize(
+                AttachmentType.ITEM, UUID.randomUUID(), "BigShulker", false, oversizedLegacyGzip,
+                icon, now, null, stubCodec, extensions);
+        assertInstanceOf(ItemAttachment.class, decoded);
+        assertTrue(codecCalled.get());
+    }
+
+    @Test
+    void fromApiResolvesUnknownAttachmentThroughRegisteredHandler() {
+        ModuleExtensions extensions = new ModuleExtensions();
+        BuiltinAttachmentsModule.registerDefaultHandlers(extensions);
+
+        ItemStack icon = Mockito.mock(ItemStack.class);
+        when(icon.clone()).thenReturn(icon);
+        CompoundBinaryTag payload = CompoundBinaryTag.builder()
+                .putString("message", "Hello from NBT")
+                .build();
+        UnknownAttachment nbtBuilt = UnknownAttachment.fromNbt(
+                UUID.randomUUID(), "NbtMsg", AttachmentType.MESSAGE, false, payload, icon, null, Duration.ofDays(3));
+        assertFalse(nbtBuilt.canClaim());
+
+        IAttachment<?, ?> converted = IAttachment.fromApi(nbtBuilt, extensions);
+        assertInstanceOf(MessageAttachment.class, converted);
+        assertTrue(converted.canClaim());
+        assertEquals("Hello from NBT", net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText()
+                .serialize(((MessageAttachment) converted).content().value()));
     }
 }

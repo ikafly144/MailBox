@@ -187,17 +187,18 @@ public class CurrencyAttachment extends BaseAttachment<CurrencyAttachment, Curre
      * and legacy 8-byte IEEE-754 {@code double} payloads.
      */
     public static CurrencyContent decodePayload(byte[] data) {
+        // Exact 8-byte payloads are always legacy IEEE-754 double values (v1 requires at least 9 bytes
+        // and valid GZIP requires at least 18 bytes). Handle this before GZIP/V1_MAGIC checks because
+        // finite doubles can begin with 0x1F 0x8B or 'M','B','C',1.
+        if (data.length == LEGACY_BINARY_LENGTH) {
+            return new CurrencyContent(ByteBuffer.wrap(data).getDouble(), null);
+        }
         if (AttachmentNbt.looksLikeGzip(data)) {
             CompoundBinaryTag tag = AttachmentNbt.fromGzipBytes(data);
             BigDecimal amount = new BigDecimal(tag.getString("amount"));
             String rawCurrency = tag.getString("currency");
             CurrencyId currency = rawCurrency.isEmpty() ? null : CurrencyId.parse(rawCurrency);
             return new CurrencyContent(amount, currency);
-        }
-        // Exact 8-byte payloads are always legacy IEEE-754 double values (v1 requires at least 9 bytes).
-        // Handle this before checking V1_MAGIC because some finite doubles start with 'M','B','C',1.
-        if (data.length == LEGACY_BINARY_LENGTH) {
-            return new CurrencyContent(ByteBuffer.wrap(data).getDouble(), null);
         }
         if (data.length >= V1_MAGIC.length + 5
                 && data[0] == V1_MAGIC[0]
@@ -280,7 +281,7 @@ public class CurrencyAttachment extends BaseAttachment<CurrencyAttachment, Curre
             ItemStack previewItem,
             @Nullable LocalDateTime receivedTime,
             @Nullable Duration expireDuration) {
-        if (AttachmentNbt.looksLikeGzip(data)) {
+        if (data.length != LEGACY_BINARY_LENGTH && AttachmentNbt.looksLikeGzip(data)) {
             return deserializeNbt(id, ignoredName, received, AttachmentNbt.fromGzipBytes(data),
                     previewItem, receivedTime, expireDuration);
         }

@@ -1,5 +1,7 @@
 package net.sabafly.mailBox.mail.attachments;
 
+import net.kyori.adventure.nbt.BinaryTag;
+import net.kyori.adventure.nbt.ByteArrayBinaryTag;
 import net.kyori.adventure.nbt.CompoundBinaryTag;
 import net.kyori.adventure.text.Component;
 import net.sabafly.mailbox.api.attachment.AttachmentNbt;
@@ -64,11 +66,33 @@ public class MessageAttachment extends BaseAttachment<MessageAttachment, Message
         return true;
     }
 
+    private static final int MAX_NBT_MODIFIED_UTF8_BYTES = 65_535;
+
+    private static int modifiedUtf8Length(String value) {
+        int len = 0;
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c >= 0x0001 && c <= 0x007F) {
+                len += 1;
+            } else if (c <= 0x07FF) {
+                len += 2;
+            } else {
+                len += 3;
+            }
+        }
+        return len;
+    }
+
     @Override
     public CompoundBinaryTag toNbt() {
-        return CompoundBinaryTag.builder()
-                .putString("message", miniMessage().serialize(content().value()))
-                .build();
+        String serialized = miniMessage().serialize(content().value());
+        CompoundBinaryTag.Builder builder = CompoundBinaryTag.builder();
+        if (modifiedUtf8Length(serialized) <= MAX_NBT_MODIFIED_UTF8_BYTES) {
+            builder.putString("message", serialized);
+        } else {
+            builder.putByteArray("message", serialized.getBytes(StandardCharsets.UTF_8));
+        }
+        return builder.build();
     }
 
     @Override
@@ -84,6 +108,10 @@ public class MessageAttachment extends BaseAttachment<MessageAttachment, Message
             ItemStack previewItem,
             @Nullable LocalDateTime receivedTime,
             @Nullable Duration expireDuration) {
+        BinaryTag tag = payload.get("message");
+        String serialized = tag instanceof ByteArrayBinaryTag bytes
+                ? new String(bytes.value(), StandardCharsets.UTF_8)
+                : payload.getString("message");
         return new MessageAttachment(
                 id,
                 name,
@@ -91,7 +119,7 @@ public class MessageAttachment extends BaseAttachment<MessageAttachment, Message
                 previewItem,
                 receivedTime,
                 expireDuration,
-                miniMessage().deserialize(payload.getString("message")));
+                miniMessage().deserialize(serialized));
     }
 
     public static MessageAttachment deserialize(

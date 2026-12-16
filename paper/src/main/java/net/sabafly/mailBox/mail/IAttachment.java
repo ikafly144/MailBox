@@ -1,5 +1,6 @@
 package net.sabafly.mailBox.mail;
 
+import net.kyori.adventure.nbt.CompoundBinaryTag;
 import net.kyori.adventure.text.Component;
 import net.sabafly.mailBox.MailBox;
 import net.sabafly.mailBox.database.ItemCodec;
@@ -163,16 +164,26 @@ public interface IAttachment<T extends IAttachment<T, C>, C extends AttachmentCo
                         uuid, name, type, received, data, previewItem, receivedTime, expireTime);
             }
             try {
-                if (AttachmentNbt.looksLikeGzip(data)) {
-                    return handler.get().deserializeNbt(
-                            uuid,
-                            name,
-                            received,
-                            AttachmentNbt.fromGzipBytes(data),
-                            previewItem,
-                            receivedTime,
-                            expireTime,
-                            codec);
+                if (AttachmentNbt.looksLikeGzip(data)
+                        && !(type.equals(AttachmentType.CURRENCY) && data.length == 8)) {
+                    CompoundBinaryTag nbt = null;
+                    try {
+                        nbt = AttachmentNbt.fromGzipBytes(data);
+                    } catch (IllegalArgumentException ignored) {
+                        // Fall back to legacy decoding (e.g., legacy GZIP ItemStack exceeding
+                        // AttachmentNbt.MAX_UNCOMPRESSED_BYTES).
+                    }
+                    if (nbt != null) {
+                        return handler.get().deserializeNbt(
+                                uuid,
+                                name,
+                                received,
+                                nbt,
+                                previewItem,
+                                receivedTime,
+                                expireTime,
+                                codec);
+                    }
                 }
                 return handler.get().deserializeLegacy(
                         uuid, name, received, data, previewItem, receivedTime, expireTime, codec);
@@ -200,24 +211,36 @@ public interface IAttachment<T extends IAttachment<T, C>, C extends AttachmentCo
     }
 
     static IAttachment<?, ?> fromApi(Attachment<?> attachment) {
-        return convertFromApi(attachment, false);
+        return convertFromApi(attachment, false, MailBox.tryExtensions().orElse(null));
+    }
+
+    static IAttachment<?, ?> fromApi(Attachment<?> attachment, @Nullable ModuleExtensions extensions) {
+        return convertFromApi(attachment, false, extensions);
     }
 
     static IAttachment<?, ?> templateFromApi(Attachment<?> attachment) {
-        return convertFromApi(attachment, true);
+        return convertFromApi(attachment, true, MailBox.tryExtensions().orElse(null));
     }
 
-    private static IAttachment<?, ?> convertFromApi(Attachment<?> attachment, boolean template) {
-        if (attachment instanceof IAttachment<?, ?> internal) {
+    static IAttachment<?, ?> templateFromApi(Attachment<?> attachment, @Nullable ModuleExtensions extensions) {
+        return convertFromApi(attachment, true, extensions);
+    }
+
+    private static IAttachment<?, ?> convertFromApi(
+            Attachment<?> attachment, boolean template, @Nullable ModuleExtensions extensions) {
+        if (attachment instanceof IAttachment<?, ?> internal && !(internal instanceof UnknownAttachment)) {
             return template ? internal.createTemplateCopy() : internal.create();
         }
-        Optional<AttachmentHandler> handler = MailBox.tryExtensions()
+        Optional<AttachmentHandler> handler = Optional.ofNullable(extensions)
                 .flatMap(ext -> ext.attachmentHandler(attachment.type()));
         if (handler.isPresent()) {
             IAttachment<?, ?> converted = handler.get().fromApi(attachment, template);
             if (converted != null) {
                 return converted;
             }
+        }
+        if (attachment instanceof UnknownAttachment unknown) {
+            return template ? unknown.createTemplateCopy() : unknown.create();
         }
         ItemStack iconStack = PaperMailItems.toItemStack(attachment.icon());
         LocalDateTime receivedTime = template ? null : LocalDateTime.now();

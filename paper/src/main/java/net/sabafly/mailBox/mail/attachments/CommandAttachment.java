@@ -1,5 +1,7 @@
 package net.sabafly.mailBox.mail.attachments;
 
+import net.kyori.adventure.nbt.BinaryTag;
+import net.kyori.adventure.nbt.ByteArrayBinaryTag;
 import net.kyori.adventure.nbt.CompoundBinaryTag;
 import net.kyori.adventure.text.Component;
 import net.sabafly.mailbox.api.attachment.AttachmentNbt;
@@ -72,11 +74,33 @@ public class CommandAttachment extends BaseAttachment<CommandAttachment, Command
         return true;
     }
 
+    private static final int MAX_NBT_MODIFIED_UTF8_BYTES = 65_535;
+
+    private static int modifiedUtf8Length(String value) {
+        int len = 0;
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c >= 0x0001 && c <= 0x007F) {
+                len += 1;
+            } else if (c <= 0x07FF) {
+                len += 2;
+            } else {
+                len += 3;
+            }
+        }
+        return len;
+    }
+
     @Override
     public CompoundBinaryTag toNbt() {
-        return CompoundBinaryTag.builder()
-                .putString("command", content().value())
-                .build();
+        String cmd = content().value();
+        CompoundBinaryTag.Builder builder = CompoundBinaryTag.builder();
+        if (modifiedUtf8Length(cmd) <= MAX_NBT_MODIFIED_UTF8_BYTES) {
+            builder.putString("command", cmd);
+        } else {
+            builder.putByteArray("command", cmd.getBytes(StandardCharsets.UTF_8));
+        }
+        return builder.build();
     }
 
     @Override
@@ -92,8 +116,11 @@ public class CommandAttachment extends BaseAttachment<CommandAttachment, Command
             ItemStack previewItem,
             @Nullable LocalDateTime receivedTime,
             @Nullable Duration expireDuration) {
-        return new CommandAttachment(id, name, received, previewItem, receivedTime, expireDuration,
-                payload.getString("command"));
+        BinaryTag tag = payload.get("command");
+        String cmd = tag instanceof ByteArrayBinaryTag bytes
+                ? new String(bytes.value(), StandardCharsets.UTF_8)
+                : payload.getString("command");
+        return new CommandAttachment(id, name, received, previewItem, receivedTime, expireDuration, cmd);
     }
 
     public static CommandAttachment deserialize(

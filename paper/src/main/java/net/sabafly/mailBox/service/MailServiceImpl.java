@@ -36,6 +36,7 @@ import net.sabafly.mailBox.mail.PlayerMailUser;
 import net.sabafly.mailBox.mail.SystemMailUser;
 import net.sabafly.mailBox.mail.attachments.ItemAttachment;
 import net.sabafly.mailBox.mail.attachments.CurrencyAttachment;
+import net.sabafly.mailBox.mail.attachments.UnknownAttachment;
 import net.sabafly.mailBox.module.extension.CurrencyPermissions;
 import net.sabafly.mailBox.module.extension.ResolvedCurrency;
 import net.sabafly.mailBox.utils.EconomyUtils;
@@ -963,6 +964,12 @@ public class MailServiceImpl implements MailService {
           if (mail.codExpiresTime() != null &&
               !mail.codExpiresTime().isAfter(now)) {
             throw MailException.codStateInvalid("COD mail has expired");
+          }
+          boolean hasUnsupportedAttachment = mail.attachments().stream()
+              .anyMatch(attachment -> attachment instanceof UnknownAttachment);
+          if (hasUnsupportedAttachment) {
+            throw MailException.codStateInvalid(
+                "COD mail contains unsupported attachments that cannot be claimed");
           }
           double price = mail.codPrice();
           if (!Double.isFinite(price) || price <= 0.0) {

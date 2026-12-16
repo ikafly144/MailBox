@@ -82,6 +82,13 @@ public final class BuiltinAttachmentsModule implements MailBoxModule {
         );
     }
 
+    private static ItemStack extractPreview(Attachment<?> attachment) {
+        if (attachment instanceof IAttachment<?, ?> internal) {
+            return internal.getPreviewItem().clone();
+        }
+        return PaperMailItems.toItemStack(attachment.icon());
+    }
+
     private static final class ItemHandler implements AttachmentHandler {
         @Override
         public AttachmentType type() {
@@ -109,7 +116,7 @@ public final class BuiltinAttachmentsModule implements MailBoxModule {
         @Override
         public @Nullable IAttachment<?, ?> fromApi(Attachment<?> attachment, boolean template) {
             if (attachment.content() instanceof NbtAttachmentContent nbt) {
-                ItemStack preview = PaperMailItems.toItemStack(attachment.icon());
+                ItemStack preview = extractPreview(attachment);
                 return ItemAttachment.deserializeNbt(
                         UUID.randomUUID(),
                         attachment.name(),
@@ -151,7 +158,7 @@ public final class BuiltinAttachmentsModule implements MailBoxModule {
         @Override
         public @Nullable IAttachment<?, ?> fromApi(Attachment<?> attachment, boolean template) {
             if (attachment.content() instanceof NbtAttachmentContent nbt) {
-                ItemStack preview = PaperMailItems.toItemStack(attachment.icon());
+                ItemStack preview = extractPreview(attachment);
                 return CurrencyAttachment.deserializeNbt(
                         UUID.randomUUID(),
                         attachment.name(),
@@ -192,7 +199,7 @@ public final class BuiltinAttachmentsModule implements MailBoxModule {
         @Override
         public @Nullable IAttachment<?, ?> fromApi(Attachment<?> attachment, boolean template) {
             if (attachment.content() instanceof NbtAttachmentContent nbt) {
-                ItemStack preview = PaperMailItems.toItemStack(attachment.icon());
+                ItemStack preview = extractPreview(attachment);
                 return CommandAttachment.deserializeNbt(
                         UUID.randomUUID(),
                         attachment.name(),
@@ -233,7 +240,7 @@ public final class BuiltinAttachmentsModule implements MailBoxModule {
         @Override
         public @Nullable IAttachment<?, ?> fromApi(Attachment<?> attachment, boolean template) {
             if (attachment.content() instanceof NbtAttachmentContent nbt) {
-                ItemStack preview = PaperMailItems.toItemStack(attachment.icon());
+                ItemStack preview = extractPreview(attachment);
                 return MessageAttachment.deserializeNbt(
                         UUID.randomUUID(),
                         attachment.name(),

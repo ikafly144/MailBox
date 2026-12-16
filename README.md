@@ -64,6 +64,9 @@ When upgrading from v1 configurations, `notification.mode` is migrated per chann
 
 To restore chat notifications after migrating from a `TOAST`-only configuration, set `notification.channels.chat.enabled: true` in `config.yml` and run `/mail reload`.
 
+> [!WARNING]
+> **Database compatibility (one-way migration):** v2 persists attachment types as namespaced keys (e.g. `mailbox:item`) and stores attachment payloads as GZIP-compressed NBT. Existing v1 database rows are read transparently, but newly written v2 rows cannot be read by v1. Back up your database before upgrading.
+
 ## APIs
 
 > [!CAUTION]

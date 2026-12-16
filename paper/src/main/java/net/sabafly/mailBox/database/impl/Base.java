@@ -2911,13 +2911,22 @@ public abstract class Base implements Database {
                 T result = work.execute(conn);
                 conn.commit();
                 return result;
-            } catch (SQLException e) {
+            } catch (Throwable t) {
                 try {
                     conn.rollback();
                 } catch (SQLException rollbackEx) {
-                    e.addSuppressed(rollbackEx);
+                    t.addSuppressed(rollbackEx);
                 }
-                throw e;
+                if (t instanceof SQLException sqlEx) {
+                    throw sqlEx;
+                }
+                if (t instanceof RuntimeException runtimeEx) {
+                    throw runtimeEx;
+                }
+                if (t instanceof Error err) {
+                    throw err;
+                }
+                throw new RuntimeException(t);
             } finally {
                 if (prevAutoCommit) {
                     try {

@@ -77,13 +77,13 @@ public interface Mail {
 
     /**
      * @return {@code true} if the mail allows claiming attachments and has at
-     *         least one attachment whose {@link MailAttachment#canClaim()} is {@code true}
+     *         least one unclaimed attachment whose {@link MailAttachment#canClaim()} is {@code true}
      */
     default boolean hasClaimableAttachments() {
         if (!canClaimAttachments()) {
             return false;
         }
-        return attachments().stream().anyMatch(MailAttachment::canClaim);
+        return attachments().stream().anyMatch(attachment -> !attachment.claimed() && attachment.canClaim());
     }
 
     /**

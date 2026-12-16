@@ -1,6 +1,7 @@
 package net.sabafly.mailBox.service;
 
 import net.kyori.adventure.key.Key;
+import net.kyori.adventure.nbt.CompoundBinaryTag;
 import net.kyori.adventure.util.TriState;
 import net.sabafly.mailBox.configuration.Config;
 import net.sabafly.mailBox.configuration.Messages;
@@ -12,6 +13,7 @@ import net.sabafly.mailBox.mail.PlayerMailUser;
 import net.sabafly.mailBox.mail.SystemMailUser;
 import net.sabafly.mailBox.mail.attachments.CommandAttachment;
 import net.sabafly.mailBox.mail.attachments.ItemAttachment;
+import net.sabafly.mailBox.mail.attachments.UnknownAttachment;
 import net.sabafly.mailBox.mail.attachments.CurrencyAttachment;
 import net.sabafly.mailBox.module.extension.EconomyProvider;
 import net.sabafly.mailBox.module.extension.ResolvedCurrency;
@@ -22,6 +24,7 @@ import net.sabafly.mailbox.api.event.MailCodExpireEvent;
 import net.sabafly.mailbox.api.event.MailCodPayEvent;
 import net.sabafly.mailbox.api.event.MailCodRejectEvent;
 import net.sabafly.mailbox.api.event.MailSendEvent;
+import net.sabafly.mailbox.api.attachment.AttachmentType;
 import net.sabafly.mailbox.api.exception.MailException;
 import net.sabafly.mailbox.api.model.CodStatus;
 import net.sabafly.mailbox.api.model.Mail;
@@ -765,6 +768,39 @@ class MailServiceCodTest {
 
         Mail sent = service.sendFromPlayer(sellerPlayer, buyerUser, "Allowed", "body", List.of(allowedAttachment)).join();
         assertEquals(1, sent.attachments().size());
+    }
+
+    @Test
+    void payCodRejectsMailContainingUnknownAttachmentWithoutCharging() {
+        UnknownAttachment unsupported = UnknownAttachment.fromNbt(
+                UUID.randomUUID(),
+                "Voucher",
+                AttachmentType.of("thirdparty", "voucher"),
+                false,
+                CompoundBinaryTag.builder().putString("code", "ABC").build(),
+                dummyIcon,
+                LocalDateTime.now(),
+                Duration.ofDays(7));
+        MailImpl pendingCod = new MailImpl(
+                UUID.randomUUID(),
+                sellerUser,
+                buyerUser,
+                "Unsupported COD",
+                "body",
+                List.of(unsupported),
+                false,
+                LocalDateTime.now(),
+                150.0,
+                CodStatus.PENDING,
+                LocalDateTime.now().plusDays(1),
+                null);
+        database.createMail(pendingCod);
+
+        double buyerBalanceBefore = balances.get(buyerPlayer.getUniqueId());
+        assertThrowsMailException(MailException.ErrorCode.COD_STATE_INVALID,
+                () -> mailService.payCod(buyerPlayer, pendingCod.id()).join());
+        assertEquals(buyerBalanceBefore, balances.get(buyerPlayer.getUniqueId()));
+        assertEquals(CodStatus.PENDING, database.getMail(pendingCod.id()).orElseThrow().codStatus());
     }
 
     private static final class TestH2 extends H2 {
