@@ -451,4 +451,226 @@ class DataStoreModularizationTest {
         pool.applyTo(hikari);
         assertEquals(30_000L, hikari.getMaxLifetime());
     }
+
+    @Test
+    void activeStorageModuleCannotBeDisabledWhileInactiveStorageModuleCan(@TempDir Path tempDir) {
+        MailBoxAPI api = mock(MailBoxAPI.class);
+        Path modulesConfig = tempDir.resolve("modules.yml");
+        ModuleManagerImpl manager = new ModuleManagerImpl(
+                tempDir.resolve("modules"),
+                modulesConfig,
+                "paper",
+                () -> api,
+                new EventBusImpl(),
+                getClass().getClassLoader());
+
+        DataStore dummyStore = mock(DataStore.class);
+        ModuleDescriptor activeDesc = ModuleDescriptor.builder("active-storage", "Active Storage", "1.0.0")
+                .storageProvider(true)
+                .build();
+        ModuleDescriptor inactiveDesc = ModuleDescriptor.builder("inactive-storage", "Inactive Storage", "1.0.0")
+                .storageProvider(true)
+                .build();
+
+        manager.registerBuiltin(activeDesc, new MailBoxModule() {
+            @Override
+            public void onBootstrap(ModuleContext<ModulePhase.Bootstrap> context) {
+                context.phase().registerDataStoreProvider(new DataStoreProvider() {
+                    @Override
+                    public String id() {
+                        return "active-db";
+                    }
+
+                    @Override
+                    public DataStore create() {
+                        return dummyStore;
+                    }
+                });
+            }
+        });
+        manager.registerBuiltin(inactiveDesc, new MailBoxModule() {
+            @Override
+            public void onBootstrap(ModuleContext<ModulePhase.Bootstrap> context) {
+                context.phase().registerDataStoreProvider(new DataStoreProvider() {
+                    @Override
+                    public String id() {
+                        return "inactive-db";
+                    }
+
+                    @Override
+                    public DataStore create() {
+                        return dummyStore;
+                    }
+                });
+            }
+        });
+
+        manager.loadAndEnableStorageModules();
+        manager.setActiveDataStoreProvider("active-db");
+
+        // Active storage module cannot be disabled and modules.yml must not be written
+        assertThrows(IllegalStateException.class, () -> manager.disable("active-storage"));
+        assertTrue(manager.isEnabled("active-storage"));
+        assertTrue(manager.findDataStoreProvider("active-db").isPresent());
+        assertFalse(Files.exists(modulesConfig));
+
+        // Non-active storage module can still be disabled cleanly
+        assertTrue(manager.disable("inactive-storage"));
+        assertFalse(manager.isEnabled("inactive-storage"));
+        assertTrue(manager.findDataStoreProvider("inactive-db").isEmpty());
+    }
+
+    @Test
+    void reservedBuiltinIdsBlockExternalRegistrationUntilStage2(@TempDir Path tempDir) {
+        MailBoxAPI api = mock(MailBoxAPI.class);
+        ModuleManagerImpl manager = new ModuleManagerImpl(
+                tempDir.resolve("modules"),
+                tempDir.resolve("modules.yml"),
+                "paper",
+                () -> api,
+                new EventBusImpl(),
+                getClass().getClassLoader());
+
+        manager.reserveBuiltinIds(List.of("builtin-attachments"));
+        manager.loadAndEnableStorageModules();
+
+        ModuleDescriptor spoofed = ModuleDescriptor.builder("builtin-attachments", "Spoofed", "1.0.0").build();
+        assertThrows(IllegalArgumentException.class, () -> manager.register(spoofed, new MailBoxModule() {}));
+
+        // Stage 2 built-in registration succeeds and enables cleanly
+        ModuleDescriptor realBuiltin = ModuleDescriptor.builder("builtin-attachments", "Real", "1.0.0").build();
+        manager.registerBuiltin(realBuiltin, new MailBoxModule() {});
+        manager.loadAndEnableRemainingModules();
+        assertEquals(ModuleState.ENABLED, manager.find("builtin-attachments").orElseThrow().state());
+    }
+
+    @Test
+    void unreadableCoreConfigFailsLegacyStorageMigrationWithoutWritingDefaultConfig(@TempDir Path tempDir)
+            throws Exception {
+        Path h2Dir = tempDir.resolve("broken-core-h2");
+        Files.createDirectories(h2Dir);
+        Files.writeString(h2Dir.resolve("config.yml"), "database: [unclosed", StandardCharsets.UTF_8);
+        ConfigLoader h2Loader = new ConfigLoader(h2Dir);
+        Path h2ModuleCfg = h2Dir.resolve("modules/h2-datastore/config.yml");
+        assertThrows(IllegalStateException.class, () -> H2DataStoreConfig.loadOrMigrate(h2ModuleCfg, h2Loader));
+        assertFalse(Files.exists(h2ModuleCfg), "Must not persist default H2 config when core config is unreadable");
+
+        Path mysqlDir = tempDir.resolve("broken-core-mysql");
+        Files.createDirectories(mysqlDir);
+        Files.writeString(mysqlDir.resolve("config.yml"), "database: [unclosed", StandardCharsets.UTF_8);
+        ConfigLoader mysqlLoader = new ConfigLoader(mysqlDir);
+        Path mysqlModuleCfg = mysqlDir.resolve("modules/mysql-datastore/config.yml");
+        assertThrows(IllegalStateException.class, () -> MySqlDataStoreConfig.loadOrMigrate(mysqlModuleCfg, mysqlLoader));
+        assertFalse(Files.exists(mysqlModuleCfg), "Must not persist default MySQL config when core config is unreadable");
+    }
+
+    @Test
+    void stage1DefersRuntimeModulesGuardsReentrancyRevokesBootstrapScopeAndBlocksRegistrationDuringShutdown(
+            @TempDir Path tempDir) {
+        List<String> events = new ArrayList<>();
+        MailBoxAPI api = mock(MailBoxAPI.class);
+        boolean[] apiReady = { false };
+        ModuleManagerImpl manager = new ModuleManagerImpl(
+                tempDir.resolve("modules"),
+                tempDir.resolve("modules.yml"),
+                "paper",
+                () -> {
+                    if (!apiReady[0]) {
+                        throw new NullPointerException("MailBoxAPI is not initialized");
+                    }
+                    return api;
+                },
+                new EventBusImpl(),
+                getClass().getClassLoader());
+
+        ModulePhase.Bootstrap[] leakedBootstrap = { null };
+        boolean[] reentrantEnableRejected = { false };
+        boolean[] stage1EnableRejected = { false };
+        boolean[] shutdownRegisterRejected = { false };
+
+        ModuleDescriptor storageDesc = ModuleDescriptor.builder("boot-storage", "Boot Storage", "1.0.0")
+                .storageProvider(true)
+                .build();
+        ModuleDescriptor dynamicRegularDesc = ModuleDescriptor.builder("dynamic-regular", "Dynamic Regular", "1.0.0")
+                .build();
+
+        manager.registerBuiltin(storageDesc, new MailBoxModule() {
+            @Override
+            public void onBootstrap(ModuleContext<ModulePhase.Bootstrap> context) {
+                leakedBootstrap[0] = context.phase();
+                // Re-entrant enable of the same module must be rejected
+                try {
+                    context.modules().enable("boot-storage");
+                } catch (IllegalStateException expected) {
+                    reentrantEnableRejected[0] = true;
+                }
+                // Registering a non-storage module during Stage 1 must defer onLoad until Stage 2
+                context.modules().register(dynamicRegularDesc, new MailBoxModule() {
+                    @Override
+                    public void onLoad(ModuleContext<ModulePhase.Runtime> runtimeCtx) {
+                        assertNotNull(runtimeCtx.phase().api());
+                        events.add("load:dynamic-regular");
+                    }
+
+                    @Override
+                    public void onEnable(ModuleContext<ModulePhase.Runtime> runtimeCtx) {
+                        events.add("enable:dynamic-regular");
+                    }
+
+                    @Override
+                    public void onDisable() {
+                        events.add("disable:dynamic-regular");
+                        try {
+                            manager.register(
+                                    ModuleDescriptor.builder("late-mod", "Late", "1.0.0").build(),
+                                    new MailBoxModule() {});
+                        } catch (IllegalStateException expected) {
+                            shutdownRegisterRejected[0] = true;
+                        }
+                    }
+                });
+                // Manual enable of a non-storage module during Stage 1 must be rejected
+                try {
+                    context.modules().enable("dynamic-regular");
+                } catch (IllegalStateException expected) {
+                    stage1EnableRejected[0] = true;
+                }
+            }
+        });
+
+        // Stage 1
+        manager.loadAndEnableStorageModules();
+        assertTrue(reentrantEnableRejected[0]);
+        assertTrue(stage1EnableRejected[0]);
+        assertEquals(ModuleState.DISCOVERED, manager.find("dynamic-regular").orElseThrow().state());
+        assertTrue(events.isEmpty());
+
+        // Saved ModulePhase.Bootstrap must be revoked after onBootstrap finishes
+        DataStore dummyStore = mock(DataStore.class);
+        assertThrows(IllegalStateException.class, () -> leakedBootstrap[0].registerDataStoreProvider(
+                new DataStoreProvider() {
+                    @Override
+                    public String id() {
+                        return "leaked-provider";
+                    }
+
+                    @Override
+                    public DataStore create() {
+                        return dummyStore;
+                    }
+                }));
+        assertTrue(manager.findDataStoreProvider("leaked-provider").isEmpty());
+
+        // Stage 2: API is now ready; deferred dynamic-regular loads and enables cleanly
+        apiReady[0] = true;
+        manager.loadAndEnableRemainingModules();
+        assertEquals(List.of("load:dynamic-regular", "enable:dynamic-regular"), events);
+        assertEquals(ModuleState.ENABLED, manager.find("dynamic-regular").orElseThrow().state());
+
+        // Stage 1 shutdown rejects registration during onDisable()
+        manager.shutdownNonStorageModules();
+        assertTrue(shutdownRegisterRejected[0]);
+        assertTrue(manager.find("late-mod").isEmpty());
+        manager.shutdown();
+    }
 }

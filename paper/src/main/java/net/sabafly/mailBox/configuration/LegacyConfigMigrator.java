@@ -29,5 +29,28 @@ public interface LegacyConfigMigrator {
      *                 target file) has succeeded
      * @return {@code true} if the legacy section existed and was migrated
      */
+    /**
+     * Outcome of attempting to migrate a legacy section from core {@code config.yml}.
+     */
+    enum MigrationResult {
+        /** Legacy section existed, callback succeeded, and core config was updated. */
+        MIGRATED,
+        /** Core config or target section was absent, or callback declined the section. */
+        NOT_FOUND,
+        /** Reading, parsing, or persisting core {@code config.yml} failed. */
+        FAILED
+    }
+
     boolean migrateSection(List<String> path, Predicate<CommentedConfigurationNode> migrator);
+
+    /**
+     * Variant of {@link #migrateSection(List, Predicate)} that distinguishes
+     * between an absent/declined section ({@link MigrationResult#NOT_FOUND})
+     * and an I/O or parse failure while reading core {@code config.yml}
+     * ({@link MigrationResult#FAILED}).
+     */
+    default MigrationResult migrateSectionWithResult(
+            List<String> path, Predicate<CommentedConfigurationNode> migrator) {
+        return migrateSection(path, migrator) ? MigrationResult.MIGRATED : MigrationResult.NOT_FOUND;
+    }
 }

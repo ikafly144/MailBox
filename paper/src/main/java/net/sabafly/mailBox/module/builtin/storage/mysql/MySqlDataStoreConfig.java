@@ -52,19 +52,24 @@ public class MySqlDataStoreConfig {
             Path migratedMarker = configFile.resolveSibling(".mysql_migrated");
             if (!Files.exists(configFile)) {
                 MySqlDataStoreConfig initial = new MySqlDataStoreConfig();
-                boolean migrated = migrator.migrateSection(LEGACY_DATABASE_PATH, legacyNode -> {
-                    String type = legacyNode.node("type").getString("H2");
-                    if (!"mysql".equals(ConfigLoader.normalizeLegacyDatabaseType(type))) {
-                        return false;
-                    }
-                    applyLegacyNode(initial, legacyNode);
-                    if (!save(loader, initial)) {
-                        return false;
-                    }
-                    writeMarker(migratedMarker);
-                    return true;
-                });
-                if (migrated) {
+                LegacyConfigMigrator.MigrationResult result = migrator.migrateSectionWithResult(
+                        LEGACY_DATABASE_PATH, legacyNode -> {
+                            String type = legacyNode.node("type").getString("H2");
+                            if (!"mysql".equals(ConfigLoader.normalizeLegacyDatabaseType(type))) {
+                                return false;
+                            }
+                            applyLegacyNode(initial, legacyNode);
+                            if (!save(loader, initial)) {
+                                return false;
+                            }
+                            writeMarker(migratedMarker);
+                            return true;
+                        });
+                if (result == LegacyConfigMigrator.MigrationResult.FAILED) {
+                    throw new IllegalStateException(
+                            "Failed to read or migrate legacy database configuration from core config.yml");
+                }
+                if (result == LegacyConfigMigrator.MigrationResult.MIGRATED) {
                     deleteMarkerQuietly(migratedMarker);
                     LOGGER.info("Migrated legacy MySQL 'database' settings to {}", configFile.getFileName());
                 } else if (!Files.exists(migratedMarker)) {

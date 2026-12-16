@@ -59,7 +59,10 @@ public final class ModuleManagerImpl implements ModuleManager {
     private final Map<String, ManagedModule> modules = new LinkedHashMap<>();
     private final List<String> enableOrder = new ArrayList<>();
     private final Map<String, RegisteredDataStoreProvider> dataStoreProviders = new LinkedHashMap<>();
+    private final Set<String> reservedBuiltinIds = new HashSet<>();
+    private @Nullable String activeDataStoreModuleId;
     private boolean jarsDiscovered;
+    private boolean deferRuntimeModules;
     private boolean shuttingDown;
 
     public ModuleManagerImpl(
@@ -77,6 +80,20 @@ public final class ModuleManagerImpl implements ModuleManager {
         this.parentClassLoader = Objects.requireNonNull(parentClassLoader, "parentClassLoader");
     }
 
+    /**
+     * Reserves built-in module IDs before Stage 1 JAR discovery so external JAR
+     * modules cannot claim IDs owned by built-in modules registered in Stage 2.
+     */
+    public void reserveBuiltinIds(Collection<String> ids) {
+        Objects.requireNonNull(ids, "ids");
+        synchronized (lock) {
+            for (String id : ids) {
+                Objects.requireNonNull(id, "id");
+                reservedBuiltinIds.add(id.trim().toLowerCase(Locale.ROOT));
+            }
+        }
+    }
+
     public void registerBuiltin(ModuleDescriptor descriptor, MailBoxModule module) {
         Objects.requireNonNull(descriptor, "descriptor");
         Objects.requireNonNull(module, "module");
@@ -84,6 +101,7 @@ public final class ModuleManagerImpl implements ModuleManager {
             if (modules.containsKey(descriptor.id())) {
                 throw new IllegalArgumentException("Duplicate module id: " + descriptor.id());
             }
+            reservedBuiltinIds.remove(descriptor.id());
             modules.put(descriptor.id(), new ManagedModule(descriptor, ModuleSource.BUILTIN, null, module));
         }
     }
@@ -103,6 +121,7 @@ public final class ModuleManagerImpl implements ModuleManager {
      */
     public void loadAndEnableStorageModules() {
         synchronized (lock) {
+            deferRuntimeModules = true;
             ensureJarsDiscovered();
             Set<String> storageIds = collectStorageModuleIds();
             if (storageIds.isEmpty()) {
@@ -119,6 +138,7 @@ public final class ModuleManagerImpl implements ModuleManager {
      */
     public void loadAndEnableRemainingModules() {
         synchronized (lock) {
+            deferRuntimeModules = false;
             ensureJarsDiscovered();
             List<ManagedModule> ordered = resolveDependencyOrder(modules.keySet(), false);
             Set<String> remaining = new LinkedHashSet<>();
@@ -149,6 +169,19 @@ public final class ModuleManagerImpl implements ModuleManager {
             return dataStoreProviders.values().stream()
                     .map(RegisteredDataStoreProvider::provider)
                     .toList();
+        }
+    }
+
+    /**
+     * Marks the module owning {@code providerId} as the active datastore
+     * provider so it cannot be disabled while MailBox is using it.
+     */
+    public void setActiveDataStoreProvider(String providerId) {
+        Objects.requireNonNull(providerId, "providerId");
+        String normalized = providerId.trim().toLowerCase(Locale.ROOT);
+        synchronized (lock) {
+            RegisteredDataStoreProvider registered = dataStoreProviders.get(normalized);
+            this.activeDataStoreModuleId = registered != null ? registered.moduleId() : null;
         }
     }
 
@@ -290,8 +323,8 @@ public final class ModuleManagerImpl implements ModuleManager {
             if (shuttingDown) {
                 throw new IllegalStateException("Cannot register module while ModuleManager is shutting down");
             }
-            if (modules.containsKey(descriptor.id())) {
-                throw new IllegalArgumentException("Module already registered: " + descriptor.id());
+            if (modules.containsKey(descriptor.id()) || reservedBuiltinIds.contains(descriptor.id())) {
+                throw new IllegalArgumentException("Module already registered or reserved: " + descriptor.id());
             }
             ManagedModule managed = new ManagedModule(descriptor, ModuleSource.API, null, module);
             modules.put(descriptor.id(), managed);
@@ -311,6 +344,14 @@ public final class ModuleManagerImpl implements ModuleManager {
                 throw new IllegalStateException("Cannot enable module while ModuleManager is shutting down");
             }
             ManagedModule managed = requireModule(id);
+            if (managed.transitioning) {
+                throw new IllegalStateException("Module '" + managed.descriptor.id()
+                        + "' is already transitioning");
+            }
+            if (!managed.descriptor.storageProvider() && deferRuntimeModules) {
+                throw new IllegalStateException("Cannot enable non-storage module '"
+                        + managed.descriptor.id() + "' before Stage 2 runtime initialization");
+            }
             if (managed.state == ModuleState.ENABLED && !managed.disabling) {
                 if (configStore.isDisabled(managed.descriptor.id()) || configStore.isDirty()) {
                     configStore.setDisabled(managed.descriptor.id(), false);
@@ -358,6 +399,10 @@ public final class ModuleManagerImpl implements ModuleManager {
         Objects.requireNonNull(id, "id");
         synchronized (lock) {
             ManagedModule managed = requireModule(id);
+            if (activeDataStoreModuleId != null && activeDataStoreModuleId.equals(managed.descriptor.id())) {
+                throw new IllegalStateException("Cannot disable storage module '" + managed.descriptor.id()
+                        + "' because it provides the active DataStore");
+            }
             List<String> enabledDependents = findEnabledDependents(managed.descriptor.id());
             if (!enabledDependents.isEmpty()) {
                 throw new IllegalStateException("Cannot disable module '" + managed.descriptor.id()
@@ -404,6 +449,7 @@ public final class ModuleManagerImpl implements ModuleManager {
      */
     public void shutdownNonStorageModules() {
         synchronized (lock) {
+            shuttingDown = true;
             List<String> reverseSnapshot = new ArrayList<>(enableOrder);
             Collections.reverse(reverseSnapshot);
             for (String id : reverseSnapshot) {
@@ -421,6 +467,7 @@ public final class ModuleManagerImpl implements ModuleManager {
     public void shutdown() {
         synchronized (lock) {
             shuttingDown = true;
+            activeDataStoreModuleId = null;
             List<String> reverseSnapshot = new ArrayList<>(enableOrder);
             Collections.reverse(reverseSnapshot);
             for (String id : reverseSnapshot) {
@@ -438,6 +485,11 @@ public final class ModuleManagerImpl implements ModuleManager {
     }
 
     private void tryLoadAndEnableApiModule(ManagedModule managed) {
+        if (!managed.descriptor.storageProvider() && deferRuntimeModules) {
+            LOGGER.info("Module '{}' registered during Stage 1; deferring load until Stage 2",
+                    managed.descriptor.id());
+            return;
+        }
         if (managed.descriptor.storageProvider()) {
             String nonStorageDep = findNonStorageDependency(managed.descriptor);
             if (nonStorageDep != null) {
@@ -488,6 +540,7 @@ public final class ModuleManagerImpl implements ModuleManager {
                 if (candidate.source == ModuleSource.API
                         && candidate.state == ModuleState.DISCOVERED
                         && !candidate.loaded
+                        && (candidate.descriptor.storageProvider() || !deferRuntimeModules)
                         && findNotLoadedDependency(candidate.descriptor) == null) {
                     tryLoadAndEnableApiModule(candidate);
                     if (candidate.loaded) {
@@ -526,8 +579,8 @@ public final class ModuleManagerImpl implements ModuleManager {
                             descriptor.id(), jarPath.getFileName(), platform);
                     continue;
                 }
-                if (modules.containsKey(descriptor.id())) {
-                    LOGGER.warn("Skipping duplicate module '{}' from {}",
+                if (modules.containsKey(descriptor.id()) || reservedBuiltinIds.contains(descriptor.id())) {
+                    LOGGER.warn("Skipping duplicate or reserved built-in module '{}' from {}",
                             descriptor.id(), jarPath.getFileName());
                     continue;
                 }
@@ -845,8 +898,14 @@ public final class ModuleManagerImpl implements ModuleManager {
         if (managed.instance == null || !managed.loaded) {
             return false;
         }
+        if (managed.transitioning) {
+            throw new IllegalStateException("Storage module '" + managed.descriptor.id()
+                    + "' is already transitioning");
+        }
+        BootstrapScope bootstrapScope = new BootstrapScope();
+        managed.transitioning = true;
         try {
-            ModuleContext<ModulePhase.Bootstrap> bootstrapContext = createBootstrapContext(managed);
+            ModuleContext<ModulePhase.Bootstrap> bootstrapContext = createBootstrapContext(managed, bootstrapScope);
             managed.failureCause = null;
             managed.instance.onBootstrap(bootstrapContext);
             managed.state = ModuleState.ENABLED;
@@ -866,10 +925,20 @@ public final class ModuleManagerImpl implements ModuleManager {
                         t);
             }
             return false;
+        } finally {
+            synchronized (lock) {
+                bootstrapScope.active = false;
+            }
+            managed.transitioning = false;
         }
     }
 
     private void loadModule(ManagedModule managed) {
+        if (managed.transitioning) {
+            throw new IllegalStateException("Module '" + managed.descriptor.id()
+                    + "' is already transitioning");
+        }
+        managed.transitioning = true;
         try {
             instantiateModule(managed);
             managed.runtimeContext = createRuntimeContext(managed);
@@ -884,6 +953,8 @@ public final class ModuleManagerImpl implements ModuleManager {
             managed.fail(t);
             closeClassLoader(managed);
             LOGGER.error("Failed to load module '{}'", managed.descriptor.id(), t);
+        } finally {
+            managed.transitioning = false;
         }
     }
 
@@ -891,6 +962,11 @@ public final class ModuleManagerImpl implements ModuleManager {
         if (managed.instance == null || !managed.loaded) {
             return false;
         }
+        if (managed.transitioning) {
+            throw new IllegalStateException("Module '" + managed.descriptor.id()
+                    + "' is already transitioning");
+        }
+        managed.transitioning = true;
         try {
             if (managed.runtimeContext == null || managed.scopedEventBus == null || managed.scopedEventBus.isClosed()) {
                 managed.runtimeContext = createRuntimeContext(managed);
@@ -913,6 +989,8 @@ public final class ModuleManagerImpl implements ModuleManager {
                         t);
             }
             return false;
+        } finally {
+            managed.transitioning = false;
         }
     }
 
@@ -933,12 +1011,14 @@ public final class ModuleManagerImpl implements ModuleManager {
         }
     }
 
-    private ModuleContext<ModulePhase.Bootstrap> createBootstrapContext(ManagedModule managed) {
+    private ModuleContext<ModulePhase.Bootstrap> createBootstrapContext(
+            ManagedModule managed, BootstrapScope bootstrapScope) {
         ScopedEventBus scoped = new ScopedEventBus(rootEventBus);
         managed.scopedEventBus = scoped;
         Path dataDir = modulesDirectory.resolve(managed.descriptor.id());
         Logger moduleLogger = LoggerFactory.getLogger("MailBox/Module/" + managed.descriptor.id());
-        ModulePhase.Bootstrap phase = provider -> registerDataStoreProvider(managed.descriptor.id(), provider);
+        ModulePhase.Bootstrap phase = provider -> registerDataStoreProvider(
+                managed.descriptor.id(), bootstrapScope, provider);
         return new ModuleContextImpl<>(
                 managed.descriptor,
                 phase,
@@ -965,7 +1045,8 @@ public final class ModuleManagerImpl implements ModuleManager {
                 platform);
     }
 
-    private void registerDataStoreProvider(String moduleId, DataStoreProvider provider) {
+    private void registerDataStoreProvider(
+            String moduleId, BootstrapScope bootstrapScope, DataStoreProvider provider) {
         Objects.requireNonNull(provider, "provider");
         String rawId = Objects.requireNonNull(provider.id(), "provider.id()").trim();
         if (rawId.isEmpty()) {
@@ -973,6 +1054,11 @@ public final class ModuleManagerImpl implements ModuleManager {
         }
         String normalized = rawId.toLowerCase(Locale.ROOT);
         synchronized (lock) {
+            if (!bootstrapScope.active) {
+                throw new IllegalStateException(
+                        "Cannot register DataStoreProvider outside active onBootstrap callback for module '"
+                                + moduleId + "'");
+            }
             RegisteredDataStoreProvider existing = dataStoreProviders.get(normalized);
             if (existing != null && !existing.moduleId().equals(moduleId)) {
                 throw new IllegalArgumentException("DataStoreProvider '" + normalized
@@ -1083,6 +1169,7 @@ public final class ModuleManagerImpl implements ModuleManager {
         @Nullable ScopedEventBus scopedEventBus;
         @Nullable ModuleContext<ModulePhase.Runtime> runtimeContext;
         boolean loaded;
+        boolean transitioning;
         boolean disabling;
         ModuleState state = ModuleState.DISCOVERED;
         @Nullable Throwable failureCause;
@@ -1130,6 +1217,10 @@ public final class ModuleManagerImpl implements ModuleManager {
     }
 
     private record RegisteredDataStoreProvider(String moduleId, DataStoreProvider provider) {
+    }
+
+    private static final class BootstrapScope {
+        boolean active = true;
     }
 
     private static final class ModuleContextImpl<P extends ModulePhase> implements ModuleContext<P> {

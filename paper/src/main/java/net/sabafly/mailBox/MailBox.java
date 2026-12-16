@@ -106,6 +106,13 @@ public final class MailBox extends JavaPlugin {
                 eventBus,
                 getClass().getClassLoader());
 
+        // Reserve Stage 2 built-in IDs before Stage 1 JAR discovery so external JARs cannot claim them.
+        this.moduleManager.reserveBuiltinIds(List.of(
+                BuiltinAttachmentsModule.ID,
+                VaultModule.ID,
+                PlaceholderApiModule.ID,
+                PacketEventsModule.ID));
+
         // Stage 1: register and enable storage-provider modules so DataStoreProviders are available.
         registerBuiltinStorageModules(this.moduleManager);
         this.moduleManager.loadAndEnableStorageModules();
@@ -122,21 +129,23 @@ public final class MailBox extends JavaPlugin {
         }
 
         DataStore store = null;
+        boolean storeInitialized = false;
         try {
             store = providerOpt.get().create();
             StorageFutures.await(store.initialize());
             this.dataStore = store;
+            this.moduleManager.setActiveDataStoreProvider(providerId);
+            storeInitialized = true;
         } catch (Exception e) {
             logger().error("Failed to initialize DataStore provider '{}'. Disabling MailBox.", providerId, e);
-            if (store != null) {
-                try {
-                    StorageFutures.await(store.closeAsync());
-                } catch (Exception closeError) {
-                    logger().warn("Failed to close partially initialized DataStore '{}'", providerId, closeError);
-                }
-            }
+            closeStoreQuietly(store, providerId);
+            store = null;
             getServer().getPluginManager().disablePlugin(this);
             return;
+        } finally {
+            if (!storeInitialized && store != null) {
+                closeStoreQuietly(store, providerId);
+            }
         }
 
         this.statsCache = new PlayerMailStatsCache(this.dataStore, MailBox::config);
@@ -243,23 +252,38 @@ public final class MailBox extends JavaPlugin {
             asyncExecutor.shutdown();
             asyncExecutor = null;
         }
-        if (dataStore != null) {
-            try {
-                StorageFutures.await(dataStore.closeAsync());
-            } catch (Exception e) {
-                logger().warn("Failed to close DataStore cleanly", e);
+        try {
+            if (dataStore != null) {
+                DataStore toClose = dataStore;
+                dataStore = null;
+                try {
+                    StorageFutures.await(toClose.closeAsync());
+                } catch (Exception e) {
+                    logger().warn("Failed to close DataStore cleanly", e);
+                }
             }
-            dataStore = null;
+        } finally {
+            if (storageExecutor != null) {
+                storageExecutor.shutdown();
+                storageExecutor = null;
+            }
+            if (moduleManager != null) {
+                moduleManager.shutdown();
+                moduleManager = null;
+            }
+            instance = null;
         }
-        if (storageExecutor != null) {
-            storageExecutor.shutdown();
-            storageExecutor = null;
+    }
+
+    private static void closeStoreQuietly(@Nullable DataStore store, String providerId) {
+        if (store == null) {
+            return;
         }
-        if (moduleManager != null) {
-            moduleManager.shutdown();
-            moduleManager = null;
+        try {
+            StorageFutures.await(store.closeAsync());
+        } catch (Throwable closeError) {
+            logger().warn("Failed to close partially initialized DataStore '{}'", providerId, closeError);
         }
-        instance = null;
     }
 
     public static MailBox getInstance() {

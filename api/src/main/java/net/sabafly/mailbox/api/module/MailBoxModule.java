@@ -9,13 +9,19 @@ package net.sabafly.mailbox.api.module;
 public interface MailBoxModule {
 
     /**
-     * Called during Stage 1 bootstrap for modules declared with
-     * {@link ModuleDescriptor#storageProvider()} enabled, before the active
-     * {@link net.sabafly.mailbox.api.storage.DataStore} and
-     * {@link net.sabafly.mailbox.api.MailBoxAPI} are initialized.
+     * Called for modules declared with {@link ModuleDescriptor#storageProvider()}
+     * enabled. During initial startup (Stage 1 bootstrap), this runs before the
+     * active {@link net.sabafly.mailbox.api.storage.DataStore} and
+     * {@link net.sabafly.mailbox.api.MailBoxAPI} are initialized. If a storage
+     * module was disabled at startup and is later enabled manually via
+     * {@link ModuleManager#enable(String)}, this callback may also run after
+     * {@link net.sabafly.mailbox.api.MailBoxAPI} has been initialized; any
+     * {@link net.sabafly.mailbox.api.storage.DataStoreProvider} registered during
+     * manual enable does not switch the currently active {@code DataStore}.
      * <p>
      * Use {@link ModulePhase.Bootstrap#registerDataStoreProvider} via
-     * {@code context.phase()} to supply custom storage backends.
+     * {@code context.phase()} during this callback to supply custom storage
+     * backends.
      */
     default void onBootstrap(ModuleContext<ModulePhase.Bootstrap> context) {
     }

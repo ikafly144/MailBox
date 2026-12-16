@@ -64,19 +64,24 @@ public class H2DataStoreConfig {
             Path migratedMarker = configFile.resolveSibling(".h2_migrated");
             if (!Files.exists(configFile)) {
                 H2DataStoreConfig initial = new H2DataStoreConfig();
-                boolean migrated = migrator.migrateSection(LEGACY_DATABASE_PATH, legacyNode -> {
-                    String type = legacyNode.node("type").getString("H2");
-                    if (!"h2".equals(ConfigLoader.normalizeLegacyDatabaseType(type))) {
-                        return false;
-                    }
-                    applyLegacyNode(initial, legacyNode);
-                    if (!save(loader, initial)) {
-                        return false;
-                    }
-                    writeMarker(migratedMarker);
-                    return true;
-                });
-                if (migrated) {
+                LegacyConfigMigrator.MigrationResult result = migrator.migrateSectionWithResult(
+                        LEGACY_DATABASE_PATH, legacyNode -> {
+                            String type = legacyNode.node("type").getString("H2");
+                            if (!"h2".equals(ConfigLoader.normalizeLegacyDatabaseType(type))) {
+                                return false;
+                            }
+                            applyLegacyNode(initial, legacyNode);
+                            if (!save(loader, initial)) {
+                                return false;
+                            }
+                            writeMarker(migratedMarker);
+                            return true;
+                        });
+                if (result == LegacyConfigMigrator.MigrationResult.FAILED) {
+                    throw new IllegalStateException(
+                            "Failed to read or migrate legacy database configuration from core config.yml");
+                }
+                if (result == LegacyConfigMigrator.MigrationResult.MIGRATED) {
                     deleteMarkerQuietly(migratedMarker);
                     LOGGER.info("Migrated legacy H2 'database' settings to {} (file={})",
                             configFile.getFileName(), initial.file);

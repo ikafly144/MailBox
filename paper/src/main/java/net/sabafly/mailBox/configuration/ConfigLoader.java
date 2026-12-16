@@ -205,6 +205,12 @@ public class ConfigLoader implements LegacyConfigMigrator {
 
     @Override
     public boolean migrateSection(List<String> path, Predicate<CommentedConfigurationNode> migrator) {
+        return migrateSectionWithResult(path, migrator) == MigrationResult.MIGRATED;
+    }
+
+    @Override
+    public MigrationResult migrateSectionWithResult(
+            List<String> path, Predicate<CommentedConfigurationNode> migrator) {
         Objects.requireNonNull(path, "path");
         Objects.requireNonNull(migrator, "migrator");
         if (path.isEmpty()) {
@@ -213,7 +219,7 @@ public class ConfigLoader implements LegacyConfigMigrator {
         synchronized (configFileLock) {
             Path configPath = this.dataDir.resolve("config.yml");
             if (!Files.exists(configPath)) {
-                return false;
+                return MigrationResult.NOT_FOUND;
             }
             YamlConfigurationLoader loader = createLoader();
             try {
@@ -221,7 +227,7 @@ public class ConfigLoader implements LegacyConfigMigrator {
                 Object[] pathArr = path.toArray();
                 CommentedConfigurationNode target = root.node(pathArr);
                 if (target.virtual()) {
-                    return false;
+                    return MigrationResult.NOT_FOUND;
                 }
                 // Ensure core storage.provider and notification.channels migrations are committed before
                 // any module claims and removes a legacy section (e.g. database or notification.toast).
@@ -233,7 +239,7 @@ public class ConfigLoader implements LegacyConfigMigrator {
                         saveConfigNode(loader, root);
                         this.config = converted;
                     }
-                    return false;
+                    return MigrationResult.NOT_FOUND;
                 }
                 if (path.size() == 1) {
                     root.removeChild(path.getFirst());
@@ -246,10 +252,10 @@ public class ConfigLoader implements LegacyConfigMigrator {
                 if (coreMigrated) {
                     this.config = converted;
                 }
-                return true;
+                return MigrationResult.MIGRATED;
             } catch (Exception e) {
                 logger.error("Failed to migrate legacy config section {}", String.join(".", path), e);
-                return false;
+                return MigrationResult.FAILED;
             }
         }
     }
