@@ -628,5 +628,24 @@ class AttachmentModularizationTest {
                 icon, now, null, ItemCodec.BUKKIT, extensions);
         assertInstanceOf(CurrencyAttachment.class, okEmpty);
         assertNull(((CurrencyAttachment) okEmpty).content().currency());
+
+        // Scientific-notation amount exceeding MAX_PLAIN_AMOUNT_LENGTH falls back to UnknownAttachment
+        byte[] hugeAmountBytes = AttachmentNbt.toGzipBytes(
+                CompoundBinaryTag.builder().putString("amount", "1E10000").build());
+        IAttachment<?, ?> hugeCurrency = IAttachment.deserialize(
+                AttachmentType.CURRENCY, UUID.randomUUID(), "HugeAmount", false, hugeAmountBytes,
+                icon, now, null, ItemCodec.BUKKIT, extensions);
+        assertInstanceOf(UnknownAttachment.class, hugeCurrency);
+        assertArrayEquals(hugeAmountBytes, hugeCurrency.serialize());
+        assertThrows(IllegalArgumentException.class, () -> CurrencyAttachment.decodePayload(hugeAmountBytes));
+
+        // Amount at exact MAX_PLAIN_AMOUNT_LENGTH (1024 digits) is accepted
+        String exactLimitAmount = "9".repeat(1024);
+        byte[] exactLimitBytes = AttachmentNbt.toGzipBytes(
+                CompoundBinaryTag.builder().putString("amount", exactLimitAmount).build());
+        IAttachment<?, ?> okExact = IAttachment.deserialize(
+                AttachmentType.CURRENCY, UUID.randomUUID(), "ExactLimit", false, exactLimitBytes,
+                icon, now, null, ItemCodec.BUKKIT, extensions);
+        assertInstanceOf(CurrencyAttachment.class, okExact);
     }
 }

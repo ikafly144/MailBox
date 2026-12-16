@@ -265,6 +265,10 @@ public class CurrencyAttachment extends BaseAttachment<CurrencyAttachment, Curre
                     "Missing or unsupported 'amount' tag in CurrencyAttachment NBT: " + amountTag);
         }
         BigDecimal amount = new BigDecimal(amountStr.value());
+        if (!isValidPlainLength(amount)) {
+            throw new IllegalArgumentException(
+                    "Currency amount plain representation exceeds maximum length of " + MAX_PLAIN_AMOUNT_LENGTH);
+        }
         BinaryTag currencyTag = payload.get("currency");
         @Nullable CurrencyId currency;
         if (currencyTag == null) {
