@@ -87,7 +87,9 @@ public class ItemAttachment extends BaseAttachment<ItemAttachment, ItemContent> 
             @Nullable byte[] legacyFallbackBytes
     ) {
         super(id, name, AttachmentType.ITEM, received, previewItem, receivedTime, expireDuration);
-        this.itemStack = Objects.requireNonNull(item, "item");
+        Objects.requireNonNull(item, "item");
+        ItemStack cloned = item.clone();
+        this.itemStack = cloned != null ? cloned : item;
         this.legacyFallbackBytes = legacyFallbackBytes == null ? null : legacyFallbackBytes.clone();
     }
 
@@ -97,7 +99,8 @@ public class ItemAttachment extends BaseAttachment<ItemAttachment, ItemContent> 
     }
 
     public ItemStack itemStack() {
-        return itemStack;
+        ItemStack cloned = itemStack.clone();
+        return cloned != null ? cloned : itemStack;
     }
 
     @Override

@@ -42,6 +42,7 @@ class AttachmentModularizationTest {
 
         ItemStack icon = Mockito.mock(ItemStack.class);
         ItemStack diamond = Mockito.mock(ItemStack.class);
+        when(diamond.clone()).thenReturn(diamond);
         UUID id = UUID.randomUUID();
         LocalDateTime now = LocalDateTime.now();
 
@@ -438,5 +439,139 @@ class AttachmentModularizationTest {
                 cloned.getId(), "HugeLegacyMsg", false, reserialized, icon, LocalDateTime.now(), null);
         assertEquals(oversizedText, net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText()
                 .serialize(reloaded.content().value()));
+    }
+
+    @Test
+    void messageAndCommandRejectMissingOrWrongTypedNbtTagsWhileAcceptingEmptyString() {
+        ModuleExtensions extensions = new ModuleExtensions();
+        BuiltinAttachmentsModule.registerDefaultHandlers(extensions);
+        ItemStack icon = Mockito.mock(ItemStack.class);
+        LocalDateTime now = LocalDateTime.now();
+
+        // Valid empty string tag is accepted
+        byte[] emptyMessageBytes = AttachmentNbt.toGzipBytes(
+                CompoundBinaryTag.builder().putString("message", "").build());
+        IAttachment<?, ?> emptyMsg = IAttachment.deserialize(
+                AttachmentType.MESSAGE, UUID.randomUUID(), "Empty", false, emptyMessageBytes,
+                icon, now, null, ItemCodec.BUKKIT, extensions);
+        assertInstanceOf(MessageAttachment.class, emptyMsg);
+
+        // Wrong tag type (int) or missing key must NOT silently become empty message; falls back to UnknownAttachment
+        byte[] intMessageBytes = AttachmentNbt.toGzipBytes(
+                CompoundBinaryTag.builder().putInt("message", 42).build());
+        IAttachment<?, ?> intMsg = IAttachment.deserialize(
+                AttachmentType.MESSAGE, UUID.randomUUID(), "BadInt", false, intMessageBytes,
+                icon, now, null, ItemCodec.BUKKIT, extensions);
+        assertInstanceOf(UnknownAttachment.class, intMsg);
+        assertArrayEquals(intMessageBytes, intMsg.serialize());
+
+        byte[] missingMsgBytes = AttachmentNbt.toGzipBytes(
+                CompoundBinaryTag.builder().putString("other", "x").build());
+        IAttachment<?, ?> missingMsg = IAttachment.deserialize(
+                AttachmentType.MESSAGE, UUID.randomUUID(), "Missing", false, missingMsgBytes,
+                icon, now, null, ItemCodec.BUKKIT, extensions);
+        assertInstanceOf(UnknownAttachment.class, missingMsg);
+        assertArrayEquals(missingMsgBytes, missingMsg.serialize());
+
+        byte[] intCmdBytes = AttachmentNbt.toGzipBytes(
+                CompoundBinaryTag.builder().putInt("command", 7).build());
+        IAttachment<?, ?> intCmd = IAttachment.deserialize(
+                AttachmentType.COMMAND, UUID.randomUUID(), "BadCmd", false, intCmdBytes,
+                icon, now, null, ItemCodec.BUKKIT, extensions);
+        assertInstanceOf(UnknownAttachment.class, intCmd);
+        assertArrayEquals(intCmdBytes, intCmd.serialize());
+    }
+
+    @Test
+    void customAttachmentTypeWithBuiltinContentDelegatesToHandlerAndPreservesTypeAndContent() {
+        ModuleExtensions extensions = new ModuleExtensions();
+        AttachmentType customNoticeType = AttachmentType.of("thirdparty", "notice");
+
+        ItemStack icon = Mockito.mock(ItemStack.class);
+        when(icon.clone()).thenReturn(icon);
+
+        // Verify ItemAttachment.itemStack() returns a defensive clone (not the same instance)
+        ItemStack original = Mockito.mock(ItemStack.class);
+        ItemStack copy1 = Mockito.mock(ItemStack.class);
+        ItemStack copy2 = Mockito.mock(ItemStack.class);
+        when(original.clone()).thenReturn(copy1);
+        when(copy1.clone()).thenReturn(copy2);
+        ItemAttachment itemAtt = new ItemAttachment(
+                UUID.randomUUID(), "Item", false, icon, LocalDateTime.now(), null, original);
+        assertSame(copy2, itemAtt.itemStack());
+        assertNotSame(original, itemAtt.itemStack());
+
+        net.sabafly.mailbox.api.attachment.MailItem mailItem =
+                Mockito.mock(net.sabafly.mailbox.api.attachment.MailItem.class);
+        net.sabafly.mailbox.api.attachment.Attachment<net.sabafly.mailbox.api.attachment.MessageContent> customAttachment =
+                new net.sabafly.mailbox.api.attachment.Attachment<>() {
+                    @Override
+                    public AttachmentType type() {
+                        return customNoticeType;
+                    }
+
+                    @Override
+                    public String name() {
+                        return "Custom Notice";
+                    }
+
+                    @Override
+                    public Component displayName() {
+                        return Component.text("Custom Notice");
+                    }
+
+                    @Override
+                    public net.sabafly.mailbox.api.attachment.MailItem icon() {
+                        return mailItem;
+                    }
+
+                    @Override
+                    public net.sabafly.mailbox.api.attachment.MessageContent content() {
+                        return new net.sabafly.mailbox.api.attachment.MessageContent(Component.text("Special body"));
+                    }
+
+                    @Override
+                    public Duration expireDuration() {
+                        return null;
+                    }
+
+                    @Override
+                    public Component format() {
+                        return Component.text("Custom Notice");
+                    }
+                };
+
+        try (var mockedPaperItems = Mockito.mockStatic(net.sabafly.mailbox.api.paper.PaperMailItems.class)) {
+            mockedPaperItems.when(() -> net.sabafly.mailbox.api.paper.PaperMailItems.toItemStack(mailItem))
+                    .thenReturn(icon);
+
+            // 1. Without a registered handler: preserves custom type AND encoded message content in UnknownAttachment
+            IAttachment<?, ?> unregistered = IAttachment.fromApi(customAttachment, extensions);
+            assertInstanceOf(UnknownAttachment.class, unregistered);
+            assertEquals(customNoticeType, unregistered.getType());
+            assertEquals("Special body", unregistered.toNbt().getString("message"));
+
+            // 2. With a registered handler: routes to custom handler instead of coercing to built-in MessageAttachment
+            java.util.concurrent.atomic.AtomicBoolean handlerInvoked = new java.util.concurrent.atomic.AtomicBoolean(false);
+            extensions.registerAttachmentHandler(new AttachmentHandler() {
+                @Override
+                public AttachmentType type() {
+                    return customNoticeType;
+                }
+
+                @Override
+                public IAttachment<?, ?> deserializeNbt(
+                        UUID attId, String name, boolean received, CompoundBinaryTag tag,
+                        ItemStack preview, LocalDateTime recvTime, Duration exp, ItemCodec codec) {
+                    handlerInvoked.set(true);
+                    return new CommandAttachment(
+                            attId, name, received, preview, recvTime, exp, "notice " + tag.getString("message"));
+                }
+            });
+            IAttachment<?, ?> handled = IAttachment.fromApi(customAttachment, extensions);
+            assertTrue(handlerInvoked.get());
+            assertInstanceOf(CommandAttachment.class, handled);
+            assertEquals("notice Special body", ((CommandAttachment) handled).content().value());
+        }
     }
 }

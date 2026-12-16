@@ -3,6 +3,7 @@ package net.sabafly.mailBox.mail.attachments;
 import net.kyori.adventure.nbt.BinaryTag;
 import net.kyori.adventure.nbt.ByteArrayBinaryTag;
 import net.kyori.adventure.nbt.CompoundBinaryTag;
+import net.kyori.adventure.nbt.StringBinaryTag;
 import net.kyori.adventure.text.Component;
 import net.sabafly.mailbox.api.attachment.AttachmentNbt;
 import net.sabafly.mailBox.MailBox;
@@ -98,9 +99,8 @@ public class MessageAttachment extends BaseAttachment<MessageAttachment, Message
         return len;
     }
 
-    @Override
-    public CompoundBinaryTag toNbt() {
-        String serialized = miniMessage().serialize(content().value());
+    public static CompoundBinaryTag encodeNbt(Component value) {
+        String serialized = miniMessage().serialize(value);
         CompoundBinaryTag.Builder builder = CompoundBinaryTag.builder();
         if (modifiedUtf8Length(serialized) <= MAX_NBT_MODIFIED_UTF8_BYTES) {
             builder.putString("message", serialized);
@@ -108,6 +108,11 @@ public class MessageAttachment extends BaseAttachment<MessageAttachment, Message
             builder.putByteArray("message", serialized.getBytes(StandardCharsets.UTF_8));
         }
         return builder.build();
+    }
+
+    @Override
+    public CompoundBinaryTag toNbt() {
+        return encodeNbt(content().value());
     }
 
     @Override
@@ -131,9 +136,15 @@ public class MessageAttachment extends BaseAttachment<MessageAttachment, Message
             @Nullable LocalDateTime receivedTime,
             @Nullable Duration expireDuration) {
         BinaryTag tag = payload.get("message");
-        String serialized = tag instanceof ByteArrayBinaryTag bytes
-                ? new String(bytes.value(), StandardCharsets.UTF_8)
-                : payload.getString("message");
+        String serialized;
+        if (tag instanceof StringBinaryTag str) {
+            serialized = str.value();
+        } else if (tag instanceof ByteArrayBinaryTag bytes) {
+            serialized = new String(bytes.value(), StandardCharsets.UTF_8);
+        } else {
+            throw new IllegalArgumentException(
+                    "Missing or unsupported 'message' tag in MessageAttachment NBT: " + tag);
+        }
         return new MessageAttachment(
                 id,
                 name,

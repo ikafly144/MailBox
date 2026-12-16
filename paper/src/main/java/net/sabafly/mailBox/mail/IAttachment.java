@@ -270,30 +270,10 @@ public interface IAttachment<T extends IAttachment<T, C>, C extends AttachmentCo
             return template ? internal.createTemplateCopy() : internal.create();
         }
         ItemStack iconStack = PaperMailItems.toItemStack(attachment.icon());
-        if (!(attachment.content() instanceof ItemContent)
-                && !(attachment.content() instanceof CommandContent)
-                && !(attachment.content() instanceof MessageContent)
-                && !(attachment.content() instanceof CurrencyContent)) {
-            Optional<AttachmentHandler> handler = Optional.ofNullable(extensions)
-                    .flatMap(ext -> ext.attachmentHandler(attachment.type()));
-            if (handler.isPresent()) {
-                try {
-                    return handler.get().deserializeNbt(
-                            UUID.randomUUID(),
-                            attachment.name(),
-                            false,
-                            attachment.toNbt(),
-                            iconStack,
-                            receivedTime,
-                            attachment.expireDuration(),
-                            ItemCodec.BUKKIT);
-                } catch (RuntimeException ignored) {
-                    // Fall through to UnknownAttachment preservation below.
-                }
-            }
-        }
-        return switch (attachment.content()) {
-            case ItemContent itemContent -> new ItemAttachment(
+        AttachmentType type = attachment.type();
+        AttachmentContent<?> content = attachment.content();
+        if (type.equals(AttachmentType.ITEM) && content instanceof ItemContent itemContent) {
+            return new ItemAttachment(
                     UUID.randomUUID(),
                     attachment.name(),
                     false,
@@ -301,21 +281,27 @@ public interface IAttachment<T extends IAttachment<T, C>, C extends AttachmentCo
                     receivedTime,
                     attachment.expireDuration(),
                     PaperMailItems.toItemStack(itemContent.value()));
-            case CommandContent commandContent -> new CommandAttachment(
+        }
+        if (type.equals(AttachmentType.COMMAND) && content instanceof CommandContent commandContent) {
+            return new CommandAttachment(
                     attachment.name(),
                     false,
                     iconStack,
                     receivedTime,
                     attachment.expireDuration(),
                     commandContent.value());
-            case MessageContent messageContent -> new MessageAttachment(
+        }
+        if (type.equals(AttachmentType.MESSAGE) && content instanceof MessageContent messageContent) {
+            return new MessageAttachment(
                     attachment.name(),
                     false,
                     iconStack,
                     receivedTime,
                     attachment.expireDuration(),
                     messageContent.value());
-            case CurrencyContent vaultContent -> new CurrencyAttachment(
+        }
+        if (type.equals(AttachmentType.CURRENCY) && content instanceof CurrencyContent vaultContent) {
+            return new CurrencyAttachment(
                     attachment.name(),
                     false,
                     iconStack,
@@ -323,24 +309,52 @@ public interface IAttachment<T extends IAttachment<T, C>, C extends AttachmentCo
                     attachment.expireDuration(),
                     vaultContent.amount(),
                     vaultContent.currency());
-            case NbtAttachmentContent nbtContent -> UnknownAttachment.fromNbt(
-                    UUID.randomUUID(),
-                    attachment.name(),
-                    nbtContent.type(),
-                    false,
-                    nbtContent.value(),
-                    iconStack,
-                    receivedTime,
-                    attachment.expireDuration());
-            default -> UnknownAttachment.fromNbt(
-                    UUID.randomUUID(),
-                    attachment.name(),
-                    attachment.type(),
-                    false,
-                    attachment.toNbt(),
-                    iconStack,
-                    receivedTime,
-                    attachment.expireDuration());
+        }
+
+        CompoundBinaryTag nbt = extractApiNbt(attachment);
+        Optional<AttachmentHandler> handler = Optional.ofNullable(extensions)
+                .flatMap(ext -> ext.attachmentHandler(type));
+        if (handler.isPresent()) {
+            try {
+                return handler.get().deserializeNbt(
+                        UUID.randomUUID(),
+                        attachment.name(),
+                        false,
+                        nbt,
+                        iconStack,
+                        receivedTime,
+                        attachment.expireDuration(),
+                        ItemCodec.BUKKIT);
+            } catch (RuntimeException ignored) {
+                // Fall through to UnknownAttachment preservation below.
+            }
+        }
+        return UnknownAttachment.fromNbt(
+                UUID.randomUUID(),
+                attachment.name(),
+                type,
+                false,
+                nbt,
+                iconStack,
+                receivedTime,
+                attachment.expireDuration());
+    }
+
+    private static CompoundBinaryTag extractApiNbt(Attachment<?> attachment) {
+        CompoundBinaryTag explicit = attachment.toNbt();
+        if (!explicit.keySet().isEmpty()) {
+            return explicit;
+        }
+        return switch (attachment.content()) {
+            case NbtAttachmentContent nbtContent -> nbtContent.value();
+            case ItemContent itemContent -> CompoundBinaryTag.builder()
+                    .putByteArray("item", itemContent.value().toGzipBytes())
+                    .build();
+            case CommandContent commandContent -> CommandAttachment.encodeNbt(commandContent.value());
+            case MessageContent messageContent -> MessageAttachment.encodeNbt(messageContent.value());
+            case CurrencyContent currencyContent ->
+                    CurrencyAttachment.encodeNbt(currencyContent.amount(), currencyContent.currency());
+            default -> explicit;
         };
     }
 

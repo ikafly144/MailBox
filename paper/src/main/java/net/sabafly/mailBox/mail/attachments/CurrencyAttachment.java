@@ -113,18 +113,22 @@ public class CurrencyAttachment extends BaseAttachment<CurrencyAttachment, Curre
                 .orElse(false);
     }
 
-    @Override
-    public CompoundBinaryTag toNbt() {
-        if (!isValidPlainLength(content().amount())) {
+    public static CompoundBinaryTag encodeNbt(BigDecimal amount, @Nullable CurrencyId currency) {
+        if (!isValidPlainLength(amount)) {
             throw new IllegalArgumentException(
                     "Currency amount plain representation exceeds maximum length of " + MAX_PLAIN_AMOUNT_LENGTH);
         }
         CompoundBinaryTag.Builder builder = CompoundBinaryTag.builder()
-                .putString("amount", content().amount().toPlainString());
-        if (content().currency() != null) {
-            builder.putString("currency", content().currency().asString());
+                .putString("amount", amount.toPlainString());
+        if (currency != null) {
+            builder.putString("currency", currency.asString());
         }
         return builder.build();
+    }
+
+    @Override
+    public CompoundBinaryTag toNbt() {
+        return encodeNbt(content().amount(), content().currency());
     }
 
     @Override

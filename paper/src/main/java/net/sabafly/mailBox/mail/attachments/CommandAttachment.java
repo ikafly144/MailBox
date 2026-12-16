@@ -3,6 +3,7 @@ package net.sabafly.mailBox.mail.attachments;
 import net.kyori.adventure.nbt.BinaryTag;
 import net.kyori.adventure.nbt.ByteArrayBinaryTag;
 import net.kyori.adventure.nbt.CompoundBinaryTag;
+import net.kyori.adventure.nbt.StringBinaryTag;
 import net.kyori.adventure.text.Component;
 import net.sabafly.mailbox.api.attachment.AttachmentNbt;
 import net.sabafly.mailBox.utils.ThreadUtils;
@@ -106,9 +107,7 @@ public class CommandAttachment extends BaseAttachment<CommandAttachment, Command
         return len;
     }
 
-    @Override
-    public CompoundBinaryTag toNbt() {
-        String cmd = content().value();
+    public static CompoundBinaryTag encodeNbt(String cmd) {
         CompoundBinaryTag.Builder builder = CompoundBinaryTag.builder();
         if (modifiedUtf8Length(cmd) <= MAX_NBT_MODIFIED_UTF8_BYTES) {
             builder.putString("command", cmd);
@@ -116,6 +115,11 @@ public class CommandAttachment extends BaseAttachment<CommandAttachment, Command
             builder.putByteArray("command", cmd.getBytes(StandardCharsets.UTF_8));
         }
         return builder.build();
+    }
+
+    @Override
+    public CompoundBinaryTag toNbt() {
+        return encodeNbt(content().value());
     }
 
     @Override
@@ -139,9 +143,15 @@ public class CommandAttachment extends BaseAttachment<CommandAttachment, Command
             @Nullable LocalDateTime receivedTime,
             @Nullable Duration expireDuration) {
         BinaryTag tag = payload.get("command");
-        String cmd = tag instanceof ByteArrayBinaryTag bytes
-                ? new String(bytes.value(), StandardCharsets.UTF_8)
-                : payload.getString("command");
+        String cmd;
+        if (tag instanceof StringBinaryTag str) {
+            cmd = str.value();
+        } else if (tag instanceof ByteArrayBinaryTag bytes) {
+            cmd = new String(bytes.value(), StandardCharsets.UTF_8);
+        } else {
+            throw new IllegalArgumentException(
+                    "Missing or unsupported 'command' tag in CommandAttachment NBT: " + tag);
+        }
         return new CommandAttachment(id, name, received, previewItem, receivedTime, expireDuration, cmd);
     }
 
