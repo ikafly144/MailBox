@@ -3,7 +3,6 @@ package net.sabafly.mailBox.module.extension;
 import net.kyori.adventure.nbt.CompoundBinaryTag;
 import net.sabafly.mailBox.database.ItemCodec;
 import net.sabafly.mailBox.mail.IAttachment;
-import net.sabafly.mailbox.api.attachment.Attachment;
 import net.sabafly.mailbox.api.attachment.AttachmentType;
 import org.bukkit.inventory.ItemStack;
 import org.jspecify.annotations.NullMarked;
@@ -62,12 +61,4 @@ public interface AttachmentHandler {
                 "Legacy binary payload is not supported for attachment type: " + type());
     }
 
-    /**
-     * Optionally converts an API {@link Attachment} (such as a generic
-     * {@code NbtAttachmentContent}) into a typed {@link IAttachment} for delivery
-     * or template storage. Returns {@code null} to fall back to default handling.
-     */
-    default @Nullable IAttachment<?, ?> fromApi(Attachment<?> attachment, boolean template) {
-        return null;
-    }
 }

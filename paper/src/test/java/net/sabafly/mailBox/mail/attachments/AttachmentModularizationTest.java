@@ -363,4 +363,80 @@ class AttachmentModularizationTest {
         assertEquals("Hello from NBT", net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText()
                 .serialize(((MessageAttachment) converted).content().value()));
     }
+
+    @Test
+    void legacyCurrencyWithCurrencyIdStartingWithGzipMagicDecodesCleanly() {
+        ModuleExtensions extensions = new ModuleExtensions();
+        BuiltinAttachmentsModule.registerDefaultHandlers(extensions);
+
+        byte[] currencyIdBytes = "vault:default".getBytes(StandardCharsets.UTF_8);
+        ByteBuffer buf = ByteBuffer.allocate(8 + 2 + currencyIdBytes.length);
+        buf.put(new byte[] { 0x1F, (byte) 0x8B, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 });
+        buf.putShort((short) currencyIdBytes.length);
+        buf.put(currencyIdBytes);
+        byte[] legacyWithCurrency = buf.array();
+        double expected = ByteBuffer.wrap(legacyWithCurrency, 0, 8).getDouble();
+
+        var content = CurrencyAttachment.decodePayload(legacyWithCurrency);
+        assertEquals(0, BigDecimal.valueOf(expected).compareTo(content.amount()));
+        assertNotNull(content.currency());
+        assertEquals("vault:default", content.currency().asString());
+
+        ItemStack icon = Mockito.mock(ItemStack.class);
+        LocalDateTime now = LocalDateTime.now();
+        IAttachment<?, ?> decoded = IAttachment.deserialize(
+                AttachmentType.CURRENCY, UUID.randomUUID(), "OldVault", false, legacyWithCurrency,
+                icon, now, null, ItemCodec.BUKKIT, extensions);
+        assertInstanceOf(CurrencyAttachment.class, decoded);
+        assertEquals("vault:default", ((CurrencyAttachment) decoded).content().currency().asString());
+    }
+
+    @Test
+    void fromApiPreservesRawLegacyUnknownAttachmentAndUnparseableNbtWithoutDataLoss() {
+        ModuleExtensions extensions = new ModuleExtensions();
+        BuiltinAttachmentsModule.registerDefaultHandlers(extensions);
+
+        ItemStack icon = Mockito.mock(ItemStack.class);
+        when(icon.clone()).thenReturn(icon);
+
+        // 1. Raw legacy non-GZIP MessageAttachment captured while handler was disabled
+        byte[] legacyMessageBytes = "Hello legacy".getBytes(StandardCharsets.UTF_8);
+        UnknownAttachment rawLegacyUnknown = UnknownAttachment.fromRawBytes(
+                UUID.randomUUID(), "LegacyNotice", AttachmentType.MESSAGE, false, legacyMessageBytes, icon, null, null);
+        assertFalse(rawLegacyUnknown.isNbtBacked());
+
+        IAttachment<?, ?> resolved = IAttachment.fromApi(rawLegacyUnknown, extensions);
+        assertInstanceOf(MessageAttachment.class, resolved);
+        assertEquals("Hello legacy", net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText()
+                .serialize(((MessageAttachment) resolved).content().value()));
+
+        // 2. Unparseable future NBT on a built-in type stays UnknownAttachment losslessly instead of throwing
+        CompoundBinaryTag futureCurrencyTag = CompoundBinaryTag.builder()
+                .putString("amount", "future-format")
+                .build();
+        UnknownAttachment futureNbtUnknown = UnknownAttachment.fromNbt(
+                UUID.randomUUID(), "FutureCurrency", AttachmentType.CURRENCY, false, futureCurrencyTag, icon, null, null);
+        IAttachment<?, ?> preserved = IAttachment.fromApi(futureNbtUnknown, extensions);
+        assertInstanceOf(UnknownAttachment.class, preserved);
+        assertEquals("future-format", preserved.toNbt().getString("amount"));
+    }
+
+    @Test
+    void oversizedLegacyMessagePreservesFallbackBytesAcrossCloneForCodReturn() {
+        ItemStack icon = Mockito.mock(ItemStack.class);
+        when(icon.clone()).thenReturn(icon);
+        String oversizedText = "m".repeat(300_000);
+        byte[] legacyBytes = oversizedText.getBytes(StandardCharsets.UTF_8);
+
+        MessageAttachment loaded = MessageAttachment.deserialize(
+                UUID.randomUUID(), "HugeLegacyMsg", false, legacyBytes, icon, LocalDateTime.now(), null);
+        MessageAttachment cloned = loaded.create(false);
+        byte[] reserialized = cloned.serialize();
+        assertArrayEquals(legacyBytes, reserialized);
+
+        MessageAttachment reloaded = MessageAttachment.deserialize(
+                cloned.getId(), "HugeLegacyMsg", false, reserialized, icon, LocalDateTime.now(), null);
+        assertEquals(oversizedText, net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText()
+                .serialize(reloaded.content().value()));
+    }
 }

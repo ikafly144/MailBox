@@ -194,11 +194,15 @@ public class CurrencyAttachment extends BaseAttachment<CurrencyAttachment, Curre
             return new CurrencyContent(ByteBuffer.wrap(data).getDouble(), null);
         }
         if (AttachmentNbt.looksLikeGzip(data)) {
-            CompoundBinaryTag tag = AttachmentNbt.fromGzipBytes(data);
-            BigDecimal amount = new BigDecimal(tag.getString("amount"));
-            String rawCurrency = tag.getString("currency");
-            CurrencyId currency = rawCurrency.isEmpty() ? null : CurrencyId.parse(rawCurrency);
-            return new CurrencyContent(amount, currency);
+            try {
+                CompoundBinaryTag tag = AttachmentNbt.fromGzipBytes(data);
+                BigDecimal amount = new BigDecimal(tag.getString("amount"));
+                String rawCurrency = tag.getString("currency");
+                CurrencyId currency = rawCurrency.isEmpty() ? null : CurrencyId.parse(rawCurrency);
+                return new CurrencyContent(amount, currency);
+            } catch (IllegalArgumentException ignored) {
+                // Legacy double+currencyId payloads whose double begins with 0x1F 0x8B are not GZIP.
+            }
         }
         if (data.length >= V1_MAGIC.length + 5
                 && data[0] == V1_MAGIC[0]
@@ -282,8 +286,12 @@ public class CurrencyAttachment extends BaseAttachment<CurrencyAttachment, Curre
             @Nullable LocalDateTime receivedTime,
             @Nullable Duration expireDuration) {
         if (data.length != LEGACY_BINARY_LENGTH && AttachmentNbt.looksLikeGzip(data)) {
-            return deserializeNbt(id, ignoredName, received, AttachmentNbt.fromGzipBytes(data),
-                    previewItem, receivedTime, expireDuration);
+            try {
+                return deserializeNbt(id, ignoredName, received, AttachmentNbt.fromGzipBytes(data),
+                        previewItem, receivedTime, expireDuration);
+            } catch (IllegalArgumentException ignored) {
+                // Fall through to legacy decoding (e.g., legacy double+currencyId starting with 0x1F 0x8B).
+            }
         }
         CurrencyContent decoded = decodePayload(data);
         return new CurrencyAttachment(

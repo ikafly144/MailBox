@@ -10,13 +10,10 @@ import net.sabafly.mailBox.mail.attachments.MessageAttachment;
 import net.sabafly.mailBox.module.extension.AttachmentHandler;
 import net.sabafly.mailBox.module.extension.ExtensionRegistration;
 import net.sabafly.mailBox.module.extension.ModuleExtensions;
-import net.sabafly.mailbox.api.attachment.Attachment;
 import net.sabafly.mailbox.api.attachment.AttachmentType;
-import net.sabafly.mailbox.api.attachment.NbtAttachmentContent;
 import net.sabafly.mailbox.api.module.MailBoxModule;
 import net.sabafly.mailbox.api.module.ModuleContext;
 import net.sabafly.mailbox.api.module.ModuleDescriptor;
-import net.sabafly.mailbox.api.paper.PaperMailItems;
 import org.bukkit.inventory.ItemStack;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
@@ -82,13 +79,6 @@ public final class BuiltinAttachmentsModule implements MailBoxModule {
         );
     }
 
-    private static ItemStack extractPreview(Attachment<?> attachment) {
-        if (attachment instanceof IAttachment<?, ?> internal) {
-            return internal.getPreviewItem().clone();
-        }
-        return PaperMailItems.toItemStack(attachment.icon());
-    }
-
     private static final class ItemHandler implements AttachmentHandler {
         @Override
         public AttachmentType type() {
@@ -113,22 +103,6 @@ public final class BuiltinAttachmentsModule implements MailBoxModule {
                     id, name, received, legacyData, previewItem, receivedTime, expireDuration, codec);
         }
 
-        @Override
-        public @Nullable IAttachment<?, ?> fromApi(Attachment<?> attachment, boolean template) {
-            if (attachment.content() instanceof NbtAttachmentContent nbt) {
-                ItemStack preview = extractPreview(attachment);
-                return ItemAttachment.deserializeNbt(
-                        UUID.randomUUID(),
-                        attachment.name(),
-                        false,
-                        nbt.value(),
-                        preview,
-                        template ? null : LocalDateTime.now(),
-                        attachment.expireDuration(),
-                        ItemCodec.BUKKIT);
-            }
-            return null;
-        }
     }
 
     private static final class CurrencyHandler implements AttachmentHandler {
@@ -155,21 +129,6 @@ public final class BuiltinAttachmentsModule implements MailBoxModule {
                     id, name, received, legacyData, previewItem, receivedTime, expireDuration);
         }
 
-        @Override
-        public @Nullable IAttachment<?, ?> fromApi(Attachment<?> attachment, boolean template) {
-            if (attachment.content() instanceof NbtAttachmentContent nbt) {
-                ItemStack preview = extractPreview(attachment);
-                return CurrencyAttachment.deserializeNbt(
-                        UUID.randomUUID(),
-                        attachment.name(),
-                        false,
-                        nbt.value(),
-                        preview,
-                        template ? null : LocalDateTime.now(),
-                        attachment.expireDuration());
-            }
-            return null;
-        }
     }
 
     private static final class CommandHandler implements AttachmentHandler {
@@ -196,21 +155,6 @@ public final class BuiltinAttachmentsModule implements MailBoxModule {
                     id, name, received, legacyData, previewItem, receivedTime, expireDuration);
         }
 
-        @Override
-        public @Nullable IAttachment<?, ?> fromApi(Attachment<?> attachment, boolean template) {
-            if (attachment.content() instanceof NbtAttachmentContent nbt) {
-                ItemStack preview = extractPreview(attachment);
-                return CommandAttachment.deserializeNbt(
-                        UUID.randomUUID(),
-                        attachment.name(),
-                        false,
-                        nbt.value(),
-                        preview,
-                        template ? null : LocalDateTime.now(),
-                        attachment.expireDuration());
-            }
-            return null;
-        }
     }
 
     private static final class MessageHandler implements AttachmentHandler {
@@ -237,20 +181,5 @@ public final class BuiltinAttachmentsModule implements MailBoxModule {
                     id, name, received, legacyData, previewItem, receivedTime, expireDuration);
         }
 
-        @Override
-        public @Nullable IAttachment<?, ?> fromApi(Attachment<?> attachment, boolean template) {
-            if (attachment.content() instanceof NbtAttachmentContent nbt) {
-                ItemStack preview = extractPreview(attachment);
-                return MessageAttachment.deserializeNbt(
-                        UUID.randomUUID(),
-                        attachment.name(),
-                        false,
-                        nbt.value(),
-                        preview,
-                        template ? null : LocalDateTime.now(),
-                        attachment.expireDuration());
-            }
-            return null;
-        }
     }
 }

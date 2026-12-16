@@ -228,22 +228,70 @@ public interface IAttachment<T extends IAttachment<T, C>, C extends AttachmentCo
 
     private static IAttachment<?, ?> convertFromApi(
             Attachment<?> attachment, boolean template, @Nullable ModuleExtensions extensions) {
-        if (attachment instanceof IAttachment<?, ?> internal && !(internal instanceof UnknownAttachment)) {
-            return template ? internal.createTemplateCopy() : internal.create();
-        }
-        Optional<AttachmentHandler> handler = Optional.ofNullable(extensions)
-                .flatMap(ext -> ext.attachmentHandler(attachment.type()));
-        if (handler.isPresent()) {
-            IAttachment<?, ?> converted = handler.get().fromApi(attachment, template);
-            if (converted != null) {
-                return converted;
-            }
-        }
+        LocalDateTime receivedTime = template ? null : LocalDateTime.now();
         if (attachment instanceof UnknownAttachment unknown) {
+            Optional<AttachmentHandler> handler = Optional.ofNullable(extensions)
+                    .flatMap(ext -> ext.attachmentHandler(unknown.type()));
+            if (handler.isPresent()) {
+                if (unknown.isNbtBacked()) {
+                    try {
+                        return handler.get().deserializeNbt(
+                                UUID.randomUUID(),
+                                unknown.getPlainName(),
+                                false,
+                                unknown.toNbt(),
+                                unknown.getPreviewItem().clone(),
+                                receivedTime,
+                                unknown.expireDuration(),
+                                ItemCodec.BUKKIT);
+                    } catch (RuntimeException ignored) {
+                        // Preserve original UnknownAttachment losslessly if handler cannot decode.
+                    }
+                } else {
+                    IAttachment<?, ?> resolved = deserialize(
+                            unknown.getType(),
+                            UUID.randomUUID(),
+                            unknown.getPlainName(),
+                            false,
+                            unknown.serialize(),
+                            unknown.getPreviewItem().clone(),
+                            receivedTime,
+                            unknown.expireDuration(),
+                            ItemCodec.BUKKIT,
+                            extensions);
+                    if (!(resolved instanceof UnknownAttachment)) {
+                        return resolved;
+                    }
+                }
+            }
             return template ? unknown.createTemplateCopy() : unknown.create();
         }
+        if (attachment instanceof IAttachment<?, ?> internal) {
+            return template ? internal.createTemplateCopy() : internal.create();
+        }
         ItemStack iconStack = PaperMailItems.toItemStack(attachment.icon());
-        LocalDateTime receivedTime = template ? null : LocalDateTime.now();
+        if (!(attachment.content() instanceof ItemContent)
+                && !(attachment.content() instanceof CommandContent)
+                && !(attachment.content() instanceof MessageContent)
+                && !(attachment.content() instanceof CurrencyContent)) {
+            Optional<AttachmentHandler> handler = Optional.ofNullable(extensions)
+                    .flatMap(ext -> ext.attachmentHandler(attachment.type()));
+            if (handler.isPresent()) {
+                try {
+                    return handler.get().deserializeNbt(
+                            UUID.randomUUID(),
+                            attachment.name(),
+                            false,
+                            attachment.toNbt(),
+                            iconStack,
+                            receivedTime,
+                            attachment.expireDuration(),
+                            ItemCodec.BUKKIT);
+                } catch (RuntimeException ignored) {
+                    // Fall through to UnknownAttachment preservation below.
+                }
+            }
+        }
         return switch (attachment.content()) {
             case ItemContent itemContent -> new ItemAttachment(
                     UUID.randomUUID(),

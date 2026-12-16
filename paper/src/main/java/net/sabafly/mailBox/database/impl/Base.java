@@ -1638,6 +1638,19 @@ public abstract class Base implements Database {
     }
 
     @Override
+    public void setMailAttachmentOpened(UUID attachmentId, boolean opened) {
+        try (Connection conn = getConnection()) {
+            runner.execute(conn,
+                    "UPDATE mailbox_mail_attachments SET received = ? WHERE id = ?",
+                    opened,
+                    attachmentId.toString());
+        } catch (SQLException e) {
+            LOGGER.error("Failed to update opened state for mail attachment: {}", attachmentId, e);
+            throw MailException.databaseError("Failed to update mail attachment opened state", e);
+        }
+    }
+
+    @Override
     public List<IAttachment<?, ?>> getMailAttachments(MailImpl mail) {
         try (Connection conn = getConnection()) {
             return runner.query(conn, "SELECT * FROM mailbox_mail_attachments WHERE mail_id = ?", rs -> {

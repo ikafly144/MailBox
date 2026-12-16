@@ -27,6 +27,7 @@ import static net.kyori.adventure.text.minimessage.MiniMessage.miniMessage;
 public class MessageAttachment extends BaseAttachment<MessageAttachment, MessageContent> {
 
     private final MessageContent message;
+    private final @Nullable byte[] legacyFallbackBytes;
 
     public MessageAttachment(
             String name,
@@ -37,6 +38,7 @@ public class MessageAttachment extends BaseAttachment<MessageAttachment, Message
             Component message) {
         super(name, AttachmentType.MESSAGE, received, previewItem, receivedTime, expireDuration);
         this.message = new MessageContent(message);
+        this.legacyFallbackBytes = null;
     }
 
     public MessageAttachment(
@@ -47,8 +49,21 @@ public class MessageAttachment extends BaseAttachment<MessageAttachment, Message
             @Nullable LocalDateTime receivedTime,
             @Nullable Duration expireDuration,
             Component message) {
+        this(id, name, received, previewItem, receivedTime, expireDuration, message, null);
+    }
+
+    private MessageAttachment(
+            UUID id,
+            String name,
+            boolean received,
+            ItemStack previewItem,
+            @Nullable LocalDateTime receivedTime,
+            @Nullable Duration expireDuration,
+            Component message,
+            @Nullable byte[] legacyFallbackBytes) {
         super(id, name, AttachmentType.MESSAGE, received, previewItem, receivedTime, expireDuration);
         this.message = new MessageContent(message);
+        this.legacyFallbackBytes = legacyFallbackBytes == null ? null : legacyFallbackBytes.clone();
     }
 
     @Override
@@ -97,7 +112,14 @@ public class MessageAttachment extends BaseAttachment<MessageAttachment, Message
 
     @Override
     public byte[] serialize() {
-        return AttachmentNbt.toGzipBytes(toNbt());
+        try {
+            return AttachmentNbt.toGzipBytes(toNbt());
+        } catch (IllegalArgumentException e) {
+            if (legacyFallbackBytes != null) {
+                return legacyFallbackBytes.clone();
+            }
+            throw e;
+        }
     }
 
     public static MessageAttachment deserializeNbt(
@@ -141,29 +163,34 @@ public class MessageAttachment extends BaseAttachment<MessageAttachment, Message
                 previewItem,
                 receivedTime,
                 expireDuration,
-                miniMessage().deserialize(new String(data, StandardCharsets.UTF_8)));
+                miniMessage().deserialize(new String(data, StandardCharsets.UTF_8)),
+                data);
     }
 
     @Override
     public MessageAttachment create(boolean opened) {
         return new MessageAttachment(
+                UUID.randomUUID(),
                 getPlainName(),
                 opened,
                 getPreviewItem().clone(),
                 LocalDateTime.now(),
                 defaultExpiration(expireDuration()),
-                content().value());
+                content().value(),
+                legacyFallbackBytes);
     }
 
     @Override
     public MessageAttachment createTemplateCopy() {
         return new MessageAttachment(
+                UUID.randomUUID(),
                 getPlainName(),
                 false,
                 getPreviewItem().clone(),
                 null,
                 expireDuration(),
-                content().value());
+                content().value(),
+                legacyFallbackBytes);
     }
 
     @Override

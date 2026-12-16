@@ -32,6 +32,7 @@ public final class UnknownAttachment extends BaseAttachment<UnknownAttachment, N
     private final byte[] rawBytes;
     private final CompoundBinaryTag nbtPayload;
     private final NbtAttachmentContent content;
+    private final boolean nbtBacked;
 
     public UnknownAttachment(
             UUID id,
@@ -43,10 +44,25 @@ public final class UnknownAttachment extends BaseAttachment<UnknownAttachment, N
             @Nullable Duration expireDuration,
             byte[] rawBytes,
             CompoundBinaryTag nbtPayload) {
+        this(id, name, type, received, previewItem, receivedTime, expireDuration, rawBytes, nbtPayload, false);
+    }
+
+    private UnknownAttachment(
+            UUID id,
+            String name,
+            AttachmentType type,
+            boolean received,
+            ItemStack previewItem,
+            @Nullable LocalDateTime receivedTime,
+            @Nullable Duration expireDuration,
+            byte[] rawBytes,
+            CompoundBinaryTag nbtPayload,
+            boolean nbtBacked) {
         super(id, name, type, received, previewItem, receivedTime, expireDuration);
         this.rawBytes = Objects.requireNonNull(rawBytes, "rawBytes").clone();
         this.nbtPayload = Objects.requireNonNull(nbtPayload, "nbtPayload");
         this.content = new NbtAttachmentContent(type, this.nbtPayload);
+        this.nbtBacked = nbtBacked;
     }
 
     public static UnknownAttachment fromRawBytes(
@@ -67,7 +83,7 @@ public final class UnknownAttachment extends BaseAttachment<UnknownAttachment, N
             }
         }
         return new UnknownAttachment(
-                id, name, type, received, previewItem, receivedTime, expireDuration, rawBytes, decoded);
+                id, name, type, received, previewItem, receivedTime, expireDuration, rawBytes, decoded, false);
     }
 
     public static UnknownAttachment fromNbt(
@@ -81,7 +97,11 @@ public final class UnknownAttachment extends BaseAttachment<UnknownAttachment, N
             @Nullable Duration expireDuration) {
         byte[] encoded = AttachmentNbt.toGzipBytes(nbtPayload);
         return new UnknownAttachment(
-                id, name, type, received, previewItem, receivedTime, expireDuration, encoded, nbtPayload);
+                id, name, type, received, previewItem, receivedTime, expireDuration, encoded, nbtPayload, true);
+    }
+
+    public boolean isNbtBacked() {
+        return nbtBacked;
     }
 
     @Override
@@ -140,7 +160,8 @@ public final class UnknownAttachment extends BaseAttachment<UnknownAttachment, N
                 LocalDateTime.now(),
                 defaultExpiration(expireDuration()),
                 rawBytes.clone(),
-                nbtPayload);
+                nbtPayload,
+                nbtBacked);
     }
 
     @Override
@@ -154,7 +175,8 @@ public final class UnknownAttachment extends BaseAttachment<UnknownAttachment, N
                 null,
                 expireDuration(),
                 rawBytes.clone(),
-                nbtPayload);
+                nbtPayload,
+                nbtBacked);
     }
 
     @SuppressWarnings("UnstableApiUsage")

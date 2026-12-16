@@ -13,6 +13,7 @@ import net.sabafly.mailBox.mail.PlayerMailUser;
 import net.sabafly.mailBox.mail.SystemMailUser;
 import net.sabafly.mailBox.mail.attachments.CommandAttachment;
 import net.sabafly.mailBox.mail.attachments.ItemAttachment;
+import net.sabafly.mailBox.mail.attachments.MessageAttachment;
 import net.sabafly.mailBox.mail.attachments.UnknownAttachment;
 import net.sabafly.mailBox.mail.attachments.CurrencyAttachment;
 import net.sabafly.mailBox.module.extension.EconomyProvider;
@@ -801,6 +802,39 @@ class MailServiceCodTest {
                 () -> mailService.payCod(buyerPlayer, pendingCod.id()).join());
         assertEquals(buyerBalanceBefore, balances.get(buyerPlayer.getUniqueId()));
         assertEquals(CodStatus.PENDING, database.getMail(pendingCod.id()).orElseThrow().codStatus());
+    }
+
+    @Test
+    void rejectCodReturnsOversizedLegacyAttachmentToSenderWithoutFailing() {
+        String oversizedText = "r".repeat(300_000);
+        byte[] legacyBytes = oversizedText.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        MessageAttachment oversizedLegacy = MessageAttachment.deserialize(
+                UUID.randomUUID(), "HugeLegacyNotice", false, legacyBytes, dummyIcon, LocalDateTime.now(), Duration.ofDays(7));
+        MailImpl pendingCod = new MailImpl(
+                UUID.randomUUID(),
+                sellerUser,
+                buyerUser,
+                "Huge Legacy COD",
+                "body",
+                List.of(oversizedLegacy),
+                false,
+                LocalDateTime.now(),
+                100.0,
+                CodStatus.PENDING,
+                LocalDateTime.now().plusDays(1),
+                null);
+        database.createMail(pendingCod);
+
+        Mail rejected = mailService.rejectCod(buyerPlayer, pendingCod.id()).join();
+        assertEquals(CodStatus.REJECTED, rejected.codStatus());
+
+        List<MailImpl> sellerInbox = database.queryMails(sellerUser, MailQuery.defaultQuery());
+        assertEquals(1, sellerInbox.size());
+        assertEquals(1, sellerInbox.getFirst().attachmentsInternal().size());
+        MessageAttachment returned = assertInstanceOf(
+                MessageAttachment.class, sellerInbox.getFirst().attachmentsInternal().getFirst());
+        assertEquals(oversizedText, net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText()
+                .serialize(returned.content().value()));
     }
 
     private static final class TestH2 extends H2 {

@@ -62,6 +62,8 @@ public class ItemAttachment extends BaseAttachment<ItemAttachment, ItemContent> 
         );
     }
 
+    private final @Nullable byte[] legacyFallbackBytes;
+
     public ItemAttachment(
             UUID id,
             String name,
@@ -71,8 +73,22 @@ public class ItemAttachment extends BaseAttachment<ItemAttachment, ItemContent> 
             @Nullable Duration expireDuration,
             ItemStack item
     ) {
+        this(id, name, received, previewItem, receivedTime, expireDuration, item, null);
+    }
+
+    private ItemAttachment(
+            UUID id,
+            String name,
+            boolean received,
+            ItemStack previewItem,
+            @Nullable LocalDateTime receivedTime,
+            @Nullable Duration expireDuration,
+            ItemStack item,
+            @Nullable byte[] legacyFallbackBytes
+    ) {
         super(id, name, AttachmentType.ITEM, received, previewItem, receivedTime, expireDuration);
         this.itemStack = Objects.requireNonNull(item, "item");
+        this.legacyFallbackBytes = legacyFallbackBytes == null ? null : legacyFallbackBytes.clone();
     }
 
     private static Component getEffectiveName(ItemStack itemStack) {
@@ -143,7 +159,14 @@ public class ItemAttachment extends BaseAttachment<ItemAttachment, ItemContent> 
 
     @Override
     public byte[] serialize(ItemCodec codec) {
-        return AttachmentNbt.toGzipBytes(toNbt(codec));
+        try {
+            return AttachmentNbt.toGzipBytes(toNbt(codec));
+        } catch (IllegalArgumentException e) {
+            if (legacyFallbackBytes != null) {
+                return legacyFallbackBytes.clone();
+            }
+            throw e;
+        }
     }
 
     public static ItemAttachment deserializeNbt(
@@ -188,7 +211,7 @@ public class ItemAttachment extends BaseAttachment<ItemAttachment, ItemContent> 
             }
         }
         ItemStack item = codec.deserialize(data);
-        return new ItemAttachment(id, name, received, previewItem, receivedTime, expireDuration, item);
+        return new ItemAttachment(id, name, received, previewItem, receivedTime, expireDuration, item, data);
     }
 
     @Override
@@ -200,7 +223,8 @@ public class ItemAttachment extends BaseAttachment<ItemAttachment, ItemContent> 
                 getPreviewItem().clone(),
                 LocalDateTime.now(),
                 defaultExpiration(expireDuration()),
-                itemStack.clone()
+                itemStack.clone(),
+                legacyFallbackBytes
         );
     }
 
@@ -213,7 +237,8 @@ public class ItemAttachment extends BaseAttachment<ItemAttachment, ItemContent> 
                 getPreviewItem().clone(),
                 null,
                 expireDuration(),
-                itemStack.clone()
+                itemStack.clone(),
+                legacyFallbackBytes
         );
     }
 

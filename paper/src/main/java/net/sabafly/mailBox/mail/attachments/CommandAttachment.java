@@ -26,6 +26,7 @@ import java.util.regex.Matcher;
 public class CommandAttachment extends BaseAttachment<CommandAttachment, CommandContent> {
 
     private final CommandContent command;
+    private final @Nullable byte[] legacyFallbackBytes;
 
     public CommandAttachment(
             String name,
@@ -36,6 +37,7 @@ public class CommandAttachment extends BaseAttachment<CommandAttachment, Command
             String command) {
         super(name, AttachmentType.COMMAND, opened, previewItem, receivedTime, expireDuration);
         this.command = new CommandContent(command);
+        this.legacyFallbackBytes = null;
     }
 
     public CommandAttachment(
@@ -46,8 +48,21 @@ public class CommandAttachment extends BaseAttachment<CommandAttachment, Command
             @Nullable LocalDateTime receivedTime,
             @Nullable Duration expireDuration,
             String command) {
+        this(id, name, received, previewItem, receivedTime, expireDuration, command, null);
+    }
+
+    private CommandAttachment(
+            UUID id,
+            String name,
+            boolean received,
+            ItemStack previewItem,
+            @Nullable LocalDateTime receivedTime,
+            @Nullable Duration expireDuration,
+            String command,
+            @Nullable byte[] legacyFallbackBytes) {
         super(id, name, AttachmentType.COMMAND, received, previewItem, receivedTime, expireDuration);
         this.command = new CommandContent(command);
+        this.legacyFallbackBytes = legacyFallbackBytes == null ? null : legacyFallbackBytes.clone();
     }
 
     @Override
@@ -105,7 +120,14 @@ public class CommandAttachment extends BaseAttachment<CommandAttachment, Command
 
     @Override
     public byte[] serialize() {
-        return AttachmentNbt.toGzipBytes(toNbt());
+        try {
+            return AttachmentNbt.toGzipBytes(toNbt());
+        } catch (IllegalArgumentException e) {
+            if (legacyFallbackBytes != null) {
+                return legacyFallbackBytes.clone();
+            }
+            throw e;
+        }
     }
 
     public static CommandAttachment deserializeNbt(
@@ -136,29 +158,33 @@ public class CommandAttachment extends BaseAttachment<CommandAttachment, Command
                     previewItem, receivedTime, expireDuration);
         }
         return new CommandAttachment(id, name, received, previewItem, receivedTime, expireDuration,
-                new String(data, StandardCharsets.UTF_8));
+                new String(data, StandardCharsets.UTF_8), data);
     }
 
     @Override
     public CommandAttachment create(boolean opened) {
         return new CommandAttachment(
+                UUID.randomUUID(),
                 getPlainName(),
                 opened,
                 getPreviewItem().clone(),
                 LocalDateTime.now(),
                 defaultExpiration(expireDuration()),
-                content().value());
+                content().value(),
+                legacyFallbackBytes);
     }
 
     @Override
     public CommandAttachment createTemplateCopy() {
         return new CommandAttachment(
+                UUID.randomUUID(),
                 getPlainName(),
                 false,
                 getPreviewItem().clone(),
                 null,
                 expireDuration(),
-                content().value());
+                content().value(),
+                legacyFallbackBytes);
     }
 
     @Override

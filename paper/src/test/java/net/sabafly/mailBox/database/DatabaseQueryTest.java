@@ -8,6 +8,7 @@ import net.sabafly.mailBox.mail.MailTemplateImpl;
 import net.sabafly.mailBox.mail.PluginMailUser;
 import net.sabafly.mailBox.mail.SystemMailUser;
 import net.sabafly.mailBox.mail.attachments.CommandAttachment;
+import net.sabafly.mailBox.mail.attachments.MessageAttachment;
 import net.sabafly.mailBox.mail.attachments.ItemAttachment;
 import net.sabafly.mailbox.api.model.CodStatus;
 import net.sabafly.mailbox.api.model.MailMetadata;
@@ -438,5 +439,23 @@ class DatabaseQueryTest {
 
         assertThrows(IllegalStateException.class, () -> database.createMail(mail));
         assertTrue(database.getMail(mailId).isEmpty(), "Orphaned mail row must be rolled back");
+    }
+
+    @Test
+    void setMailAttachmentOpenedUpdatesFlagWithoutReserializingOversizedLegacyPayload() {
+        String oversizedText = "x".repeat(300_000);
+        byte[] legacyBytes = oversizedText.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        UUID attId = UUID.randomUUID();
+        MessageAttachment legacyMsg = MessageAttachment.deserialize(
+                attId, "HugeLegacy", false, legacyBytes, dummyIcon, LocalDateTime.now(), null);
+
+        MailImpl mail = createMail(bob, alice, "Huge", "body", false, LocalDateTime.now(), List.of(legacyMsg));
+        assertFalse(database.getMail(mail.id()).orElseThrow().attachmentsInternal().getFirst().opened());
+
+        database.setMailAttachmentOpened(attId, true);
+        MailImpl reloaded = database.getMail(mail.id()).orElseThrow();
+        assertTrue(reloaded.attachmentsInternal().getFirst().opened());
+        assertEquals(oversizedText, net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText()
+                .serialize(((MessageAttachment) reloaded.attachmentsInternal().getFirst()).content().value()));
     }
 }

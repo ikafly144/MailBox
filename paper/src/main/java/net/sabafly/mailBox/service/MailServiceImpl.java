@@ -754,7 +754,7 @@ public class MailServiceImpl implements MailService {
               return CompletableFuture.completedFuture(false);
             }
             return executor.supplyAsync(() -> {
-              database.updateMailAttachment(pair.mail(), pair.attachment());
+              database.setMailAttachmentOpened(pair.attachment().getId(), true);
               statsInvalidator.accept(pair.mail().receiver().id());
               return true;
             });
@@ -852,7 +852,7 @@ public class MailServiceImpl implements MailService {
             return executor.supplyAsync(() -> {
               Set<UUID> affectedReceivers = new LinkedHashSet<>();
               for (MailAttachmentPair pair : executed.claimedPairs()) {
-                database.updateMailAttachment(pair.mail(), pair.attachment());
+                database.setMailAttachmentOpened(pair.attachment().getId(), true);
                 affectedReceivers.add(pair.mail().receiver().id());
               }
               affectedReceivers.forEach(statsInvalidator);
