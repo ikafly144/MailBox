@@ -102,7 +102,9 @@ public interface IAttachment<T extends IAttachment<T, C>, C extends AttachmentCo
         return Optional.of(receivedTime.plus(expireDuration));
     }
 
-    byte[] serialize();
+    default byte[] serialize() {
+        return AttachmentNbt.toGzipBytes(toNbt());
+    }
 
     default byte[] serialize(ItemCodec codec) {
         return serialize();
@@ -160,19 +162,27 @@ public interface IAttachment<T extends IAttachment<T, C>, C extends AttachmentCo
                 return UnknownAttachment.fromRawBytes(
                         uuid, name, type, received, data, previewItem, receivedTime, expireTime);
             }
-            if (AttachmentNbt.looksLikeGzip(data)) {
-                return handler.get().deserializeNbt(
-                        uuid,
-                        name,
-                        received,
-                        AttachmentNbt.fromGzipBytes(data),
-                        previewItem,
-                        receivedTime,
-                        expireTime,
-                        codec);
+            try {
+                if (AttachmentNbt.looksLikeGzip(data)) {
+                    return handler.get().deserializeNbt(
+                            uuid,
+                            name,
+                            received,
+                            AttachmentNbt.fromGzipBytes(data),
+                            previewItem,
+                            receivedTime,
+                            expireTime,
+                            codec);
+                }
+                return handler.get().deserializeLegacy(
+                        uuid, name, received, data, previewItem, receivedTime, expireTime, codec);
+            } catch (RuntimeException e) {
+                MailBox.logger().warn(
+                        "Failed to deserialize attachment {} of type {}; preserving losslessly as UnknownAttachment",
+                        uuid, type.asString(), e);
+                return UnknownAttachment.fromRawBytes(
+                        uuid, name, type, received, data, previewItem, receivedTime, expireTime);
             }
-            return handler.get().deserializeLegacy(
-                    uuid, name, received, data, previewItem, receivedTime, expireTime, codec);
         }
 
         // Standalone unit-test fallback when MailBox plugin/ModuleExtensions is not booted

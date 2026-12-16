@@ -156,7 +156,9 @@ public class ItemAttachment extends BaseAttachment<ItemAttachment, ItemContent> 
             @Nullable Duration expireDuration,
             ItemCodec codec
     ) {
-        byte[] itemBytes = payload.getByteArray("item");
+        byte[] itemBytes = payload.keySet().contains("item")
+                ? payload.getByteArray("item")
+                : AttachmentNbt.toGzipBytes(payload);
         if (itemBytes.length == 0) {
             throw new IllegalArgumentException("Missing 'item' payload in ItemAttachment NBT");
         }

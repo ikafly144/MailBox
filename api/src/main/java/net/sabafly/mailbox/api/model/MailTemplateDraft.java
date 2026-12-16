@@ -69,7 +69,7 @@ public record MailTemplateDraft(
         if (!Double.isFinite(codPrice) || codPrice < 0.0) {
             throw new IllegalArgumentException("codPrice must be finite and >= 0: " + codPrice);
         }
-        if (codPrice > 0.0 && attachments.stream().anyMatch(a -> a.type() == AttachmentType.CURRENCY)) {
+        if (codPrice > 0.0 && attachments.stream().anyMatch(a -> a.type().equals(AttachmentType.CURRENCY))) {
             throw new IllegalArgumentException("COD mail template cannot contain Vault currency attachments");
         }
         Objects.requireNonNull(metadata, "metadata");

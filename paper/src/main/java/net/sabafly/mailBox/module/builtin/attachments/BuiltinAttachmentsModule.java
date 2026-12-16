@@ -107,14 +107,6 @@ public final class BuiltinAttachmentsModule implements MailBoxModule {
         }
 
         @Override
-        public CompoundBinaryTag serializeNbt(IAttachment<?, ?> attachment, ItemCodec codec) {
-            if (attachment instanceof ItemAttachment item) {
-                return item.toNbt(codec);
-            }
-            return attachment.toNbt();
-        }
-
-        @Override
         public @Nullable IAttachment<?, ?> fromApi(Attachment<?> attachment, boolean template) {
             if (attachment.content() instanceof NbtAttachmentContent nbt) {
                 ItemStack preview = PaperMailItems.toItemStack(attachment.icon());
@@ -154,11 +146,6 @@ public final class BuiltinAttachmentsModule implements MailBoxModule {
                 @Nullable Duration expireDuration, ItemCodec codec) {
             return CurrencyAttachment.deserialize(
                     id, name, received, legacyData, previewItem, receivedTime, expireDuration);
-        }
-
-        @Override
-        public CompoundBinaryTag serializeNbt(IAttachment<?, ?> attachment, ItemCodec codec) {
-            return attachment.toNbt();
         }
 
         @Override
@@ -203,11 +190,6 @@ public final class BuiltinAttachmentsModule implements MailBoxModule {
         }
 
         @Override
-        public CompoundBinaryTag serializeNbt(IAttachment<?, ?> attachment, ItemCodec codec) {
-            return attachment.toNbt();
-        }
-
-        @Override
         public @Nullable IAttachment<?, ?> fromApi(Attachment<?> attachment, boolean template) {
             if (attachment.content() instanceof NbtAttachmentContent nbt) {
                 ItemStack preview = PaperMailItems.toItemStack(attachment.icon());
@@ -246,11 +228,6 @@ public final class BuiltinAttachmentsModule implements MailBoxModule {
                 @Nullable Duration expireDuration, ItemCodec codec) {
             return MessageAttachment.deserialize(
                     id, name, received, legacyData, previewItem, receivedTime, expireDuration);
-        }
-
-        @Override
-        public CompoundBinaryTag serializeNbt(IAttachment<?, ?> attachment, ItemCodec codec) {
-            return attachment.toNbt();
         }
 
         @Override

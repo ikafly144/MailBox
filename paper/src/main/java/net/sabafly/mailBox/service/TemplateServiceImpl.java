@@ -101,7 +101,7 @@ public class TemplateServiceImpl implements TemplateService {
         template.metadata().keys().forEach(MailMetadataKeys::requireNotReserved);
         return executor.supplyAsync(() -> {
             if (template.codPrice() > 0.0
-                    && template.attachments().stream().anyMatch(a -> a.type() == AttachmentType.CURRENCY)) {
+                    && template.attachments().stream().anyMatch(a -> a.type().equals(AttachmentType.CURRENCY))) {
                 throw MailException.codInvalidAmount("COD mail template cannot contain Vault currency attachments");
             }
             MailTemplateImpl impl = template instanceof MailTemplateImpl existing
@@ -357,7 +357,7 @@ public class TemplateServiceImpl implements TemplateService {
         if (template.attachmentsInternal().isEmpty()) {
             throw MailException.missingRequirements("COD template requires at least one attachment");
         }
-        if (template.attachmentsInternal().stream().anyMatch(a -> a.getType() == AttachmentType.CURRENCY)) {
+        if (template.attachmentsInternal().stream().anyMatch(a -> a.getType().equals(AttachmentType.CURRENCY))) {
             throw MailException.codInvalidAmount("COD mail template cannot contain Vault currency attachments");
         }
     }
@@ -370,6 +370,6 @@ public class TemplateServiceImpl implements TemplateService {
         return cfg.cod.enabled
                 && vaultEnabledSupplier.getAsBoolean()
                 && !announcement.attachmentsInternal().isEmpty()
-                && announcement.attachmentsInternal().stream().noneMatch(a -> a.getType() == AttachmentType.CURRENCY);
+                && announcement.attachmentsInternal().stream().noneMatch(a -> a.getType().equals(AttachmentType.CURRENCY));
     }
 }

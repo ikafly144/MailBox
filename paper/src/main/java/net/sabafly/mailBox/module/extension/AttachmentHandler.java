@@ -63,11 +63,6 @@ public interface AttachmentHandler {
     }
 
     /**
-     * Encodes an {@link IAttachment} into its platform-independent NBT payload.
-     */
-    CompoundBinaryTag serializeNbt(IAttachment<?, ?> attachment, ItemCodec codec);
-
-    /**
      * Optionally converts an API {@link Attachment} (such as a generic
      * {@code NbtAttachmentContent}) into a typed {@link IAttachment} for delivery
      * or template storage. Returns {@code null} to fall back to default handling.

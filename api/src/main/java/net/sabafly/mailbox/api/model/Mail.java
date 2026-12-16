@@ -76,6 +76,17 @@ public interface Mail {
     }
 
     /**
+     * @return {@code true} if the mail allows claiming attachments and has at
+     *         least one attachment whose {@link MailAttachment#canClaim()} is {@code true}
+     */
+    default boolean hasClaimableAttachments() {
+        if (!canClaimAttachments()) {
+            return false;
+        }
+        return attachments().stream().anyMatch(MailAttachment::canClaim);
+    }
+
+    /**
      * @return count of attachments that can currently be claimed and are unclaimed
      *         and unexpired
      */

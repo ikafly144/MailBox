@@ -159,7 +159,7 @@ public class TemplateBasicEditDialogScreen extends DialogScreen {
             }
         }
         if (codPrice > 0.0 && template.attachmentsInternal().stream()
-                .anyMatch(a -> a.getType() == AttachmentType.CURRENCY)) {
+                .anyMatch(a -> a.getType().equals(AttachmentType.CURRENCY))) {
             this.errorMessage = miniMessage().deserialize(msg.templateCodVaultForbidden);
             refresh();
             return;

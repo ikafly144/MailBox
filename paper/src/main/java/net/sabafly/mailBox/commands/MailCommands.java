@@ -404,7 +404,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                                                                                                         .getTemplateAttachments(
                                                                                                                                                                         template)
                                                                                                                                                         .stream()
-                                                                                                                                                        .anyMatch(a -> a.getType() == AttachmentType.CURRENCY)) {
+                                                                                                                                                        .anyMatch(a -> a.getType().equals(AttachmentType.CURRENCY))) {
                                                                                                                                                 context.getSource()
                                                                                                                                                                 .getSender()
                                                                                                                                                                 .sendMessage(miniMessage()
@@ -722,7 +722,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                 return node.executes(context -> {
                         var template = context.getArgument("template", MailTemplateImpl.class);
                         var attachment = attachmentGetter.apply(context).build();
-                        if (template.codPrice() > 0.0 && attachment.type() == AttachmentType.CURRENCY) {
+                        if (template.codPrice() > 0.0 && attachment.type().equals(AttachmentType.CURRENCY)) {
                                 context.getSource().getSender().sendMessage(
                                                 miniMessage().deserialize(messages().templateCodVaultForbidden));
                                 return Command.SINGLE_SUCCESS;

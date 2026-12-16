@@ -410,7 +410,7 @@ public class MailServiceImpl implements MailService {
             "COD mail requires at least one attachment"));
       }
       if (attachments.stream().anyMatch(
-          a -> a.getType() == AttachmentType.CURRENCY)) {
+          a -> a.getType().equals(AttachmentType.CURRENCY))) {
         return CompletableFuture.failedFuture(MailException.codInvalidAmount(
             "COD mail cannot include currency attachments"));
       }
@@ -1576,7 +1576,7 @@ public class MailServiceImpl implements MailService {
         return CompletableFuture.failedFuture(
             MailException.missingRequirements("COD mail requires at least one attachment"));
       }
-      if (attachments.stream().anyMatch(a -> a.getType() == AttachmentType.CURRENCY)) {
+      if (attachments.stream().anyMatch(a -> a.getType().equals(AttachmentType.CURRENCY))) {
         return CompletableFuture.failedFuture(
             MailException.codInvalidAmount("COD mail cannot include currency attachments"));
       }

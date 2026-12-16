@@ -177,7 +177,7 @@ public class ScheduleManager {
             return true;
         }
         return !template.attachmentsInternal().isEmpty()
-                && template.attachmentsInternal().stream().noneMatch(a -> a.getType() == AttachmentType.CURRENCY)
+                && template.attachmentsInternal().stream().noneMatch(a -> a.getType().equals(AttachmentType.CURRENCY))
                 && MailBox.config().cod.enabled
                 && EconomyUtils.isAvailable();
     }

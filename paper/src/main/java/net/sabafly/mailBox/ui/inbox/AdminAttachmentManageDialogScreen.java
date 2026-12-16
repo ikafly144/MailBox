@@ -140,7 +140,7 @@ public class AdminAttachmentManageDialogScreen extends DialogScreen {
                                 refresh();
                             }))));
 
-            if (mail.canClaimAttachments() && mail.hasUnclaimedAttachments()) {
+            if (mail.hasClaimableAttachments()) {
                 actions.add(DialogBuilderHelper.button(
                         miniMessage().deserialize(msg.adminClaimAllAttachmentsButton),
                         BUTTON_WIDTH,

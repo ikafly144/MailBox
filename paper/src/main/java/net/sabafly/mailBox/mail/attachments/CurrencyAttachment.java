@@ -277,15 +277,23 @@ public class CurrencyAttachment extends BaseAttachment<CurrencyAttachment, Curre
             String ignoredName,
             boolean received,
             byte[] data,
-            ItemStack ignoredPreviewItem,
+            ItemStack previewItem,
             @Nullable LocalDateTime receivedTime,
             @Nullable Duration expireDuration) {
         if (AttachmentNbt.looksLikeGzip(data)) {
             return deserializeNbt(id, ignoredName, received, AttachmentNbt.fromGzipBytes(data),
-                    ignoredPreviewItem, receivedTime, expireDuration);
+                    previewItem, receivedTime, expireDuration);
         }
         CurrencyContent decoded = decodePayload(data);
-        return new CurrencyAttachment(id, received, receivedTime, expireDuration, decoded.amount(), decoded.currency());
+        return new CurrencyAttachment(
+                id,
+                EconomyUtils.formatSafe(decoded.amount(), decoded.currency()),
+                received,
+                previewItem,
+                receivedTime,
+                expireDuration,
+                decoded.amount(),
+                decoded.currency());
     }
 
     @Override

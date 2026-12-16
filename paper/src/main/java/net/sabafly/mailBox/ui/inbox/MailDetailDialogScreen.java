@@ -325,7 +325,7 @@ public class MailDetailDialogScreen extends DialogScreen {
     }
 
     private void addOwnerActions(List<ActionButton> actions, Mail mail, Messages msg) {
-        if (mail.canClaimAttachments() && mail.hasUnclaimedAttachments()) {
+        if (mail.hasClaimableAttachments()) {
             actions.add(DialogBuilderHelper.button(
                     miniMessage().deserialize(msg.claimAllButton),
                     BUTTON_WIDTH,
