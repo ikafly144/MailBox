@@ -1,6 +1,8 @@
 package net.sabafly.mailBox.mail.attachments;
 
+import net.kyori.adventure.nbt.BinaryTag;
 import net.kyori.adventure.nbt.CompoundBinaryTag;
+import net.kyori.adventure.nbt.StringBinaryTag;
 import net.kyori.adventure.text.Component;
 import net.sabafly.mailbox.api.attachment.AttachmentNbt;
 import net.sabafly.mailBox.module.extension.ResolvedCurrency;
@@ -200,10 +202,7 @@ public class CurrencyAttachment extends BaseAttachment<CurrencyAttachment, Curre
         if (AttachmentNbt.looksLikeGzip(data)) {
             try {
                 CompoundBinaryTag tag = AttachmentNbt.fromGzipBytes(data);
-                BigDecimal amount = new BigDecimal(tag.getString("amount"));
-                String rawCurrency = tag.getString("currency");
-                CurrencyId currency = rawCurrency.isEmpty() ? null : CurrencyId.parse(rawCurrency);
-                return new CurrencyContent(amount, currency);
+                return decodeNbtContent(tag);
             } catch (IllegalArgumentException ignored) {
                 // Legacy double+currencyId payloads whose double begins with 0x1F 0x8B are not GZIP.
             }
@@ -259,6 +258,26 @@ public class CurrencyAttachment extends BaseAttachment<CurrencyAttachment, Curre
         return new CurrencyContent(amount, currency);
     }
 
+    private static CurrencyContent decodeNbtContent(CompoundBinaryTag payload) {
+        BinaryTag amountTag = payload.get("amount");
+        if (!(amountTag instanceof StringBinaryTag amountStr)) {
+            throw new IllegalArgumentException(
+                    "Missing or unsupported 'amount' tag in CurrencyAttachment NBT: " + amountTag);
+        }
+        BigDecimal amount = new BigDecimal(amountStr.value());
+        BinaryTag currencyTag = payload.get("currency");
+        @Nullable CurrencyId currency;
+        if (currencyTag == null) {
+            currency = null;
+        } else if (currencyTag instanceof StringBinaryTag currencyStr) {
+            currency = currencyStr.value().isEmpty() ? null : CurrencyId.parse(currencyStr.value());
+        } else {
+            throw new IllegalArgumentException(
+                    "Unsupported 'currency' tag in CurrencyAttachment NBT: " + currencyTag);
+        }
+        return new CurrencyContent(amount, currency);
+    }
+
     public static CurrencyAttachment deserializeNbt(
             UUID id,
             String ignoredName,
@@ -267,18 +286,16 @@ public class CurrencyAttachment extends BaseAttachment<CurrencyAttachment, Curre
             ItemStack previewItem,
             @Nullable LocalDateTime receivedTime,
             @Nullable Duration expireDuration) {
-        BigDecimal amount = new BigDecimal(payload.getString("amount"));
-        String rawCurrency = payload.getString("currency");
-        CurrencyId currency = rawCurrency.isEmpty() ? null : CurrencyId.parse(rawCurrency);
+        CurrencyContent decoded = decodeNbtContent(payload);
         return new CurrencyAttachment(
                 id,
-                EconomyUtils.formatSafe(amount, currency),
+                EconomyUtils.formatSafe(decoded.amount(), decoded.currency()),
                 received,
                 previewItem,
                 receivedTime,
                 expireDuration,
-                amount,
-                currency);
+                decoded.amount(),
+                decoded.currency());
     }
 
     public static CurrencyAttachment deserialize(

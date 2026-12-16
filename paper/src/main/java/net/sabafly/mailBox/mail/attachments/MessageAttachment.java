@@ -17,6 +17,9 @@ import org.bukkit.inventory.ItemType;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -84,6 +87,18 @@ public class MessageAttachment extends BaseAttachment<MessageAttachment, Message
 
     private static final int MAX_NBT_MODIFIED_UTF8_BYTES = 65_535;
 
+    private static String decodeStrictUtf8(byte[] bytes) {
+        try {
+            return StandardCharsets.UTF_8.newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(bytes))
+                    .toString();
+        } catch (CharacterCodingException e) {
+            throw new IllegalArgumentException("Invalid UTF-8 bytes in MessageAttachment NBT", e);
+        }
+    }
+
     private static int modifiedUtf8Length(String value) {
         int len = 0;
         for (int i = 0; i < value.length(); i++) {
@@ -140,7 +155,7 @@ public class MessageAttachment extends BaseAttachment<MessageAttachment, Message
         if (tag instanceof StringBinaryTag str) {
             serialized = str.value();
         } else if (tag instanceof ByteArrayBinaryTag bytes) {
-            serialized = new String(bytes.value(), StandardCharsets.UTF_8);
+            serialized = decodeStrictUtf8(bytes.value());
         } else {
             throw new IllegalArgumentException(
                     "Missing or unsupported 'message' tag in MessageAttachment NBT: " + tag);

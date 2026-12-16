@@ -574,4 +574,59 @@ class AttachmentModularizationTest {
             assertEquals("notice Special body", ((CommandAttachment) handled).content().value());
         }
     }
+
+    @Test
+    void invalidUtf8ByteArrayAndWrongTypedCurrencyTagFallBackToUnknownAttachment() {
+        ModuleExtensions extensions = new ModuleExtensions();
+        BuiltinAttachmentsModule.registerDefaultHandlers(extensions);
+        ItemStack icon = Mockito.mock(ItemStack.class);
+        LocalDateTime now = LocalDateTime.now();
+
+        byte[] invalidUtf8 = new byte[] { (byte) 0xC3, 0x28 };
+
+        // Invalid UTF-8 in CommandAttachment ByteArrayBinaryTag must NOT silently replace with U+FFFD
+        byte[] badCmdBytes = AttachmentNbt.toGzipBytes(
+                CompoundBinaryTag.builder().putByteArray("command", invalidUtf8).build());
+        IAttachment<?, ?> badCmd = IAttachment.deserialize(
+                AttachmentType.COMMAND, UUID.randomUUID(), "BadUtf8Cmd", false, badCmdBytes,
+                icon, now, null, ItemCodec.BUKKIT, extensions);
+        assertInstanceOf(UnknownAttachment.class, badCmd);
+        assertArrayEquals(badCmdBytes, badCmd.serialize());
+
+        // Invalid UTF-8 in MessageAttachment ByteArrayBinaryTag must NOT silently replace with U+FFFD
+        byte[] badMsgBytes = AttachmentNbt.toGzipBytes(
+                CompoundBinaryTag.builder().putByteArray("message", invalidUtf8).build());
+        IAttachment<?, ?> badMsg = IAttachment.deserialize(
+                AttachmentType.MESSAGE, UUID.randomUUID(), "BadUtf8Msg", false, badMsgBytes,
+                icon, now, null, ItemCodec.BUKKIT, extensions);
+        assertInstanceOf(UnknownAttachment.class, badMsg);
+        assertArrayEquals(badMsgBytes, badMsg.serialize());
+
+        // Wrong-typed currency tag (IntBinaryTag) must NOT silently coerce to default currency (null)
+        byte[] badCurrencyBytes = AttachmentNbt.toGzipBytes(
+                CompoundBinaryTag.builder().putString("amount", "10").putInt("currency", 42).build());
+        IAttachment<?, ?> badCurrency = IAttachment.deserialize(
+                AttachmentType.CURRENCY, UUID.randomUUID(), "BadCurrencyTag", false, badCurrencyBytes,
+                icon, now, null, ItemCodec.BUKKIT, extensions);
+        assertInstanceOf(UnknownAttachment.class, badCurrency);
+        assertArrayEquals(badCurrencyBytes, badCurrency.serialize());
+        assertThrows(IllegalArgumentException.class, () -> CurrencyAttachment.decodePayload(badCurrencyBytes));
+
+        // Missing currency key and empty string currency key remain accepted as default currency (null)
+        byte[] missingCurrencyBytes = AttachmentNbt.toGzipBytes(
+                CompoundBinaryTag.builder().putString("amount", "10").build());
+        IAttachment<?, ?> okMissing = IAttachment.deserialize(
+                AttachmentType.CURRENCY, UUID.randomUUID(), "OkDefault", false, missingCurrencyBytes,
+                icon, now, null, ItemCodec.BUKKIT, extensions);
+        assertInstanceOf(CurrencyAttachment.class, okMissing);
+        assertNull(((CurrencyAttachment) okMissing).content().currency());
+
+        byte[] emptyCurrencyBytes = AttachmentNbt.toGzipBytes(
+                CompoundBinaryTag.builder().putString("amount", "10").putString("currency", "").build());
+        IAttachment<?, ?> okEmpty = IAttachment.deserialize(
+                AttachmentType.CURRENCY, UUID.randomUUID(), "OkEmpty", false, emptyCurrencyBytes,
+                icon, now, null, ItemCodec.BUKKIT, extensions);
+        assertInstanceOf(CurrencyAttachment.class, okEmpty);
+        assertNull(((CurrencyAttachment) okEmpty).content().currency());
+    }
 }
