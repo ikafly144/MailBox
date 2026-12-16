@@ -1,20 +1,26 @@
 package net.sabafly.mailBox.mail;
 
 import net.kyori.adventure.text.Component;
+import net.sabafly.mailBox.MailBox;
 import net.sabafly.mailBox.database.ItemCodec;
 import net.sabafly.mailBox.mail.attachments.CommandAttachment;
+import net.sabafly.mailBox.mail.attachments.CurrencyAttachment;
 import net.sabafly.mailBox.mail.attachments.ItemAttachment;
 import net.sabafly.mailBox.mail.attachments.MessageAttachment;
-import net.sabafly.mailBox.mail.attachments.CurrencyAttachment;
+import net.sabafly.mailBox.mail.attachments.UnknownAttachment;
+import net.sabafly.mailBox.module.extension.AttachmentHandler;
+import net.sabafly.mailBox.module.extension.ModuleExtensions;
 import net.sabafly.mailbox.api.attachment.Attachment;
 import net.sabafly.mailbox.api.attachment.AttachmentContent;
+import net.sabafly.mailbox.api.attachment.AttachmentNbt;
 import net.sabafly.mailbox.api.attachment.AttachmentType;
 import net.sabafly.mailbox.api.attachment.CommandContent;
+import net.sabafly.mailbox.api.attachment.CurrencyContent;
 import net.sabafly.mailbox.api.attachment.ItemContent;
 import net.sabafly.mailbox.api.attachment.MailAttachment;
 import net.sabafly.mailbox.api.attachment.MailItem;
 import net.sabafly.mailbox.api.attachment.MessageContent;
-import net.sabafly.mailbox.api.attachment.CurrencyContent;
+import net.sabafly.mailbox.api.attachment.NbtAttachmentContent;
 import net.sabafly.mailbox.api.paper.PaperMailItems;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
@@ -124,93 +130,136 @@ public interface IAttachment<T extends IAttachment<T, C>, C extends AttachmentCo
             @Nullable LocalDateTime receivedTime,
             @Nullable Duration expireTime,
             ItemCodec codec) {
-        return switch (type) {
-            case ITEM ->
-                ItemAttachment.deserialize(uuid, name, received, data, previewItem, receivedTime, expireTime, codec);
-            case CURRENCY ->
-                CurrencyAttachment.deserialize(uuid, name, received, data, previewItem, receivedTime, expireTime);
-            case COMMAND ->
-                CommandAttachment.deserialize(uuid, name, received, data, previewItem, receivedTime, expireTime);
-            case MESSAGE ->
-                MessageAttachment.deserialize(uuid, name, received, data, previewItem, receivedTime, expireTime);
-        };
+        return deserialize(
+                type,
+                uuid,
+                name,
+                received,
+                data,
+                previewItem,
+                receivedTime,
+                expireTime,
+                codec,
+                MailBox.tryExtensions().orElse(null));
+    }
+
+    static IAttachment<?, ?> deserialize(
+            AttachmentType type,
+            UUID uuid,
+            String name,
+            boolean received,
+            byte[] data,
+            ItemStack previewItem,
+            @Nullable LocalDateTime receivedTime,
+            @Nullable Duration expireTime,
+            ItemCodec codec,
+            @Nullable ModuleExtensions extensions) {
+        if (extensions != null) {
+            Optional<AttachmentHandler> handler = extensions.attachmentHandler(type);
+            if (handler.isEmpty()) {
+                return UnknownAttachment.fromRawBytes(
+                        uuid, name, type, received, data, previewItem, receivedTime, expireTime);
+            }
+            if (AttachmentNbt.looksLikeGzip(data)) {
+                return handler.get().deserializeNbt(
+                        uuid,
+                        name,
+                        received,
+                        AttachmentNbt.fromGzipBytes(data),
+                        previewItem,
+                        receivedTime,
+                        expireTime,
+                        codec);
+            }
+            return handler.get().deserializeLegacy(
+                    uuid, name, received, data, previewItem, receivedTime, expireTime, codec);
+        }
+
+        // Standalone unit-test fallback when MailBox plugin/ModuleExtensions is not booted
+        if (type.equals(AttachmentType.ITEM)) {
+            return ItemAttachment.deserialize(uuid, name, received, data, previewItem, receivedTime, expireTime, codec);
+        } else if (type.equals(AttachmentType.CURRENCY)) {
+            return CurrencyAttachment.deserialize(uuid, name, received, data, previewItem, receivedTime, expireTime);
+        } else if (type.equals(AttachmentType.COMMAND)) {
+            return CommandAttachment.deserialize(uuid, name, received, data, previewItem, receivedTime, expireTime);
+        } else if (type.equals(AttachmentType.MESSAGE)) {
+            return MessageAttachment.deserialize(uuid, name, received, data, previewItem, receivedTime, expireTime);
+        }
+        return UnknownAttachment.fromRawBytes(
+                uuid, name, type, received, data, previewItem, receivedTime, expireTime);
     }
 
     static IAttachment<?, ?> fromApi(Attachment<?> attachment) {
-        if (attachment instanceof IAttachment<?, ?> internal) {
-            return internal.create();
-        }
-        ItemStack iconStack = PaperMailItems.toItemStack(attachment.icon());
-        return switch (attachment.content()) {
-            case ItemContent itemContent -> new ItemAttachment(
-                    UUID.randomUUID(),
-                    attachment.name(),
-                    false,
-                    iconStack,
-                    LocalDateTime.now(),
-                    attachment.expireDuration(),
-                    PaperMailItems.toItemStack(itemContent.value()));
-            case CommandContent commandContent -> new CommandAttachment(
-                    attachment.name(),
-                    false,
-                    iconStack,
-                    LocalDateTime.now(),
-                    attachment.expireDuration(),
-                    commandContent.value());
-            case MessageContent messageContent -> new MessageAttachment(
-                    attachment.name(),
-                    false,
-                    iconStack,
-                    LocalDateTime.now(),
-                    attachment.expireDuration(),
-                    messageContent.value());
-            case CurrencyContent vaultContent -> new CurrencyAttachment(
-                    attachment.name(),
-                    false,
-                    iconStack,
-                    LocalDateTime.now(),
-                    attachment.expireDuration(),
-                    vaultContent.amount(),
-                    vaultContent.currency());
-        };
+        return convertFromApi(attachment, false);
     }
 
     static IAttachment<?, ?> templateFromApi(Attachment<?> attachment) {
+        return convertFromApi(attachment, true);
+    }
+
+    private static IAttachment<?, ?> convertFromApi(Attachment<?> attachment, boolean template) {
         if (attachment instanceof IAttachment<?, ?> internal) {
-            return internal.createTemplateCopy();
+            return template ? internal.createTemplateCopy() : internal.create();
+        }
+        Optional<AttachmentHandler> handler = MailBox.tryExtensions()
+                .flatMap(ext -> ext.attachmentHandler(attachment.type()));
+        if (handler.isPresent()) {
+            IAttachment<?, ?> converted = handler.get().fromApi(attachment, template);
+            if (converted != null) {
+                return converted;
+            }
         }
         ItemStack iconStack = PaperMailItems.toItemStack(attachment.icon());
+        LocalDateTime receivedTime = template ? null : LocalDateTime.now();
         return switch (attachment.content()) {
             case ItemContent itemContent -> new ItemAttachment(
                     UUID.randomUUID(),
                     attachment.name(),
                     false,
                     iconStack,
-                    null,
+                    receivedTime,
                     attachment.expireDuration(),
                     PaperMailItems.toItemStack(itemContent.value()));
             case CommandContent commandContent -> new CommandAttachment(
                     attachment.name(),
                     false,
                     iconStack,
-                    null,
+                    receivedTime,
                     attachment.expireDuration(),
                     commandContent.value());
             case MessageContent messageContent -> new MessageAttachment(
                     attachment.name(),
                     false,
                     iconStack,
-                    null,
+                    receivedTime,
                     attachment.expireDuration(),
                     messageContent.value());
             case CurrencyContent vaultContent -> new CurrencyAttachment(
                     attachment.name(),
                     false,
                     iconStack,
-                    null,
+                    receivedTime,
                     attachment.expireDuration(),
                     vaultContent.amount(),
                     vaultContent.currency());
+            case NbtAttachmentContent nbtContent -> UnknownAttachment.fromNbt(
+                    UUID.randomUUID(),
+                    attachment.name(),
+                    nbtContent.type(),
+                    false,
+                    nbtContent.value(),
+                    iconStack,
+                    receivedTime,
+                    attachment.expireDuration());
+            default -> UnknownAttachment.fromNbt(
+                    UUID.randomUUID(),
+                    attachment.name(),
+                    attachment.type(),
+                    false,
+                    attachment.toNbt(),
+                    iconStack,
+                    receivedTime,
+                    attachment.expireDuration());
         };
     }
 

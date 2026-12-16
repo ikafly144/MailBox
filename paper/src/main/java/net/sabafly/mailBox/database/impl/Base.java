@@ -1469,10 +1469,7 @@ public abstract class Base implements Database {
     }
 
     public static AttachmentType parseAttachmentType(String raw) {
-        if ("VAULT_VALUE".equals(raw)) {
-            return AttachmentType.CURRENCY;
-        }
-        return AttachmentType.valueOf(raw);
+        return AttachmentType.parse(raw);
     }
 
     private IAttachment<?, ?> deserializeAttachmentRow(ResultSet rs, boolean includeReceiveTime) throws SQLException {
@@ -1499,7 +1496,7 @@ public abstract class Base implements Database {
         return new Object[] {
                 attachment.getId().toString(),
                 mail.id().toString(),
-                attachment.getType().name(),
+                attachment.getType().asString(),
                 attachment.getPlainName(),
                 attachment.opened(),
                 itemCodec.serialize(attachment.getPreviewItem()),
@@ -1511,7 +1508,7 @@ public abstract class Base implements Database {
 
     private Object[] attachmentUpdateParams(IAttachment<?, ?> attachment) {
         return new Object[] {
-                attachment.getType().name(),
+                attachment.getType().asString(),
                 attachment.getPlainName(),
                 attachment.opened(),
                 itemCodec.serialize(attachment.getPreviewItem()),
@@ -1525,7 +1522,7 @@ public abstract class Base implements Database {
         return new Object[] {
                 attachment.getId().toString(),
                 template.id().toString(),
-                attachment.getType().name(),
+                attachment.getType().asString(),
                 attachment.getPlainName(),
                 attachment.opened(),
                 itemCodec.serialize(attachment.getPreviewItem()),
@@ -2606,7 +2603,7 @@ public abstract class Base implements Database {
             params[i] = new Object[] {
                     attachment.getId().toString(),
                     annIdStr,
-                    attachment.getType().name(),
+                    attachment.getType().asString(),
                     attachment.getPlainName(),
                     attachment.opened(),
                     itemCodec.serialize(attachment.getPreviewItem()),

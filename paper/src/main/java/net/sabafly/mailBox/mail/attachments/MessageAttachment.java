@@ -1,6 +1,8 @@
 package net.sabafly.mailBox.mail.attachments;
 
+import net.kyori.adventure.nbt.CompoundBinaryTag;
 import net.kyori.adventure.text.Component;
+import net.sabafly.mailbox.api.attachment.AttachmentNbt;
 import net.sabafly.mailBox.MailBox;
 import net.sabafly.mailBox.utils.ThreadUtils;
 import net.sabafly.mailbox.api.attachment.Attachment;
@@ -63,8 +65,33 @@ public class MessageAttachment extends BaseAttachment<MessageAttachment, Message
     }
 
     @Override
+    public CompoundBinaryTag toNbt() {
+        return CompoundBinaryTag.builder()
+                .putString("message", miniMessage().serialize(content().value()))
+                .build();
+    }
+
+    @Override
     public byte[] serialize() {
-        return miniMessage().serialize(content().value()).getBytes(StandardCharsets.UTF_8);
+        return AttachmentNbt.toGzipBytes(toNbt());
+    }
+
+    public static MessageAttachment deserializeNbt(
+            UUID id,
+            String name,
+            boolean received,
+            CompoundBinaryTag payload,
+            ItemStack previewItem,
+            @Nullable LocalDateTime receivedTime,
+            @Nullable Duration expireDuration) {
+        return new MessageAttachment(
+                id,
+                name,
+                received,
+                previewItem,
+                receivedTime,
+                expireDuration,
+                miniMessage().deserialize(payload.getString("message")));
     }
 
     public static MessageAttachment deserialize(
@@ -75,6 +102,10 @@ public class MessageAttachment extends BaseAttachment<MessageAttachment, Message
             ItemStack previewItem,
             @Nullable LocalDateTime receivedTime,
             @Nullable Duration expireDuration) {
+        if (AttachmentNbt.looksLikeGzip(data)) {
+            return deserializeNbt(id, name, received, AttachmentNbt.fromGzipBytes(data),
+                    previewItem, receivedTime, expireDuration);
+        }
         return new MessageAttachment(
                 id,
                 name,

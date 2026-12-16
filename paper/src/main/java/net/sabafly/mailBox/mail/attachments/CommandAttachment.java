@@ -1,6 +1,8 @@
 package net.sabafly.mailBox.mail.attachments;
 
+import net.kyori.adventure.nbt.CompoundBinaryTag;
 import net.kyori.adventure.text.Component;
+import net.sabafly.mailbox.api.attachment.AttachmentNbt;
 import net.sabafly.mailBox.utils.ThreadUtils;
 import net.sabafly.mailbox.api.attachment.Attachment;
 import net.sabafly.mailbox.api.attachment.AttachmentType;
@@ -71,8 +73,27 @@ public class CommandAttachment extends BaseAttachment<CommandAttachment, Command
     }
 
     @Override
+    public CompoundBinaryTag toNbt() {
+        return CompoundBinaryTag.builder()
+                .putString("command", content().value())
+                .build();
+    }
+
+    @Override
     public byte[] serialize() {
-        return content().value().getBytes(StandardCharsets.UTF_8);
+        return AttachmentNbt.toGzipBytes(toNbt());
+    }
+
+    public static CommandAttachment deserializeNbt(
+            UUID id,
+            String name,
+            boolean received,
+            CompoundBinaryTag payload,
+            ItemStack previewItem,
+            @Nullable LocalDateTime receivedTime,
+            @Nullable Duration expireDuration) {
+        return new CommandAttachment(id, name, received, previewItem, receivedTime, expireDuration,
+                payload.getString("command"));
     }
 
     public static CommandAttachment deserialize(
@@ -83,6 +104,10 @@ public class CommandAttachment extends BaseAttachment<CommandAttachment, Command
             ItemStack previewItem,
             @Nullable LocalDateTime receivedTime,
             @Nullable Duration expireDuration) {
+        if (AttachmentNbt.looksLikeGzip(data)) {
+            return deserializeNbt(id, name, received, AttachmentNbt.fromGzipBytes(data),
+                    previewItem, receivedTime, expireDuration);
+        }
         return new CommandAttachment(id, name, received, previewItem, receivedTime, expireDuration,
                 new String(data, StandardCharsets.UTF_8));
     }

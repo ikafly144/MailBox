@@ -405,3 +405,4 @@ notify-channel-denied: "<red>Could not enable notifications for <white><channel>
 notify-list-header: "<gold>Notification Channels:</gold>"
 notify-list-entry: "<gray>- </gray><state> <white><channel></white> <gray>(<id>)</gray>"
 notify-unknown-channel: "<red>Unknown or unavailable notification channel: <channel></red>"
+unsupported-attachment: "<dark_red>Unsupported (<type>)</dark_red>"

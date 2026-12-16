@@ -78,6 +78,7 @@ public class Messages {
         public String unreceivedAttachment = "<yellow>You have <count> unreceived attachment</yellow>";
         public String received = "<green>Received</green>";
         public String notReceived = "<red>Not Received</red>";
+        public String unsupportedAttachment = "<dark_red>Unsupported (<type>)</dark_red>";
         public String expired = "<red>Expired</red>";
         public String expiresNever = "<gray>Never</gray>";
 

@@ -1,5 +1,6 @@
 package net.sabafly.mailbox.api.attachment;
 
+import net.kyori.adventure.nbt.CompoundBinaryTag;
 import net.kyori.adventure.text.Component;
 import org.jspecify.annotations.Nullable;
 
@@ -42,6 +43,17 @@ public interface Attachment<C extends AttachmentContent<?>> {
     Duration expireDuration();
 
     C content();
+
+    /**
+     * Returns this attachment's payload encoded as a platform-independent
+     * {@link CompoundBinaryTag}.
+     */
+    default CompoundBinaryTag toNbt() {
+        if (content() instanceof NbtAttachmentContent nbt) {
+            return nbt.value();
+        }
+        return CompoundBinaryTag.empty();
+    }
 
     /**
      * Standalone builder for configuring an {@link Attachment}.
