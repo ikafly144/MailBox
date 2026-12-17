@@ -987,7 +987,15 @@ public class MailServiceImpl implements MailService {
     Objects.requireNonNull(payer, "payer");
     Objects.requireNonNull(mailId, "mailId");
 
-    return executor
+    UUID payerId = payer.getUniqueId();
+    UserLifecycleGuard guard = this.lifecycleGuard;
+    try {
+      guard.acquireSend(payerId, payerId);
+    } catch (MailException e) {
+      return CompletableFuture.failedFuture(e);
+    }
+
+    CompletableFuture<Mail> internalFuture = executor
         .supplyAsync(() -> {
           requireActivePlayerUser(payer.getUniqueId());
           Config cfg = configSupplier.get();
@@ -1099,7 +1107,9 @@ public class MailServiceImpl implements MailService {
                         MailException.codStateInvalid(
                             "COD mail is no longer pending or has expired")));
               }));
-        });
+        })
+        .whenComplete((_, _) -> guard.releaseSend(payerId, payerId));
+    return internalFuture.copy();
   }
 
   @Override

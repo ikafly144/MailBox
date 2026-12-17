@@ -626,10 +626,11 @@ public abstract class JdbcDataStore implements DataStore {
                         "DELETE FROM mailbox_user_notification_preferences WHERE user_id = ?",
                         userIdStr);
                 runner.execute(conn,
-                        "UPDATE mailbox_templates SET sender = NULL WHERE sender = ?",
-                        userIdStr);
+                        "UPDATE mailbox_templates SET sender = NULL, auto_send = ? WHERE sender = ?",
+                        false, userIdStr);
                 runner.execute(conn,
-                        "UPDATE mailbox_template_announcements SET sender = NULL WHERE sender = ?",
+                        "UPDATE mailbox_template_announcements SET sender = NULL, cancelled_at = COALESCE(cancelled_at, ?) WHERE sender = ?",
+                        Timestamp.from(LocalDateTime.now().atZone(ZoneId.systemDefault()).toInstant()),
                         userIdStr);
                 int deleted = runner.execute(conn,
                         "DELETE FROM mailbox_users WHERE uuid = ?",
@@ -698,8 +699,8 @@ public abstract class JdbcDataStore implements DataStore {
         if (updated == 0) {
             try {
                 runner.execute(conn,
-                        "INSERT INTO mailbox_users (uuid, user_data, address) VALUES (?, ?, ?)",
-                        userIdStr, userData, address);
+                        "INSERT INTO mailbox_users (uuid, user_data, address, status) VALUES (?, ?, ?, ?)",
+                        userIdStr, userData, address, user.status().name());
             } catch (SQLException insertEx) {
                 if (isConstraintViolation(insertEx)) {
                     runner.execute(conn,

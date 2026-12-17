@@ -49,6 +49,9 @@ public class UserServiceImpl implements UserService {
         UNREGISTERED
     }
 
+    public record VersionedUser(Optional<MailUser> user, long lifecycleGeneration) {
+    }
+
     @FunctionalInterface
     public interface PostDisableHook {
         void onUserUnavailable(UUID userId, InboxCloseReason reason, long lifecycleGeneration);
@@ -65,6 +68,7 @@ public class UserServiceImpl implements UserService {
     private final BiFunction<UUID, String, OfflinePlayer> offlinePlayerResolver;
     private final UserLifecycleGuard lifecycleGuard;
     private final ConcurrentHashMap<UUID, AtomicLong> lifecycleGenerations = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<UUID, Object> userLifecycleLocks = new ConcurrentHashMap<>();
     private volatile Consumer<PlayerUser> postRegisterHook = _ -> {};
     private volatile PostDisableHook postDisableHook = (_, _, _) -> {};
 
@@ -126,10 +130,24 @@ public class UserServiceImpl implements UserService {
         this.postDisableHook = Objects.requireNonNull(postDisableHook, "postDisableHook");
     }
 
+    private Object lifecycleLock(UUID userId) {
+        return userLifecycleLocks.computeIfAbsent(userId, _ -> new Object());
+    }
+
     public long currentLifecycleGeneration(UUID userId) {
         Objects.requireNonNull(userId, "userId");
         AtomicLong counter = lifecycleGenerations.get(userId);
         return counter != null ? counter.get() : 0L;
+    }
+
+    public CompletableFuture<VersionedUser> findByIdWithGeneration(UUID id) {
+        Objects.requireNonNull(id, "id");
+        return executor.supplyAsync(() -> {
+            synchronized (lifecycleLock(id)) {
+                Optional<MailUser> user = await(dataStore.users().getUser(id));
+                return new VersionedUser(user, currentLifecycleGeneration(id));
+            }
+        });
     }
 
     private long advanceLifecycleGeneration(UUID userId) {
@@ -205,11 +223,13 @@ public class UserServiceImpl implements UserService {
             throw MailException.cancelled("Player registration cancelled: " + playerId);
         }
         PlayerMailUser mailUser = new PlayerMailUser(offlinePlayer, address, UserStatus.ACTIVE, name);
-        boolean created = await(dataStore.users().createUser(mailUser));
-        if (!created) {
-            throw MailException.userAlreadyExists(playerId.toString());
+        synchronized (lifecycleLock(playerId)) {
+            boolean created = await(dataStore.users().createUser(mailUser));
+            if (!created) {
+                throw MailException.userAlreadyExists(playerId.toString());
+            }
+            advanceLifecycleGeneration(playerId);
         }
-        advanceLifecycleGeneration(playerId);
         try {
             postRegisterHook.accept(mailUser);
         } catch (RuntimeException e) {
@@ -289,12 +309,15 @@ public class UserServiceImpl implements UserService {
             if (event.isCancelled()) {
                 throw MailException.cancelled("User status change cancelled: " + userId);
             }
-            boolean updated = await(dataStore.users().setUserStatus(userId, targetStatus));
-            if (!updated) {
-                throw MailException.userNotFound(userId.toString());
+            long generation;
+            synchronized (lifecycleLock(userId)) {
+                boolean updated = await(dataStore.users().setUserStatus(userId, targetStatus));
+                if (!updated) {
+                    throw MailException.userNotFound(userId.toString());
+                }
+                generation = advanceLifecycleGeneration(userId);
             }
             statsEvictor.accept(userId);
-            long generation = advanceLifecycleGeneration(userId);
             if (targetStatus == UserStatus.DISABLED) {
                 try {
                     postDisableHook.onUserUnavailable(userId, InboxCloseReason.DISABLED, generation);
@@ -340,12 +363,15 @@ public class UserServiceImpl implements UserService {
                                 .thenCompose(_ -> cancelOutgoingPendingCod(plan.outgoingPendingCod(), cancelledIds));
                     }
                     return cancelChain.thenCompose(_ -> executor.runAsync(() -> {
-                        boolean deleted = await(dataStore.users().deleteUser(userId));
-                        if (!deleted) {
-                            throw MailException.userNotFound(userId.toString());
+                        long generation;
+                        synchronized (lifecycleLock(userId)) {
+                            boolean deleted = await(dataStore.users().deleteUser(userId));
+                            if (!deleted) {
+                                throw MailException.userNotFound(userId.toString());
+                            }
+                            generation = advanceLifecycleGeneration(userId);
                         }
                         statsEvictor.accept(userId);
-                        long generation = advanceLifecycleGeneration(userId);
                         try {
                             postDisableHook.onUserUnavailable(userId, InboxCloseReason.UNREGISTERED, generation);
                         } catch (RuntimeException e) {

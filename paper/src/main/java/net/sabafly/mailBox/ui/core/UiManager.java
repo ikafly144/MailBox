@@ -120,9 +120,13 @@ public final class UiManager implements Listener, MailBoxUI {
     }
 
     public void openInbox(Player viewer) {
-        long generation = currentLifecycleGeneration(viewer.getUniqueId());
-        userService.findById(viewer.getUniqueId())
-                .thenAccept(opt -> {
+        var lookup = userService instanceof UserServiceImpl impl
+                ? impl.findByIdWithGeneration(viewer.getUniqueId())
+                : userService.findById(viewer.getUniqueId())
+                        .thenApply(opt -> new UserServiceImpl.VersionedUser(opt, 0L));
+        lookup
+                .thenAccept(versioned -> {
+                    var opt = versioned.user();
                     if (opt.isPresent()) {
                         MailUser owner = opt.get();
                         if (!owner.isActive()) {
@@ -130,7 +134,7 @@ public final class UiManager implements Listener, MailBoxUI {
                                     miniMessage().deserialize(MailBox.messages().userDisabled)));
                             return;
                         }
-                        openInbox(viewer, owner, generation);
+                        openInbox(viewer, owner, versioned.lifecycleGeneration());
                         return;
                     }
                     ThreadUtils.runSync(viewer, () -> openRegistrationFlow(viewer, () -> {
@@ -194,17 +198,11 @@ public final class UiManager implements Listener, MailBoxUI {
             long lifecycleGeneration) {
         Objects.requireNonNull(userId, "userId");
         Objects.requireNonNull(reason, "reason");
-        if (currentLifecycleGeneration(userId) > lifecycleGeneration) {
-            return;
-        }
         Player player = Bukkit.getServer() != null ? Bukkit.getPlayer(userId) : null;
         if (player == null || !player.isOnline()) {
             return;
         }
         ThreadUtils.runSync(player, () -> {
-            if (currentLifecycleGeneration(userId) > lifecycleGeneration) {
-                return;
-            }
             ScreenNavigator nav = navigators.get(userId);
             if (nav == null) {
                 return;
