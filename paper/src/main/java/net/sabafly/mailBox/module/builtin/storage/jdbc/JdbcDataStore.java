@@ -2144,17 +2144,10 @@ public abstract class JdbcDataStore implements DataStore {
         String templateIdStr = templateId.toString();
         try {
             return supplyInTransaction(conn -> {
-                String userStatus = runner.query(conn,
-                        "SELECT status FROM mailbox_users WHERE uuid = ? FOR UPDATE",
-                        rs -> rs.next() ? rs.getString("status") : null,
-                        userIdStr);
-                if (userStatus == null || parseUserStatus(userStatus) != UserStatus.ACTIVE) {
-                    return false;
-                }
                 Optional<Optional<Duration>> templateInterval = runner.query(conn,
-                        "SELECT send_interval FROM mailbox_templates WHERE id = ?",
+                        "SELECT auto_send, send_interval FROM mailbox_templates WHERE id = ? FOR UPDATE",
                         rs -> {
-                            if (!rs.next()) {
+                            if (!rs.next() || !rs.getBoolean("auto_send")) {
                                 return Optional.empty();
                             }
                             long v = rs.getLong("send_interval");
@@ -2163,6 +2156,13 @@ public abstract class JdbcDataStore implements DataStore {
                         },
                         templateIdStr);
                 if (templateInterval.isEmpty()) {
+                    return false;
+                }
+                String userStatus = runner.query(conn,
+                        "SELECT status FROM mailbox_users WHERE uuid = ? FOR UPDATE",
+                        rs -> rs.next() ? rs.getString("status") : null,
+                        userIdStr);
+                if (userStatus == null || parseUserStatus(userStatus) != UserStatus.ACTIVE) {
                     return false;
                 }
                 Duration intervalDuration = templateInterval.get().orElse(null);
@@ -2948,6 +2948,13 @@ public abstract class JdbcDataStore implements DataStore {
         String annIdStr = announcement.id().toString();
         try {
             return supplyInTransaction(conn -> {
+                Boolean activeAnnouncement = runner.query(conn,
+                        "SELECT cancelled_at FROM mailbox_template_announcements WHERE id = ? FOR UPDATE",
+                        rs -> rs.next() && rs.getTimestamp("cancelled_at") == null,
+                        annIdStr);
+                if (!Boolean.TRUE.equals(activeAnnouncement)) {
+                    return false;
+                }
                 String userStatus = runner.query(conn,
                         "SELECT status FROM mailbox_users WHERE uuid = ? FOR UPDATE",
                         rs -> rs.next() ? rs.getString("status") : null,

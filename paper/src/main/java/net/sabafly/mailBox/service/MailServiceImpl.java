@@ -16,6 +16,8 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.CompletionException;
 import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
@@ -163,7 +165,20 @@ public class MailServiceImpl implements MailService {
   private final Supplier<Config> configSupplier;
   private final BooleanSupplier vaultEnabledSupplier;
   private final Consumer<MailBoxEvent> eventDispatcher;
-  private final BiConsumer<Player, Runnable> playerSyncRunner;
+  @FunctionalInterface
+  public interface PlayerSyncScheduler {
+    boolean schedule(Player player, Runnable task, Runnable retired);
+  }
+
+  private volatile PlayerSyncScheduler playerSyncScheduler;
+
+  public void setPlayerSyncScheduler(PlayerSyncScheduler playerSyncScheduler) {
+    this.playerSyncScheduler = Objects.requireNonNull(playerSyncScheduler, "playerSyncScheduler");
+  }
+
+  private void runPlayerSync(Player player, Runnable task) {
+    playerSyncScheduler.schedule(player, task, () -> {});
+  }
   private final Supplier<Messages> messagesSupplier;
   private final EconomyOperations economyOperations;
   private final PayoutAttachmentFactory payoutAttachmentFactory;
@@ -190,7 +205,9 @@ public class MailServiceImpl implements MailService {
   public MailServiceImpl(DataStore dataStore, AsyncExecutor executor,
       Supplier<Config> configSupplier,
       BooleanSupplier vaultEnabledSupplier) {
-    this(dataStore, executor, configSupplier, vaultEnabledSupplier, _ -> {}, ThreadUtils::runSync);
+    this(dataStore, executor, configSupplier, vaultEnabledSupplier, _ -> {},
+        (player, task) -> ThreadUtils.runSync(player, task));
+    this.playerSyncScheduler = ThreadUtils::runSync;
   }
 
   public MailServiceImpl(DataStore dataStore, AsyncExecutor executor,
@@ -248,7 +265,11 @@ public class MailServiceImpl implements MailService {
     this.configSupplier = Objects.requireNonNull(configSupplier, "configSupplier");
     this.vaultEnabledSupplier = Objects.requireNonNull(vaultEnabledSupplier, "vaultEnabledSupplier");
     this.eventDispatcher = Objects.requireNonNull(eventDispatcher, "eventDispatcher");
-    this.playerSyncRunner = Objects.requireNonNull(playerSyncRunner, "playerSyncRunner");
+    Objects.requireNonNull(playerSyncRunner, "playerSyncRunner");
+    this.playerSyncScheduler = (player, task, retired) -> {
+      playerSyncRunner.accept(player, task);
+      return true;
+    };
     this.messagesSupplier = Objects.requireNonNull(messagesSupplier, "messagesSupplier");
     this.economyOperations = Objects.requireNonNull(economyOperations, "economyOperations");
     this.payoutAttachmentFactory = Objects.requireNonNull(
@@ -262,11 +283,13 @@ public class MailServiceImpl implements MailService {
       EventBus eventBus,
       Consumer<UUID> statsInvalidator) {
     this(dataStore, executor, configSupplier, vaultEnabledSupplier,
-        Objects.requireNonNull(eventBus, "eventBus")::post, ThreadUtils::runSync,
+        Objects.requireNonNull(eventBus, "eventBus")::post,
+        (player, task) -> ThreadUtils.runSync(player, task),
         () -> net.sabafly.mailBox.MailBox.tryMessages().orElseGet(Messages::new),
         EconomyOperations.vaultDefault(),
         PayoutAttachmentFactory.vaultDefault(),
         statsInvalidator);
+    this.playerSyncScheduler = ThreadUtils::runSync;
   }
 
   @Override
@@ -460,7 +483,7 @@ public class MailServiceImpl implements MailService {
         })
         .thenCompose(senderUser -> {
           CompletableFuture<ConsumedSendResources> consumeFuture = new CompletableFuture<>();
-          playerSyncRunner.accept(sender, () -> {
+          runPlayerSync(sender, () -> {
             try {
               if (!attachments.stream().allMatch(
                   a -> a.checkRequirement(sender))) {
@@ -573,7 +596,7 @@ public class MailServiceImpl implements MailService {
               if (resources.chargedAmount() > 0.0 ||
                   !resources.consumedAttachments().isEmpty()) {
                 CompletableFuture<Void> refundFuture = new CompletableFuture<>();
-                playerSyncRunner.accept(sender, () -> {
+                runPlayerSync(sender, () -> {
                   try {
                     rollbackSendResources(sender, resources.chargedAmount(),
                         resources.feeCurrency(), resources.consumedAttachments(),
@@ -769,7 +792,7 @@ public class MailServiceImpl implements MailService {
         })
         .thenCompose(pair -> {
           CompletableFuture<Boolean> syncResult = new CompletableFuture<>();
-          playerSyncRunner.accept(player, () -> {
+          runPlayerSync(player, () -> {
             try {
               AttachmentClaimEvent event = new AttachmentClaimEvent(
                   player.getUniqueId(), pair.mail(), pair.attachment());
@@ -859,7 +882,7 @@ public class MailServiceImpl implements MailService {
           }
 
           CompletableFuture<ExecutedBulkClaim> syncFuture = new CompletableFuture<>();
-          playerSyncRunner.accept(player, () -> {
+          runPlayerSync(player, () -> {
             List<MailAttachmentPair> claimedPairs = new ArrayList<>();
             Set<UUID> affectedMailIds = new LinkedHashSet<>();
             int skipped = prepared.preSkipped();
@@ -989,6 +1012,7 @@ public class MailServiceImpl implements MailService {
 
     UUID payerId = payer.getUniqueId();
     UserLifecycleGuard guard = this.lifecycleGuard;
+    AtomicReference<@Nullable UUID> guardedSenderId = new AtomicReference<>();
     try {
       guard.acquireSend(payerId, payerId);
     } catch (MailException e) {
@@ -1032,11 +1056,20 @@ public class MailServiceImpl implements MailService {
           double clampedTaxRate = Math.max(0.0, Math.min(100.0, cfg.cod.taxRate));
           double tax = Math.round(price * clampedTaxRate) / 100.0;
           double netAmount = Math.max(0.0, Math.round((price - tax) * 100.0) / 100.0);
+          if (mail.sender() instanceof PlayerUser && netAmount > 0.0) {
+            UUID senderId = mail.sender().id();
+            if (!senderId.equals(payerId)) {
+              guard.acquireSend(senderId, senderId);
+              guardedSenderId.set(senderId);
+            }
+          }
           return new PreparedCodPayment(mail, price, tax, netAmount, cfg);
         })
         .thenCompose(prepared -> {
           CompletableFuture<PaidCodContext> withdrawFuture = new CompletableFuture<>();
-          playerSyncRunner.accept(payer, () -> {
+          Runnable failWithdrawRetired = () -> withdrawFuture.completeExceptionally(
+              MailException.userNotFound("Online player " + payerId));
+          boolean withdrawScheduled = playerSyncScheduler.schedule(payer, () -> {
             try {
               MailCodPayEvent event = new MailCodPayEvent(payer.getUniqueId(), prepared.mail(), prepared.price(),
                   prepared.tax(), prepared.netAmount());
@@ -1066,7 +1099,10 @@ public class MailServiceImpl implements MailService {
             } catch (Throwable t) {
               withdrawFuture.completeExceptionally(t);
             }
-          });
+          }, failWithdrawRetired);
+          if (!withdrawScheduled) {
+            failWithdrawRetired.run();
+          }
 
           return withdrawFuture
               .thenCompose(paidCtx -> executor.supplyAsync(() -> {
@@ -1091,24 +1127,40 @@ public class MailServiceImpl implements MailService {
                   return CompletableFuture.completedFuture(optUpdated.get());
                 }
                 CompletableFuture<Void> refundFuture = new CompletableFuture<>();
-                playerSyncRunner.accept(payer, () -> {
+                AtomicBoolean refunded = new AtomicBoolean(false);
+                Runnable performRefund = () -> {
+                  if (!refunded.compareAndSet(false, true)) {
+                    return;
+                  }
                   try {
                     if (paidCtx.currency() != null) {
                       paidCtx.currency().deposit(payer, paidCtx.worldName(), prepared.price());
                     } else {
                       economyOperations.deposit(payer, prepared.price());
                     }
+                  } catch (Throwable t) {
+                    AUDIT_LOGGER.warn("Failed to refund COD payment for player {} on mail {}", payerId, mailId, t);
                   } finally {
                     refundFuture.complete(null);
                   }
-                });
+                };
+                boolean refundScheduled = playerSyncScheduler.schedule(payer, performRefund, performRefund);
+                if (!refundScheduled) {
+                  performRefund.run();
+                }
                 return refundFuture.thenCompose(
                     _ -> CompletableFuture.failedFuture(
                         MailException.codStateInvalid(
                             "COD mail is no longer pending or has expired")));
               }));
         })
-        .whenComplete((_, _) -> guard.releaseSend(payerId, payerId));
+        .whenComplete((_, _) -> {
+          UUID senderId = guardedSenderId.getAndSet(null);
+          if (senderId != null) {
+            guard.releaseSend(senderId, senderId);
+          }
+          guard.releaseSend(payerId, payerId);
+        });
     return internalFuture.copy();
   }
 
@@ -1144,7 +1196,7 @@ public class MailServiceImpl implements MailService {
         })
         .thenCompose(mail -> {
           CompletableFuture<Void> eventFuture = new CompletableFuture<>();
-          playerSyncRunner.accept(receiver, () -> {
+          runPlayerSync(receiver, () -> {
             try {
               MailCodRejectEvent event = new MailCodRejectEvent(receiver.getUniqueId(), mail);
               eventDispatcher.accept(event);

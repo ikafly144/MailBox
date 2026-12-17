@@ -881,4 +881,178 @@ class UserManagementAndApiGuaranteesTest {
             lifecycleGuard.endUnregister(codBuyerId, buyerTicket.token());
         }
     }
+
+    @Test
+    void round4ReviewFixesCoverPayCodSenderGuardRetiredReleaseAndRevokedDeliveries() {
+        // 1. payCod guards sender before withdrawal so concurrent sender unregister cannot race with payout save
+        UUID sellerId = UUID.randomUUID();
+        UUID buyerId = UUID.randomUUID();
+        PlayerUser seller = userService.registerPlayer(sellerId, "Round4Seller").join();
+        PlayerUser buyer = userService.registerPlayer(buyerId, "Round4Buyer").join();
+        net.sabafly.mailbox.api.model.Mail codMail = mailService.send(MailDraft.builder()
+                .sender(seller)
+                .receiver(buyer)
+                .subject("Round4 COD")
+                .content("Pay me")
+                .attachments(List.of(new ItemAttachment(UUID.randomUUID(), "Parcel", false, dummyIcon, null, null, dummyIcon)))
+                .codPrice(25.0)
+                .build()).join();
+
+        Player onlineBuyer = mock(Player.class);
+        when(onlineBuyer.getUniqueId()).thenReturn(buyerId);
+        when(onlineBuyer.getName()).thenReturn("Round4Buyer");
+
+        UserLifecycleGuard.UnregisterTicket sellerTicket = lifecycleGuard.beginUnregister(sellerId);
+        try {
+            MailException blocked = assertThrowsMailException(() -> mailService.payCod(onlineBuyer, codMail.id()).join());
+            assertEquals(MailException.ErrorCode.USER_DISABLED, blocked.errorCode());
+        } finally {
+            lifecycleGuard.endUnregister(sellerId, sellerTicket.token());
+        }
+        // Verify payer guard was released even when sender guard acquisition failed
+        assertDoesNotThrow(() -> {
+            UserLifecycleGuard.UnregisterTicket t = lifecycleGuard.beginUnregister(buyerId);
+            try {
+                assertTrue(t.ready().isDone());
+            } finally {
+                lifecycleGuard.endUnregister(buyerId, t.token());
+            }
+        });
+
+        // 2. payCod when withdraw scheduling fails (returns false) or retired fires -> fails cleanly and releases guards
+        mailService.setPlayerSyncScheduler((player, task, retired) -> false);
+        try {
+            MailException retiredEx = assertThrowsMailException(() -> mailService.payCod(onlineBuyer, codMail.id()).join());
+            assertEquals(MailException.ErrorCode.USER_NOT_FOUND, retiredEx.errorCode());
+        } finally {
+            mailService.setPlayerSyncScheduler((player, task, retired) -> {
+                task.run();
+                return true;
+            });
+        }
+        // Both buyer and seller guards must be completely drained
+        for (UUID uid : List.of(buyerId, sellerId)) {
+            UserLifecycleGuard.UnregisterTicket t = lifecycleGuard.beginUnregister(uid);
+            try {
+                assertTrue(t.ready().isDone());
+            } finally {
+                lifecycleGuard.endUnregister(uid, t.token());
+            }
+        }
+
+        // 2b. payCod when withdraw invokes retired callback asynchronously
+        mailService.setPlayerSyncScheduler((player, task, retired) -> {
+            retired.run();
+            return true;
+        });
+        try {
+            MailException retiredEx = assertThrowsMailException(() -> mailService.payCod(onlineBuyer, codMail.id()).join());
+            assertEquals(MailException.ErrorCode.USER_NOT_FOUND, retiredEx.errorCode());
+        } finally {
+            mailService.setPlayerSyncScheduler((player, task, retired) -> {
+                task.run();
+                return true;
+            });
+        }
+        for (UUID uid : List.of(buyerId, sellerId)) {
+            UserLifecycleGuard.UnregisterTicket t = lifecycleGuard.beginUnregister(uid);
+            try {
+                assertTrue(t.ready().isDone());
+            } finally {
+                lifecycleGuard.endUnregister(uid, t.token());
+            }
+        }
+
+        // 3. payCod when CAS fails after withdrawal and refund task retires -> still refunds and releases guards
+        java.util.concurrent.atomic.AtomicInteger syncCallCount = new java.util.concurrent.atomic.AtomicInteger();
+        mailService.setPlayerSyncScheduler((player, task, retired) -> {
+            if (syncCallCount.incrementAndGet() == 1) {
+                // Run withdrawal, then concurrently cancel COD in DB before CAS runs
+                task.run();
+                database.mails().transitionCodStatus(
+                        codMail.id(),
+                        net.sabafly.mailbox.api.model.CodStatus.PENDING,
+                        net.sabafly.mailbox.api.model.CodStatus.PAID,
+                        null,
+                        null).join();
+                return true;
+            }
+            // Refund task fails to schedule (player disconnected right after withdraw)
+            return false;
+        });
+        try {
+            MailException casEx = assertThrowsMailException(() -> mailService.payCod(onlineBuyer, codMail.id()).join());
+            assertEquals(MailException.ErrorCode.COD_STATE_INVALID, casEx.errorCode());
+        } finally {
+            mailService.setPlayerSyncScheduler((player, task, retired) -> {
+                task.run();
+                return true;
+            });
+        }
+        // Guards must be drained after retired refund
+        for (UUID uid : List.of(buyerId, sellerId)) {
+            UserLifecycleGuard.UnregisterTicket t = lifecycleGuard.beginUnregister(uid);
+            try {
+                assertTrue(t.ready().isDone());
+            } finally {
+                lifecycleGuard.endUnregister(uid, t.token());
+            }
+        }
+
+        // 4. Stale auto_send template / cancelled announcement snapshots cannot deliver even after author re-registers
+        UUID authorId = UUID.randomUUID();
+        UUID recipientId = UUID.randomUUID();
+        PlayerUser author = userService.registerPlayer(authorId, "Round4Author").join();
+        net.sabafly.mailbox.api.model.MailTemplate tmpl = templateService.create(b -> b
+                .sender(author)
+                .subject("Stale AutoSend")
+                .content("Body")
+                .autoSend(true)).join();
+        net.sabafly.mailbox.api.model.TemplateAnnouncement ann = templateService.announce(tmpl.id(), null).join();
+        net.sabafly.mailbox.api.storage.StoredTemplateAnnouncement staleAnnSnapshot =
+                database.announcements().orElseThrow().getAnnouncement(ann.id()).join().orElseThrow();
+
+        // Unregister author (revokes auto_send and cancels announcement), then re-register with same UUID
+        userService.unregisterUser(authorId, false).join();
+        PlayerUser reregisteredAuthor = userService.registerPlayer(authorId, "Round4Author").join();
+        PlayerUser recipient = userService.registerPlayer(recipientId, "Round4Recipient").join();
+
+        net.sabafly.mailbox.api.storage.StoredMail staleAutoMail = new net.sabafly.mailbox.api.storage.StoredMail(
+                UUID.randomUUID(),
+                reregisteredAuthor,
+                recipient,
+                "Stale AutoSend",
+                "Body",
+                List.of(),
+                false,
+                LocalDateTime.now(),
+                0.0,
+                net.sabafly.mailbox.api.model.CodStatus.NONE,
+                null,
+                null,
+                net.sabafly.mailbox.api.model.MailMetadata.empty());
+        assertFalse(database.templates().orElseThrow()
+                .tryDeliverAutoSendMail(recipient, tmpl.id(), 0, null, staleAutoMail).join());
+
+        net.sabafly.mailbox.api.storage.StoredMail staleAnnMail = new net.sabafly.mailbox.api.storage.StoredMail(
+                UUID.randomUUID(),
+                reregisteredAuthor,
+                recipient,
+                "Stale Ann",
+                "Body",
+                List.of(),
+                false,
+                LocalDateTime.now(),
+                0.0,
+                net.sabafly.mailbox.api.model.CodStatus.NONE,
+                null,
+                null,
+                net.sabafly.mailbox.api.model.MailMetadata.empty());
+        assertFalse(database.announcements().orElseThrow()
+                .tryDeliverAnnouncementMail(recipient, staleAnnSnapshot, staleAnnMail).join());
+
+        assertTrue(database.mails().getAllMails(recipient, net.kyori.adventure.util.TriState.NOT_SET).join().isEmpty());
+        assertTrue(database.announcements().orElseThrow()
+                .getDeliveredAnnouncementIds(recipientId, List.of(ann.id())).join().isEmpty());
+    }
 }
