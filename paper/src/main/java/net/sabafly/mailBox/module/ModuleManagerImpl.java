@@ -47,6 +47,9 @@ import java.util.stream.Stream;
 public final class ModuleManagerImpl implements ModuleManager {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ModuleManagerImpl.class);
+    private static final Map<String, String> BUILTIN_PROVIDER_OWNERS = Map.of(
+            "h2", "h2-datastore",
+            "mysql", "mysql-datastore");
 
     private final Path modulesDirectory;
     private final ModuleConfigStore configStore;
@@ -425,6 +428,7 @@ public final class ModuleManagerImpl implements ModuleManager {
                 enableModule(managed, true);
             }
             configStore.setDisabled(managed.descriptor.id(), false);
+            loadWaitingApiModules();
             return true;
         }
     }
@@ -442,10 +446,11 @@ public final class ModuleManagerImpl implements ModuleManager {
                 throw new IllegalStateException("Cannot disable storage module '" + managed.descriptor.id()
                         + "' because it provides the active DataStore");
             }
-            List<String> enabledDependents = findEnabledDependents(managed.descriptor.id());
+            List<String> enabledDependents = findEnabledOrBootstrappingDependents(managed.descriptor.id());
             if (!enabledDependents.isEmpty()) {
                 throw new IllegalStateException("Cannot disable module '" + managed.descriptor.id()
-                        + "' while enabled modules depend on it: " + String.join(", ", enabledDependents));
+                        + "' while enabled or bootstrapping modules depend on it: "
+                        + String.join(", ", enabledDependents));
             }
             boolean wasEnabled = managed.state == ModuleState.ENABLED && !managed.disabling;
             if (wasEnabled) {
@@ -589,10 +594,12 @@ public final class ModuleManagerImpl implements ModuleManager {
                     if (candidate.loaded) {
                         progress = true;
                     }
-                } else if (candidate.descriptor.storageProvider()
+                } else if (candidate.source == ModuleSource.API
+                        && candidate.descriptor.storageProvider()
                         && candidate.state == ModuleState.LOADED
                         && !candidate.transitioning
                         && !configStore.isDisabled(candidate.descriptor.id())
+                        && !hasUnavailableDependency(candidate.descriptor)
                         && findNotEnabledDependency(candidate.descriptor) == null) {
                     bootstrapStorageModule(candidate, false);
                     progress = true;
@@ -620,7 +627,7 @@ public final class ModuleManagerImpl implements ModuleManager {
                     }
                     continue;
                 }
-                if (candidate.state == ModuleState.LOADED) {
+                if (candidate.state == ModuleState.LOADED && candidate.source == ModuleSource.API) {
                     if (configStore.isDisabled(candidate.descriptor.id())
                             || hasUnavailableDependency(candidate.descriptor)) {
                         cleanupModuleResources(candidate);
@@ -1154,6 +1161,14 @@ public final class ModuleManagerImpl implements ModuleManager {
                         "Cannot register DataStoreProvider outside active onBootstrap callback for module '"
                                 + moduleId + "'");
             }
+            String reservedOwner = BUILTIN_PROVIDER_OWNERS.get(normalized);
+            if (reservedOwner != null) {
+                ManagedModule owner = modules.get(moduleId);
+                if (owner == null || owner.source != ModuleSource.BUILTIN || !reservedOwner.equals(moduleId)) {
+                    throw new IllegalArgumentException("DataStoreProvider id '" + normalized
+                            + "' is reserved for built-in module '" + reservedOwner + "'");
+                }
+            }
             RegisteredDataStoreProvider existing = dataStoreProviders.get(normalized);
             if (existing != null && !existing.moduleId().equals(moduleId)) {
                 throw new IllegalArgumentException("DataStoreProvider '" + normalized
@@ -1217,10 +1232,13 @@ public final class ModuleManagerImpl implements ModuleManager {
     private boolean hasUnavailableDependency(ModuleDescriptor descriptor) {
         for (String depId : descriptor.depends()) {
             ManagedModule dep = modules.get(depId);
-            if (dep == null
-                    || dep.state == ModuleState.FAILED
-                    || dep.state == ModuleState.DISABLED
-                    || configStore.isDisabled(depId)) {
+            if (dep == null || dep.state == ModuleState.FAILED) {
+                return true;
+            }
+            if (dep.transitioning) {
+                continue;
+            }
+            if (dep.state == ModuleState.DISABLED || configStore.isDisabled(depId)) {
                 return true;
             }
         }
@@ -1237,12 +1255,12 @@ public final class ModuleManagerImpl implements ModuleManager {
         return null;
     }
 
-    private List<String> findEnabledDependents(String moduleId) {
+    private List<String> findEnabledOrBootstrappingDependents(String moduleId) {
         List<String> dependents = new ArrayList<>();
         for (ManagedModule candidate : modules.values()) {
-            if (candidate.state == ModuleState.ENABLED
-                    && !candidate.disabling
-                    && candidate.descriptor.depends().contains(moduleId)) {
+            boolean activeOrBootstrapping = (candidate.state == ModuleState.ENABLED && !candidate.disabling)
+                    || (candidate.descriptor.storageProvider() && candidate.transitioning);
+            if (activeOrBootstrapping && candidate.descriptor.depends().contains(moduleId)) {
                 dependents.add(candidate.descriptor.id());
             }
         }

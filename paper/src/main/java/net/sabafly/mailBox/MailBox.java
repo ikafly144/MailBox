@@ -137,10 +137,6 @@ public final class MailBox extends JavaPlugin {
             storeInitialized = true;
         } catch (Exception e) {
             logger().error("Failed to initialize DataStore provider '{}'. Disabling MailBox.", providerId, e);
-            closeStoreQuietly(store, providerId);
-            store = null;
-            getServer().getPluginManager().disablePlugin(this);
-            return;
         } finally {
             if (!storeInitialized) {
                 if (store != null) {
@@ -148,6 +144,10 @@ public final class MailBox extends JavaPlugin {
                 }
                 this.moduleManager.clearActiveDataStoreProvider();
             }
+        }
+        if (!storeInitialized) {
+            getServer().getPluginManager().disablePlugin(this);
+            return;
         }
 
         this.statsCache = new PlayerMailStatsCache(this.dataStore, MailBox::config);

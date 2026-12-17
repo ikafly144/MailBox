@@ -83,13 +83,25 @@ public class H2DataStoreConfig {
                     deleteMarkerQuietly(migratedMarker);
                     LOGGER.info("Migrated legacy H2 'database' settings to {} (file={})",
                             configFile.getFileName(), initial.file);
-                } else if (Files.notExists(migratedMarker)) {
-                    if (hasLegacyDatabaseFile(configFile)) {
+                } else {
+                    boolean markerExists = !Files.notExists(migratedMarker);
+                    boolean legacyExists = detectLegacyDatabaseFile(configFile);
+                    if (legacyExists) {
                         initial.file = LEGACY_FILE;
                         LOGGER.info("Detected existing legacy H2 database file; configuring {} with file={}",
                                 configFile.getFileName(), initial.file);
+                        saveOrThrow(loader, initial);
+                        if (markerExists) {
+                            deleteMarkerQuietly(migratedMarker);
+                        }
+                    } else if (markerExists) {
+                        throw new IllegalStateException(
+                                "Migration marker " + migratedMarker.getFileName()
+                                        + " exists without module config " + configFile.getFileName()
+                                        + " or legacy database file; refusing to open default H2 database");
+                    } else {
+                        saveOrThrow(loader, initial);
                     }
-                    saveOrThrow(loader, initial);
                 }
                 return initial;
             }
@@ -122,13 +134,21 @@ public class H2DataStoreConfig {
         target.pool = JdbcPoolConfig.fromLegacyNode(legacyNode.node("pool"));
     }
 
-    private static boolean hasLegacyDatabaseFile(Path configFile) {
+    private static boolean detectLegacyDatabaseFile(Path configFile) {
         Path parent = configFile.getParent();
         if (parent == null) {
             return false;
         }
         Path legacyDb = parent.resolve(LEGACY_FILE + ".mv.db").normalize();
-        return Files.exists(legacyDb);
+        if (Files.exists(legacyDb)) {
+            return true;
+        }
+        if (Files.notExists(legacyDb)) {
+            return false;
+        }
+        throw new IllegalStateException(
+                "Cannot verify accessibility of legacy H2 database file " + legacyDb
+                        + "; refusing to write default H2 datastore config");
     }
 
     private static void saveOrThrow(YamlConfigurationLoader loader, H2DataStoreConfig config) {

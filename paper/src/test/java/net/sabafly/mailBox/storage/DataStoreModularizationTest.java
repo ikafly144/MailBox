@@ -41,6 +41,8 @@ import org.spongepowered.configurate.yaml.YamlConfigurationLoader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.io.IOException;
+import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFilePermission;
 import java.util.ArrayList;
 import java.util.List;
@@ -680,6 +682,8 @@ class DataStoreModularizationTest {
 
     @Test
     void inaccessibleCoreConfigFailsMigrationInsteadOfReturningNotFound(@TempDir Path tempDir) throws Exception {
+        Assumptions.assumeTrue(Files.getFileAttributeView(tempDir, PosixFileAttributeView.class) != null,
+                "Requires POSIX file attributes");
         Path lockedDir = tempDir.resolve("locked");
         Files.createDirectories(lockedDir);
         Path targetConfig = lockedDir.resolve("config.yml");
@@ -690,8 +694,8 @@ class DataStoreModularizationTest {
         Path configSymlink = dataDir.resolve("config.yml");
         try {
             Files.createSymbolicLink(configSymlink, targetConfig);
-        } catch (UnsupportedOperationException | SecurityException e) {
-            Assumptions.abort("Symlinks not supported in this environment");
+        } catch (UnsupportedOperationException | SecurityException | IOException e) {
+            Assumptions.abort("Symlinks not supported or permitted in this environment: " + e.getMessage());
         }
 
         try {
@@ -707,10 +711,13 @@ class DataStoreModularizationTest {
             loader.reload();
             assertEquals("h2", loader.config().storage.provider);
         } finally {
-            Files.setPosixFilePermissions(lockedDir, Set.of(
-                    PosixFilePermission.OWNER_READ,
-                    PosixFilePermission.OWNER_WRITE,
-                    PosixFilePermission.OWNER_EXECUTE));
+            try {
+                Files.setPosixFilePermissions(lockedDir, Set.of(
+                        PosixFilePermission.OWNER_READ,
+                        PosixFilePermission.OWNER_WRITE,
+                        PosixFilePermission.OWNER_EXECUTE));
+            } catch (UnsupportedOperationException ignored) {
+            }
         }
         assertTrue(Files.readString(targetConfig).contains("mysql"));
     }
@@ -729,11 +736,7 @@ class DataStoreModularizationTest {
                 """;
         Files.writeString(coreConfig, originalYaml);
 
-        Path h2ModuleDir = tempDir.resolve("modules/h2-datastore");
-        Files.createDirectories(h2ModuleDir);
         ConfigLoader loader = new ConfigLoader(tempDir);
-
-        // Saving inside callback fails -> ConfigLoader must report FAILED and preserve database section
         LegacyConfigMigrator.MigrationResult result = loader.migrateSectionWithResult(
                 List.of("database"), node -> {
                     throw new IllegalStateException("Simulated module config write failure");
@@ -741,8 +744,26 @@ class DataStoreModularizationTest {
         assertEquals(LegacyConfigMigrator.MigrationResult.FAILED, result);
         assertTrue(Files.readString(coreConfig).contains("database:"));
         assertTrue(Files.readString(coreConfig).contains("db.internal"));
+    }
 
-        // Read-only module directory causes H2DataStoreConfig / MySqlDataStoreConfig to fail fast
+    @Test
+    void readOnlyModuleDirectoryFailsMysqlMigrationAndPreservesCoreDatabaseSection(@TempDir Path tempDir)
+            throws Exception {
+        Assumptions.assumeTrue(Files.getFileAttributeView(tempDir, PosixFileAttributeView.class) != null,
+                "Requires POSIX file attributes");
+        Path coreConfig = tempDir.resolve("config.yml");
+        String originalYaml = """
+                database:
+                  type: MYSQL
+                  host: db.internal
+                  port: 3307
+                  database: prod_mail
+                  username: admin
+                  password: secret
+                """;
+        Files.writeString(coreConfig, originalYaml);
+
+        ConfigLoader loader = new ConfigLoader(tempDir);
         Path mysqlModuleDir = tempDir.resolve("modules/mysql-datastore");
         Files.createDirectories(mysqlModuleDir);
         try {
@@ -754,10 +775,13 @@ class DataStoreModularizationTest {
             assertThrows(IllegalStateException.class, () ->
                     MySqlDataStoreConfig.loadOrMigrate(mysqlModuleDir.resolve("config.yml"), loader));
         } finally {
-            Files.setPosixFilePermissions(mysqlModuleDir, Set.of(
-                    PosixFilePermission.OWNER_READ,
-                    PosixFilePermission.OWNER_WRITE,
-                    PosixFilePermission.OWNER_EXECUTE));
+            try {
+                Files.setPosixFilePermissions(mysqlModuleDir, Set.of(
+                        PosixFilePermission.OWNER_READ,
+                        PosixFilePermission.OWNER_WRITE,
+                        PosixFilePermission.OWNER_EXECUTE));
+            } catch (UnsupportedOperationException ignored) {
+            }
         }
         assertTrue(Files.readString(coreConfig).contains("db.internal"));
     }
@@ -966,6 +990,240 @@ class DataStoreModularizationTest {
         assertTrue(enableDuringDisableRejected[0]);
         assertEquals(ModuleState.DISABLED, manager.find("guard-storage").orElseThrow().state());
         assertTrue(manager.findDataStoreProvider("guard-db").isEmpty());
+        manager.shutdown();
+    }
+
+    @Test
+    void h2MigrationMarkerWithoutModuleConfigRestoresLegacyDbOrFailsFast(@TempDir Path tempDir) throws Exception {
+        // Case 1: .h2_migrated exists with legacy data.mv.db -> restores ../../data and saves config.yml
+        Path withLegacy = tempDir.resolve("with-legacy");
+        Path withLegacyModDir = withLegacy.resolve("modules/h2-datastore");
+        Files.createDirectories(withLegacyModDir);
+        Files.writeString(withLegacy.resolve("config.yml"), "locale: ja_JP\n");
+        Files.writeString(withLegacy.resolve("data.mv.db"), "legacy-db");
+        Files.writeString(withLegacyModDir.resolve(".h2_migrated"), "migrated");
+
+        H2DataStoreConfig restored = H2DataStoreConfig.loadOrMigrate(
+                withLegacyModDir.resolve("config.yml"), new ConfigLoader(withLegacy));
+        assertEquals(H2DataStoreConfig.LEGACY_FILE, restored.file);
+        assertTrue(Files.exists(withLegacyModDir.resolve("config.yml")));
+        assertTrue(Files.notExists(withLegacyModDir.resolve(".h2_migrated")));
+
+        // Case 2: .h2_migrated exists with neither config.yml nor legacy data.mv.db -> fails fast
+        Path orphanMarker = tempDir.resolve("orphan-marker");
+        Path orphanModDir = orphanMarker.resolve("modules/h2-datastore");
+        Files.createDirectories(orphanModDir);
+        Files.writeString(orphanMarker.resolve("config.yml"), "locale: en_US\n");
+        Files.writeString(orphanModDir.resolve(".h2_migrated"), "migrated");
+
+        assertThrows(IllegalStateException.class, () -> H2DataStoreConfig.loadOrMigrate(
+                orphanModDir.resolve("config.yml"), new ConfigLoader(orphanMarker)));
+        assertTrue(Files.notExists(orphanModDir.resolve("config.yml")));
+    }
+
+    @Test
+    void disableRejectsDependencyOfCurrentlyBootstrappingStorageModule(@TempDir Path tempDir) {
+        MailBoxAPI api = mock(MailBoxAPI.class);
+        ModuleManagerImpl manager = new ModuleManagerImpl(
+                tempDir.resolve("modules"),
+                tempDir.resolve("modules.yml"),
+                "paper",
+                () -> api,
+                new EventBusImpl(),
+                getClass().getClassLoader());
+
+        boolean[] disableDepRejected = { false };
+        ModuleDescriptor depDesc = ModuleDescriptor.builder("dep-storage", "Dep Storage", "1.0.0")
+                .storageProvider(true)
+                .build();
+        ModuleDescriptor childDesc = ModuleDescriptor.builder("child-storage", "Child Storage", "1.0.0")
+                .storageProvider(true)
+                .depend("dep-storage")
+                .build();
+
+        manager.registerBuiltin(depDesc, new MailBoxModule() {});
+        manager.registerBuiltin(childDesc, new MailBoxModule() {
+            @Override
+            public void onBootstrap(ModuleContext<ModulePhase.Bootstrap> context) {
+                try {
+                    context.modules().disable("dep-storage");
+                } catch (IllegalStateException expected) {
+                    disableDepRejected[0] = true;
+                }
+            }
+        });
+
+        manager.loadAndEnableStorageModules();
+        assertTrue(disableDepRejected[0]);
+        assertEquals(ModuleState.ENABLED, manager.find("dep-storage").orElseThrow().state());
+        assertEquals(ModuleState.ENABLED, manager.find("child-storage").orElseThrow().state());
+        manager.shutdown();
+    }
+
+    @Test
+    void manualEnableOfDisabledStorageModuleEnablesDependentRegisteredDuringOnBootstrap(@TempDir Path tempDir)
+            throws Exception {
+        Files.writeString(tempDir.resolve("modules.yml"), "disabled-modules:\n  - base-manual\n");
+
+        MailBoxAPI api = mock(MailBoxAPI.class);
+        ModuleManagerImpl manager = new ModuleManagerImpl(
+                tempDir.resolve("modules"),
+                tempDir.resolve("modules.yml"),
+                "paper",
+                () -> api,
+                new EventBusImpl(),
+                getClass().getClassLoader());
+
+        List<String> order = new ArrayList<>();
+        ModuleDescriptor baseDesc = ModuleDescriptor.builder("base-manual", "Base Manual", "1.0.0")
+                .storageProvider(true)
+                .build();
+        ModuleDescriptor childDesc = ModuleDescriptor.builder("child-manual", "Child Manual", "1.0.0")
+                .storageProvider(true)
+                .depend("base-manual")
+                .build();
+
+        manager.registerBuiltin(baseDesc, new MailBoxModule() {
+            @Override
+            public void onBootstrap(ModuleContext<ModulePhase.Bootstrap> context) {
+                order.add("base-manual");
+                context.modules().register(childDesc, new MailBoxModule() {
+                    @Override
+                    public void onBootstrap(ModuleContext<ModulePhase.Bootstrap> childCtx) {
+                        order.add("child-manual");
+                    }
+                });
+            }
+        });
+
+        manager.loadAndEnableStorageModules();
+        assertEquals(ModuleState.DISABLED, manager.find("base-manual").orElseThrow().state());
+        assertTrue(order.isEmpty());
+
+        assertTrue(manager.enable("base-manual"));
+        assertEquals(List.of("base-manual", "child-manual"), order);
+        assertEquals(ModuleState.ENABLED, manager.find("base-manual").orElseThrow().state());
+        assertEquals(ModuleState.ENABLED, manager.find("child-manual").orElseThrow().state());
+        manager.shutdown();
+    }
+
+    @Test
+    void dynamicRegistrationDuringStage1PreservesSoftDependsOrderOfBuiltinModules(@TempDir Path tempDir) {
+        MailBoxAPI api = mock(MailBoxAPI.class);
+        ModuleManagerImpl manager = new ModuleManagerImpl(
+                tempDir.resolve("modules"),
+                tempDir.resolve("modules.yml"),
+                "paper",
+                () -> api,
+                new EventBusImpl(),
+                getClass().getClassLoader());
+
+        List<String> order = new ArrayList<>();
+        ModuleDescriptor modA = ModuleDescriptor.builder("storage-a", "Storage A", "1.0.0")
+                .storageProvider(true)
+                .build();
+        ModuleDescriptor modC = ModuleDescriptor.builder("storage-c", "Storage C", "1.0.0")
+                .storageProvider(true)
+                .softDepend("storage-b")
+                .build();
+        ModuleDescriptor modB = ModuleDescriptor.builder("storage-b", "Storage B", "1.0.0")
+                .storageProvider(true)
+                .build();
+        ModuleDescriptor modX = ModuleDescriptor.builder("storage-x", "Storage X", "1.0.0")
+                .storageProvider(true)
+                .build();
+
+        manager.registerBuiltin(modA, new MailBoxModule() {
+            @Override
+            public void onBootstrap(ModuleContext<ModulePhase.Bootstrap> context) {
+                order.add("storage-a");
+                context.modules().register(modX, new MailBoxModule() {
+                    @Override
+                    public void onBootstrap(ModuleContext<ModulePhase.Bootstrap> childCtx) {
+                        order.add("storage-x");
+                    }
+                });
+            }
+        });
+        manager.registerBuiltin(modC, new MailBoxModule() {
+            @Override
+            public void onBootstrap(ModuleContext<ModulePhase.Bootstrap> context) {
+                order.add("storage-c");
+            }
+        });
+        manager.registerBuiltin(modB, new MailBoxModule() {
+            @Override
+            public void onBootstrap(ModuleContext<ModulePhase.Bootstrap> context) {
+                order.add("storage-b");
+            }
+        });
+
+        manager.loadAndEnableStorageModules();
+        assertTrue(order.indexOf("storage-b") < order.indexOf("storage-c"),
+                "Expected storage-b before storage-c but got " + order);
+        assertEquals(ModuleState.ENABLED, manager.find("storage-x").orElseThrow().state());
+        manager.shutdown();
+    }
+
+    @Test
+    void builtinProviderIdsCannotBeClaimedByOtherModules(@TempDir Path tempDir) {
+        MailBoxAPI api = mock(MailBoxAPI.class);
+        ModuleManagerImpl manager = new ModuleManagerImpl(
+                tempDir.resolve("modules"),
+                tempDir.resolve("modules.yml"),
+                "paper",
+                () -> api,
+                new EventBusImpl(),
+                getClass().getClassLoader());
+
+        DataStore dummyStore = mock(DataStore.class);
+        boolean[] rejectedH2 = { false };
+        boolean[] rejectedMysql = { false };
+
+        ModuleDescriptor rogueDesc = ModuleDescriptor.builder("rogue-storage", "Rogue Storage", "1.0.0")
+                .storageProvider(true)
+                .build();
+        manager.registerBuiltin(rogueDesc, new MailBoxModule() {
+            @Override
+            public void onBootstrap(ModuleContext<ModulePhase.Bootstrap> context) {
+                try {
+                    context.phase().registerDataStoreProvider(new DataStoreProvider() {
+                        @Override
+                        public String id() {
+                            return "h2";
+                        }
+
+                        @Override
+                        public DataStore create() {
+                            return dummyStore;
+                        }
+                    });
+                } catch (IllegalArgumentException expected) {
+                    rejectedH2[0] = true;
+                }
+                try {
+                    context.phase().registerDataStoreProvider(new DataStoreProvider() {
+                        @Override
+                        public String id() {
+                            return "MYSQL";
+                        }
+
+                        @Override
+                        public DataStore create() {
+                            return dummyStore;
+                        }
+                    });
+                } catch (IllegalArgumentException expected) {
+                    rejectedMysql[0] = true;
+                }
+            }
+        });
+
+        manager.loadAndEnableStorageModules();
+        assertTrue(rejectedH2[0]);
+        assertTrue(rejectedMysql[0]);
+        assertTrue(manager.acquireDataStoreProvider("h2").isEmpty());
+        assertTrue(manager.acquireDataStoreProvider("mysql").isEmpty());
         manager.shutdown();
     }
 }
