@@ -2,12 +2,17 @@ package net.sabafly.mailbox.api.storage;
 
 import net.kyori.adventure.nbt.CompoundBinaryTag;
 import net.sabafly.mailbox.api.attachment.AttachmentType;
+import net.sabafly.mailbox.api.model.MailUser;
 import net.sabafly.mailbox.api.module.ModuleDescriptor;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.Collection;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -16,22 +21,95 @@ class StorageSpiTest {
     @Test
     void capabilitiesFactoriesWork() {
         DataStoreCapabilities local = DataStoreCapabilities.fullLocal();
-        assertFalse(local.isProxy());
+        assertTrue(local.runsLocalScheduling());
+        assertFalse(local.supportsPushNotifications());
         assertTrue(local.supportsTemplates());
         assertTrue(local.supportsAnnouncements());
         assertTrue(local.supportsMetadataQuery());
 
         DataStoreCapabilities proxy = DataStoreCapabilities.fullProxy();
-        assertTrue(proxy.isProxy());
+        assertFalse(proxy.runsLocalScheduling());
+        assertTrue(proxy.supportsPushNotifications());
         assertTrue(proxy.supportsTemplates());
         assertTrue(proxy.supportsAnnouncements());
         assertTrue(proxy.supportsMetadataQuery());
 
         DataStoreCapabilities minimal = DataStoreCapabilities.minimalProxy();
-        assertTrue(minimal.isProxy());
+        assertFalse(minimal.runsLocalScheduling());
+        assertTrue(minimal.supportsPushNotifications());
         assertFalse(minimal.supportsTemplates());
         assertFalse(minimal.supportsAnnouncements());
         assertFalse(minimal.supportsMetadataQuery());
+    }
+
+    @Test
+    void notificationEventValidationAndFactoriesWork() {
+        UUID recipientId = UUID.randomUUID();
+
+        NotificationEvent newMail = NotificationEvent.newMail(recipientId, 3);
+        assertEquals(recipientId, newMail.recipientId());
+        assertEquals(NotificationEventType.NEW_MAIL, newMail.type());
+        assertEquals(3, newMail.newMailCount());
+
+        NotificationEvent codUpdated = NotificationEvent.codUpdated(recipientId);
+        assertEquals(NotificationEventType.COD_UPDATED, codUpdated.type());
+        assertEquals(0, codUpdated.newMailCount());
+
+        NotificationEvent mailUpdated = NotificationEvent.mailUpdated(recipientId);
+        assertEquals(NotificationEventType.MAIL_UPDATED, mailUpdated.type());
+        assertEquals(0, mailUpdated.newMailCount());
+
+        assertThrows(NullPointerException.class,
+                () -> new NotificationEvent(null, NotificationEventType.NEW_MAIL, 1));
+        assertThrows(NullPointerException.class,
+                () -> new NotificationEvent(recipientId, null, 1));
+        assertThrows(IllegalArgumentException.class,
+                () -> new NotificationEvent(recipientId, NotificationEventType.MAIL_UPDATED, -1));
+        assertThrows(IllegalArgumentException.class,
+                () -> NotificationEvent.newMail(recipientId, 0));
+    }
+
+    @Test
+    void notificationStoreDefaultSubscribeReturnsNoopSubscription() {
+        NotificationStore pollingStore = new NotificationStore() {
+            @Override
+            public CompletableFuture<Void> deleteAllUserNotifications(MailUser user) {
+                return CompletableFuture.completedFuture(null);
+            }
+
+            @Override
+            public CompletableFuture<List<StoredMail>> getAllUserNotifications(MailUser user) {
+                return CompletableFuture.completedFuture(List.of());
+            }
+
+            @Override
+            public CompletableFuture<Map<UUID, Integer>> consumeUnreadNotificationCounts(Collection<UUID> userIds) {
+                return CompletableFuture.completedFuture(Map.of());
+            }
+
+            @Override
+            public CompletableFuture<Map<String, Boolean>> getUserNotificationPreferences(UUID userId) {
+                return CompletableFuture.completedFuture(Map.of());
+            }
+
+            @Override
+            public CompletableFuture<Void> setUserNotificationPreference(UUID userId, String channelId, boolean enabled) {
+                return CompletableFuture.completedFuture(null);
+            }
+
+            @Override
+            public CompletableFuture<Boolean> clearUserNotificationPreference(UUID userId, String channelId) {
+                return CompletableFuture.completedFuture(false);
+            }
+        };
+
+        assertThrows(NullPointerException.class, () -> pollingStore.subscribeNotifications(null));
+
+        NotificationSubscription sub = pollingStore.subscribeNotifications(_ -> {});
+        assertSame(NotificationSubscription.noop(), sub);
+        assertFalse(sub.isActive());
+        assertDoesNotThrow(sub::unsubscribe);
+        assertDoesNotThrow(sub::close);
     }
 
     @Test
