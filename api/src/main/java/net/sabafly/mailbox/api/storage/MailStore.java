@@ -2,6 +2,7 @@ package net.sabafly.mailbox.api.storage;
 
 import net.kyori.adventure.key.Key;
 import net.kyori.adventure.util.TriState;
+import net.sabafly.mailbox.api.exception.MailException;
 import net.sabafly.mailbox.api.model.CodStatus;
 import net.sabafly.mailbox.api.model.MailMetadata;
 import net.sabafly.mailbox.api.model.MailUser;
@@ -63,19 +64,50 @@ public interface MailStore {
             @Nullable LocalDateTime paidAt,
             @Nullable LocalDateTime requireNotExpiredAt);
 
+    /**
+     * Transitions a COD mail's status and optionally persists its return mail atomically
+     * within a single transaction when supported by the backing store.
+     *
+     * <p>If the status transition does not match {@code expectedStatus}, no return mail
+     * is created and {@code false} is returned. Transactional stores must roll back the
+     * status transition if creating {@code returnMail} fails.</p>
+     *
+     * @param mailId         COD mail UUID
+     * @param expectedStatus required current COD status
+     * @param newStatus      target COD status
+     * @param returnMail     optional return mail to create when the transition succeeds
+     * @return {@code true} if the status transitioned (and {@code returnMail} was created if non-null)
+     */
+    default CompletableFuture<Boolean> cancelCodAndCreateReturnMail(
+            UUID mailId,
+            CodStatus expectedStatus,
+            CodStatus newStatus,
+            @Nullable StoredMail returnMail) {
+        return transitionCodStatus(mailId, expectedStatus, newStatus, null, null)
+                .thenCompose(transitioned -> {
+                    if (!transitioned || returnMail == null) {
+                        return CompletableFuture.completedFuture(transitioned);
+                    }
+                    return createMail(returnMail).thenApply(ignored -> true);
+                });
+    }
+
     CompletableFuture<List<StoredMail>> getExpiredPendingCodMails(LocalDateTime now);
 
     /**
      * Returns pending COD mails sent by the given user ID.
      *
      * <p>Used during user unregistration to ensure outgoing pending COD mails are
-     * detected and resolved before deleting the sender.</p>
+     * detected and resolved before deleting the sender. Implementations that do not
+     * support querying outgoing pending COD mails fail with
+     * {@link MailException.ErrorCode#UNSUPPORTED_OPERATION} rather than silently
+     * returning an empty list.</p>
      *
      * @param senderId sender user UUID
      * @return pending COD mails sent by {@code senderId}
      */
     default CompletableFuture<List<StoredMail>> getPendingCodMailsBySender(UUID senderId) {
-        return CompletableFuture.completedFuture(List.of());
+        return CompletableFuture.failedFuture(MailException.unsupportedOperation("getPendingCodMailsBySender"));
     }
 
     CompletableFuture<Map<UUID, MailMetadata>> getMailMetadataBatch(Collection<UUID> mailIds);

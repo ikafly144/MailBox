@@ -21,6 +21,7 @@ import net.sabafly.mailbox.api.model.Mail;
 import net.sabafly.mailbox.api.model.MailDraft;
 import net.sabafly.mailbox.api.model.MailUser;
 import net.sabafly.mailbox.api.model.PlayerUser;
+import net.sabafly.mailbox.api.model.PluginUser;
 import net.sabafly.mailbox.api.model.UserStatus;
 import net.sabafly.mailbox.api.module.MailBoxModule;
 import net.sabafly.mailbox.api.module.ModuleContext;
@@ -54,6 +55,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -80,6 +82,7 @@ class UserManagementAndApiGuaranteesTest {
     void setUp() {
         offlinePlayers = new ConcurrentHashMap<>();
         Server mockServer = mock(Server.class);
+        when(mockServer.getPluginManager()).thenReturn(mock(org.bukkit.plugin.PluginManager.class));
         when(mockServer.getOfflinePlayer(Mockito.any(UUID.class))).thenAnswer(inv -> {
             UUID id = inv.getArgument(0);
             return offlinePlayers.computeIfAbsent(id, uid -> mockOfflinePlayer(uid, "Player_" + uid.toString().substring(0, 6)));
@@ -139,6 +142,7 @@ class UserManagementAndApiGuaranteesTest {
             }
         };
 
+        UserLifecycleGuard lifecycleGuard = new UserLifecycleGuard();
         mailService = new MailServiceImpl(
                 database,
                 mapper,
@@ -151,18 +155,20 @@ class UserManagementAndApiGuaranteesTest {
                 economyOps,
                 MailServiceImpl.PayoutAttachmentFactory.vaultDefault(),
                 _ -> {});
+        mailService.setLifecycleGuard(lifecycleGuard);
 
         userService = new UserServiceImpl(
                 database,
                 executor,
                 eventBus,
                 evictedStats::add,
-                (mailId, returnToSender) -> mailService.adminForceCancelCod("system:unregister", mailId, returnToSender).join(),
+                (mailId, returnToSender) -> mailService.adminForceCancelCod("system:unregister", mailId, returnToSender),
                 (id, name) -> {
                     OfflinePlayer op = mockOfflinePlayer(id, name);
                     offlinePlayers.put(id, op);
                     return op;
-                });
+                },
+                lifecycleGuard);
 
         templateService = new TemplateServiceImpl(
                 database,
@@ -404,11 +410,14 @@ class UserManagementAndApiGuaranteesTest {
         when(slaveStore.announcements()).thenReturn(Optional.empty());
 
         UserServiceImpl slaveUsers = new UserServiceImpl(
-                slaveStore, executor, eventBus, _ -> {}, (_, _) -> {}, (id, name) -> {
+                slaveStore, executor, eventBus, _ -> {},
+                (_, _) -> CompletableFuture.completedFuture(null),
+                (id, name) -> {
                     OfflinePlayer op = mockOfflinePlayer(id, name);
                     offlinePlayers.put(id, op);
                     return op;
-                });
+                },
+                new UserLifecycleGuard());
         MailException listAllEx = assertThrowsMailException(() -> slaveUsers.listAll().join());
         assertEquals(MailException.ErrorCode.UNSUPPORTED_OPERATION, listAllEx.errorCode());
 
@@ -540,5 +549,92 @@ class UserManagementAndApiGuaranteesTest {
         } catch (ReflectiveOperationException e) {
             throw new IllegalStateException("Failed to swap Bukkit.server for test", e);
         }
+    }
+
+    @Test
+    void reviewRegressionFixesCoverPluginUserStatusSelfCodPreJoinAndReEnable(@TempDir Path tempDir) {
+        // 1. Default MailStore#getPendingCodMailsBySender fails with UNSUPPORTED_OPERATION
+        MailStore minimalMailStore = mock(MailStore.class, org.mockito.Mockito.CALLS_REAL_METHODS);
+        MailException unsupportedCod = assertThrowsMailException(
+                () -> minimalMailStore.getPendingCodMailsBySender(UUID.randomUUID()).join());
+        assertEquals(MailException.ErrorCode.UNSUPPORTED_OPERATION, unsupportedCod.errorCode());
+
+        // 2. Pre-registered never-joined player (hasPlayedBefore=false, isOnline=false) can be deserialized & read back
+        UUID neverJoinedId = UUID.randomUUID();
+        OfflinePlayer neverJoinedOp = mock(OfflinePlayer.class);
+        when(neverJoinedOp.getUniqueId()).thenReturn(neverJoinedId);
+        when(neverJoinedOp.getName()).thenReturn("NeverJoined");
+        when(neverJoinedOp.hasPlayedBefore()).thenReturn(false);
+        when(neverJoinedOp.isOnline()).thenReturn(false);
+        offlinePlayers.put(neverJoinedId, neverJoinedOp);
+        database.createUser(new net.sabafly.mailBox.mail.PlayerMailUser(
+                neverJoinedOp, Key.key("minecraft", "neverjoined"), UserStatus.ACTIVE));
+        Optional<MailUser> readBack = userService.findById(neverJoinedId).join();
+        assertTrue(readBack.isPresent());
+        assertEquals(neverJoinedId, readBack.get().id());
+
+        // 3. syncPlayerProfile retains stored address on address collision
+        UUID existingOwnerId = UUID.randomUUID();
+        userService.registerPlayer(existingOwnerId, "TakenName").join();
+        UUID renamingId = UUID.randomUUID();
+        PlayerUser renaming = userService.registerPlayer(renamingId, "OriginalName").join();
+        assertEquals(Key.key("minecraft", "originalname"), renaming.key());
+        PlayerUser afterCollision = userService.syncPlayerProfile(renamingId, "TakenName").join().orElseThrow();
+        assertEquals(Key.key("minecraft", "originalname"), afterCollision.key());
+
+        // 4. Disabled PluginUser is rejected by MailService#send even when passing a fresh ACTIVE PluginUser instance
+        PluginUser pluginSender = userService.registerPluginUser("shop", "market", null).join();
+        userService.disableUser(pluginSender.id()).join();
+        PluginUser staleActiveHandle = net.sabafly.mailBox.mail.PluginMailUser.createPlugin("market", "shop", null);
+        assertEquals(UserStatus.ACTIVE, staleActiveHandle.status());
+        MailException pluginDisabledEx = assertThrowsMailException(() -> mailService.send(MailDraft.builder()
+                .sender(staleActiveHandle)
+                .receiver(renaming)
+                .subject("Blocked")
+                .content("Should fail")
+                .build()).join());
+        assertEquals(MailException.ErrorCode.USER_DISABLED, pluginDisabledEx.errorCode());
+
+        // 5. Self-addressed COD is cancelled once without error during force unregister
+        UUID selfCodId = UUID.randomUUID();
+        PlayerUser selfUser = userService.registerPlayer(selfCodId, "SelfCodPlayer").join();
+        mailService.send(MailDraft.builder()
+                .sender(selfUser)
+                .receiver(selfUser)
+                .subject("Self COD")
+                .content("Self COD body")
+                .attachments(List.of(new ItemAttachment(UUID.randomUUID(), "Note", false, dummyIcon, null, null, dummyIcon)))
+                .codPrice(10.0)
+                .build()).join();
+        assertDoesNotThrow(() -> userService.unregisterUser(selfCodId, true).join());
+        assertFalse(userService.isPlayerRegistered(selfCodId).join());
+
+        // 6. ModuleManager allows registerPlayerRegistrationHandler during re-enable and rejects stale scope
+        MailBoxAPI mockApi = mock(MailBoxAPI.class);
+        ModuleManagerImpl manager = new ModuleManagerImpl(
+                tempDir.resolve("modules-reenable"),
+                tempDir.resolve("modules-reenable.yml"),
+                "paper",
+                () -> mockApi,
+                eventBus,
+                getClass().getClassLoader());
+        var capturedContext = new java.util.concurrent.atomic.AtomicReference<ModuleContext<ModulePhase.Runtime>>();
+        ModuleDescriptor desc = ModuleDescriptor.builder("reenable-reg", "Reenable Reg", "1.0.0")
+                .platforms(List.of("paper")).build();
+        manager.registerBuiltin(desc, new MailBoxModule() {
+            @Override
+            public void onEnable(ModuleContext<ModulePhase.Runtime> context) {
+                capturedContext.set(context);
+                context.phase().registerPlayerRegistrationHandler((id, name, cb) -> true);
+            }
+        });
+        manager.loadAndEnableRemainingModules();
+        ModuleContext<ModulePhase.Runtime> staleCtx = capturedContext.get();
+        assertTrue(manager.openPlayerRegistration(UUID.randomUUID(), "Test", () -> {}));
+        assertTrue(manager.disable("reenable-reg"));
+        assertThrows(IllegalStateException.class,
+                () -> staleCtx.phase().registerPlayerRegistrationHandler((id, name, cb) -> true));
+        assertTrue(manager.enable("reenable-reg"));
+        assertTrue(manager.openPlayerRegistration(UUID.randomUUID(), "Test", () -> {}));
     }
 }

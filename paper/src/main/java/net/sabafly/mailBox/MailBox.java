@@ -27,6 +27,7 @@ import net.sabafly.mailBox.service.MailBoxApiImpl;
 import net.sabafly.mailBox.service.MailServiceImpl;
 import net.sabafly.mailBox.service.PlayerMailStatsCache;
 import net.sabafly.mailBox.service.TemplateServiceImpl;
+import net.sabafly.mailBox.service.UserLifecycleGuard;
 import net.sabafly.mailBox.service.UserServiceImpl;
 import net.sabafly.mailBox.storage.StorageFutures;
 import net.sabafly.mailBox.ui.core.UiManager;
@@ -110,6 +111,7 @@ public final class MailBox extends JavaPlugin {
         // Reserve Stage 2 built-in IDs before Stage 1 JAR discovery so external JARs cannot claim them.
         this.moduleManager.reserveBuiltinIds(List.of(
                 BuiltinAttachmentsModule.ID,
+                RegistrationWizardModule.ID,
                 VaultModule.ID,
                 PlaceholderApiModule.ID,
                 PacketEventsModule.ID));
@@ -159,6 +161,7 @@ public final class MailBox extends JavaPlugin {
                 this.extensions::notificationChannels,
                 NotificationService.PreferenceStore.dataStore(this.dataStore.notifications()));
 
+        var lifecycleGuard = new UserLifecycleGuard();
         var mailService = new MailServiceImpl(
                 this.dataStore,
                 this.asyncExecutor,
@@ -166,12 +169,14 @@ public final class MailBox extends JavaPlugin {
                 this.extensions::hasAvailableEconomy,
                 eventBus,
                 this.statsCache::invalidateAndRefresh);
+        mailService.setLifecycleGuard(lifecycleGuard);
         var userService = new UserServiceImpl(
                 this.dataStore,
                 this.asyncExecutor,
                 eventBus,
                 this.statsCache::evict,
-                (mailId, returnToSender) -> mailService.adminForceCancelCod("system:unregister", mailId, returnToSender).join());
+                (mailId, returnToSender) -> mailService.adminForceCancelCod("system:unregister", mailId, returnToSender),
+                lifecycleGuard);
         var templateService = new TemplateServiceImpl(
                 this.dataStore,
                 this.asyncExecutor,
@@ -179,8 +184,10 @@ public final class MailBox extends JavaPlugin {
                 MailBox::config,
                 this.extensions::hasAvailableEconomy,
                 this.statsCache::invalidateAndRefresh);
+        userService.setPostRegisterHook(templateService::deliverActiveAnnouncements);
         this.uiManager = new UiManager(this, userService, mailService, templateService, this.moduleManager);
         this.uiManager.register();
+        userService.setPostDisableHook(this.uiManager::closeSelfInbox);
 
         this.api = new MailBoxApiImpl(
                 userService, mailService, templateService, this.uiManager, eventBus, this.moduleManager);

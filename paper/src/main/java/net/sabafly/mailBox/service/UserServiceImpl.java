@@ -23,14 +23,17 @@ import org.bukkit.Bukkit;
 import org.bukkit.OfflinePlayer;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 
@@ -39,28 +42,50 @@ import static net.sabafly.mailBox.storage.StorageFutures.await;
 @NullMarked
 public class UserServiceImpl implements UserService {
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(UserServiceImpl.class);
     private static final int PENDING_COD_BATCH_SIZE = 100;
 
     private final DataStore dataStore;
     private final AsyncExecutor executor;
     private final EventBus eventBus;
     private final Consumer<UUID> statsEvictor;
-    private final BiConsumer<UUID, Boolean> forceCancelCodHook;
+    private final BiFunction<UUID, Boolean, CompletableFuture<?>> forceCancelCodHook;
     private final BiFunction<UUID, String, OfflinePlayer> offlinePlayerResolver;
+    private final UserLifecycleGuard lifecycleGuard;
+    private volatile Consumer<PlayerUser> postRegisterHook = _ -> {};
+    private volatile Consumer<UUID> postDisableHook = _ -> {};
 
     public UserServiceImpl(
             DataStore dataStore,
             AsyncExecutor executor,
             EventBus eventBus,
             Consumer<UUID> statsEvictor,
-            BiConsumer<UUID, Boolean> forceCancelCodHook) {
+            BiFunction<UUID, Boolean, CompletableFuture<?>> forceCancelCodHook) {
         this(
                 dataStore,
                 executor,
                 eventBus,
                 statsEvictor,
                 forceCancelCodHook,
-                (id, _) -> Bukkit.getOfflinePlayer(id));
+                (id, _) -> Bukkit.getOfflinePlayer(id),
+                new UserLifecycleGuard());
+    }
+
+    public UserServiceImpl(
+            DataStore dataStore,
+            AsyncExecutor executor,
+            EventBus eventBus,
+            Consumer<UUID> statsEvictor,
+            BiFunction<UUID, Boolean, CompletableFuture<?>> forceCancelCodHook,
+            UserLifecycleGuard lifecycleGuard) {
+        this(
+                dataStore,
+                executor,
+                eventBus,
+                statsEvictor,
+                forceCancelCodHook,
+                (id, _) -> Bukkit.getOfflinePlayer(id),
+                lifecycleGuard);
     }
 
     UserServiceImpl(
@@ -68,14 +93,24 @@ public class UserServiceImpl implements UserService {
             AsyncExecutor executor,
             EventBus eventBus,
             Consumer<UUID> statsEvictor,
-            BiConsumer<UUID, Boolean> forceCancelCodHook,
-            BiFunction<UUID, String, OfflinePlayer> offlinePlayerResolver) {
+            BiFunction<UUID, Boolean, CompletableFuture<?>> forceCancelCodHook,
+            BiFunction<UUID, String, OfflinePlayer> offlinePlayerResolver,
+            UserLifecycleGuard lifecycleGuard) {
         this.dataStore = Objects.requireNonNull(dataStore, "dataStore");
         this.executor = Objects.requireNonNull(executor, "executor");
         this.eventBus = Objects.requireNonNull(eventBus, "eventBus");
         this.statsEvictor = Objects.requireNonNull(statsEvictor, "statsEvictor");
         this.forceCancelCodHook = Objects.requireNonNull(forceCancelCodHook, "forceCancelCodHook");
         this.offlinePlayerResolver = Objects.requireNonNull(offlinePlayerResolver, "offlinePlayerResolver");
+        this.lifecycleGuard = Objects.requireNonNull(lifecycleGuard, "lifecycleGuard");
+    }
+
+    public void setPostRegisterHook(Consumer<PlayerUser> postRegisterHook) {
+        this.postRegisterHook = Objects.requireNonNull(postRegisterHook, "postRegisterHook");
+    }
+
+    public void setPostDisableHook(Consumer<UUID> postDisableHook) {
+        this.postDisableHook = Objects.requireNonNull(postDisableHook, "postDisableHook");
     }
 
     @Override
@@ -151,6 +186,11 @@ public class UserServiceImpl implements UserService {
         if (!created) {
             throw MailException.userAlreadyExists(playerId.toString());
         }
+        try {
+            postRegisterHook.accept(mailUser);
+        } catch (RuntimeException e) {
+            LOGGER.warn("Post-register hook failed for player {} ({})", name, playerId, e);
+        }
         return mailUser;
     }
 
@@ -185,7 +225,14 @@ public class UserServiceImpl implements UserService {
         Key address = Key.key("minecraft", MailUser.sanitizeName(name));
         PlayerMailUser updated = new PlayerMailUser(offlinePlayer, address, existingPlayer.status());
         boolean saved = await(dataStore.users().updateUser(updated));
-        return saved ? Optional.of(updated) : Optional.empty();
+        if (!saved) {
+            return Optional.empty();
+        }
+        // Re-read persisted user so any address-collision fallback retains the actual stored address
+        return await(dataStore.users().getUser(playerId))
+                .filter(PlayerUser.class::isInstance)
+                .map(PlayerUser.class::cast)
+                .or(() -> Optional.of(updated));
     }
 
     @Override
@@ -223,6 +270,13 @@ public class UserServiceImpl implements UserService {
                 throw MailException.userNotFound(userId.toString());
             }
             statsEvictor.accept(userId);
+            if (targetStatus == UserStatus.DISABLED) {
+                try {
+                    postDisableHook.accept(userId);
+                } catch (RuntimeException e) {
+                    LOGGER.warn("Post-disable hook failed for user {}", userId, e);
+                }
+            }
             return withStatus(existing, targetStatus);
         });
     }
@@ -244,51 +298,112 @@ public class UserServiceImpl implements UserService {
             return CompletableFuture.failedFuture(
                     MailException.unsupportedOperation("Cannot unregister system user"));
         }
-        return executor.runAsync(() -> {
-            MailUser existing = await(dataStore.users().getUser(userId))
-                    .orElseThrow(() -> MailException.userNotFound(userId.toString()));
-            if (existing instanceof SystemUser) {
-                throw MailException.unsupportedOperation("Cannot unregister system user");
-            }
-
-            MailQuery pendingCodQuery = MailQuery.builder()
-                    .codFilter(CodFilter.PENDING)
-                    .page(1)
-                    .pageSize(PENDING_COD_BATCH_SIZE)
-                    .build();
-            List<StoredMail> incomingPendingCod = await(dataStore.mails().queryMails(existing, pendingCodQuery));
-            List<StoredMail> outgoingPendingCod = await(dataStore.mails().getPendingCodMailsBySender(userId));
-            int pendingTotal = incomingPendingCod.size() + outgoingPendingCod.size();
-            if (pendingTotal > 0 && !force) {
-                throw MailException.codStateInvalid(
-                        "Cannot unregister user with pending COD mails (" + pendingTotal
-                                + "); resolve them or pass force=true");
-            }
-
-            UserUnregisterEvent event = eventBus.post(new UserUnregisterEvent(existing, force));
-            if (event.isCancelled()) {
-                throw MailException.cancelled("User unregistration cancelled: " + userId);
-            }
-
-            if (force) {
-                List<StoredMail> incomingBatch = incomingPendingCod;
-                while (!incomingBatch.isEmpty()) {
-                    for (StoredMail pendingMail : incomingBatch) {
-                        forceCancelCodHook.accept(pendingMail.id(), true);
+        return lifecycleGuard.beginUnregister(userId)
+                .thenCompose(_ -> executor.supplyAsync(() -> prepareUnregister(userId, force)))
+                .thenCompose(plan -> {
+                    CompletableFuture<Void> cancelChain = CompletableFuture.completedFuture(null);
+                    if (force) {
+                        Set<UUID> cancelledIds = new HashSet<>();
+                        cancelChain = cancelIncomingPendingCodBatches(
+                                plan.existing(), plan.pendingCodQuery(), plan.incomingPendingCod(), userId, cancelledIds)
+                                .thenCompose(_ -> cancelOutgoingPendingCod(plan.outgoingPendingCod(), cancelledIds));
                     }
-                    incomingBatch = await(dataStore.mails().queryMails(existing, pendingCodQuery));
-                }
-                for (StoredMail outgoingMail : outgoingPendingCod) {
-                    forceCancelCodHook.accept(outgoingMail.id(), false);
-                }
-            }
+                    return cancelChain.thenCompose(_ -> executor.runAsync(() -> {
+                        boolean deleted = await(dataStore.users().deleteUser(userId));
+                        if (!deleted) {
+                            throw MailException.userNotFound(userId.toString());
+                        }
+                        statsEvictor.accept(userId);
+                        try {
+                            postDisableHook.accept(userId);
+                        } catch (RuntimeException e) {
+                            LOGGER.warn("Post-disable hook failed during unregister for user {}", userId, e);
+                        }
+                    }));
+                })
+                .whenComplete((_, _) -> lifecycleGuard.endUnregister(userId));
+    }
 
-            boolean deleted = await(dataStore.users().deleteUser(userId));
-            if (!deleted) {
-                throw MailException.userNotFound(userId.toString());
-            }
-            statsEvictor.accept(userId);
-        });
+    private record UnregisterPlan(
+            MailUser existing,
+            MailQuery pendingCodQuery,
+            List<StoredMail> incomingPendingCod,
+            List<StoredMail> outgoingPendingCod) {
+    }
+
+    private UnregisterPlan prepareUnregister(UUID userId, boolean force) {
+        MailUser existing = await(dataStore.users().getUser(userId))
+                .orElseThrow(() -> MailException.userNotFound(userId.toString()));
+        if (existing instanceof SystemUser) {
+            throw MailException.unsupportedOperation("Cannot unregister system user");
+        }
+
+        MailQuery pendingCodQuery = MailQuery.builder()
+                .codFilter(CodFilter.PENDING)
+                .page(1)
+                .pageSize(PENDING_COD_BATCH_SIZE)
+                .build();
+        List<StoredMail> incomingPendingCod = await(dataStore.mails().queryMails(existing, pendingCodQuery));
+        List<StoredMail> outgoingPendingCod = await(dataStore.mails().getPendingCodMailsBySender(userId));
+        Set<UUID> uniquePendingIds = new HashSet<>();
+        for (StoredMail mail : incomingPendingCod) {
+            uniquePendingIds.add(mail.id());
+        }
+        for (StoredMail mail : outgoingPendingCod) {
+            uniquePendingIds.add(mail.id());
+        }
+        if (!uniquePendingIds.isEmpty() && !force) {
+            throw MailException.codStateInvalid(
+                    "Cannot unregister user with pending COD mails (" + uniquePendingIds.size()
+                            + "); resolve them or pass force=true");
+        }
+
+        UserUnregisterEvent event = eventBus.post(new UserUnregisterEvent(existing, force));
+        if (event.isCancelled()) {
+            throw MailException.cancelled("User unregistration cancelled: " + userId);
+        }
+        return new UnregisterPlan(existing, pendingCodQuery, incomingPendingCod, outgoingPendingCod);
+    }
+
+    private CompletableFuture<Void> cancelIncomingPendingCodBatches(
+            MailUser existing,
+            MailQuery pendingCodQuery,
+            List<StoredMail> batch,
+            UUID unregisteringUserId,
+            Set<UUID> cancelledIds) {
+        if (batch.isEmpty()) {
+            return CompletableFuture.completedFuture(null);
+        }
+        CompletableFuture<Void> chain = CompletableFuture.completedFuture(null);
+        for (StoredMail pendingMail : batch) {
+            UUID mailId = pendingMail.id();
+            boolean returnToSender = !unregisteringUserId.equals(pendingMail.sender().id());
+            chain = chain.thenCompose(_ -> {
+                if (!cancelledIds.add(mailId)) {
+                    return CompletableFuture.completedFuture(null);
+                }
+                return forceCancelCodHook.apply(mailId, returnToSender).thenApply(_ -> null);
+            });
+        }
+        return chain.thenCompose(_ -> dataStore.mails().queryMails(existing, pendingCodQuery))
+                .thenCompose(nextBatch -> cancelIncomingPendingCodBatches(
+                        existing, pendingCodQuery, nextBatch, unregisteringUserId, cancelledIds));
+    }
+
+    private CompletableFuture<Void> cancelOutgoingPendingCod(
+            List<StoredMail> outgoingPendingCod,
+            Set<UUID> cancelledIds) {
+        CompletableFuture<Void> chain = CompletableFuture.completedFuture(null);
+        for (StoredMail outgoingMail : outgoingPendingCod) {
+            UUID mailId = outgoingMail.id();
+            chain = chain.thenCompose(_ -> {
+                if (!cancelledIds.add(mailId)) {
+                    return CompletableFuture.completedFuture(null);
+                }
+                return forceCancelCodHook.apply(mailId, false).thenApply(_ -> null);
+            });
+        }
+        return chain;
     }
 
     @Override

@@ -602,7 +602,34 @@ public abstract class JdbcDataStore implements DataStore {
             conn.setAutoCommit(false);
             try {
                 runner.execute(conn,
+                        "DELETE FROM mailbox_mail_attachments WHERE mail_id IN (SELECT id FROM mailbox_mails WHERE receiver = ?)",
+                        userIdStr);
+                runner.execute(conn,
+                        "DELETE FROM mailbox_mail_metadata WHERE mail_id IN (SELECT id FROM mailbox_mails WHERE receiver = ?)",
+                        userIdStr);
+                runner.execute(conn,
+                        "DELETE FROM mailbox_user_notifications WHERE user_id = ? OR mail_id IN (SELECT id FROM mailbox_mails WHERE receiver = ?)",
+                        userIdStr, userIdStr);
+                runner.execute(conn,
+                        "DELETE FROM mailbox_mails WHERE receiver = ?",
+                        userIdStr);
+                runner.execute(conn,
+                        "UPDATE mailbox_mails SET sender = NULL WHERE sender = ?",
+                        userIdStr);
+                runner.execute(conn,
+                        "DELETE FROM mailbox_user_templates WHERE user_id = ?",
+                        userIdStr);
+                runner.execute(conn,
+                        "DELETE FROM mailbox_user_announcements WHERE user_id = ?",
+                        userIdStr);
+                runner.execute(conn,
                         "DELETE FROM mailbox_user_notification_preferences WHERE user_id = ?",
+                        userIdStr);
+                runner.execute(conn,
+                        "UPDATE mailbox_templates SET sender = NULL WHERE sender = ?",
+                        userIdStr);
+                runner.execute(conn,
+                        "UPDATE mailbox_template_announcements SET sender = NULL WHERE sender = ?",
                         userIdStr);
                 int deleted = runner.execute(conn,
                         "DELETE FROM mailbox_users WHERE uuid = ?",
@@ -2116,6 +2143,13 @@ public abstract class JdbcDataStore implements DataStore {
         String templateIdStr = templateId.toString();
         try {
             return supplyInTransaction(conn -> {
+                String userStatus = runner.query(conn,
+                        "SELECT status FROM mailbox_users WHERE uuid = ?",
+                        rs -> rs.next() ? rs.getString("status") : null,
+                        userIdStr);
+                if (userStatus == null || parseUserStatus(userStatus) != UserStatus.ACTIVE) {
+                    return false;
+                }
                 Optional<Optional<Duration>> templateInterval = runner.query(conn,
                         "SELECT send_interval FROM mailbox_templates WHERE id = ?",
                         rs -> {
@@ -2403,6 +2437,30 @@ public abstract class JdbcDataStore implements DataStore {
         } catch (SQLException e) {
             LOGGER.error("Failed to transition COD status for mail: {}", mailId, e);
             throw MailException.databaseError("Failed to transition COD status", e);
+        }
+    }
+
+    public boolean cancelCodAndCreateReturnMail(
+            UUID mailId,
+            CodStatus expectedStatus,
+            CodStatus newStatus,
+            @Nullable StoredMail returnMail) {
+        try {
+            return supplyInTransaction(conn -> {
+                int updated = runner.execute(conn,
+                        "UPDATE mailbox_mails SET cod_status = ?, cod_paid_at = NULL WHERE id = ? AND cod_status = ?",
+                        newStatus.name(), mailId.toString(), expectedStatus.name());
+                if (updated != 1) {
+                    return false;
+                }
+                if (returnMail != null) {
+                    createMailInTx(conn, returnMail);
+                }
+                return true;
+            });
+        } catch (SQLException e) {
+            LOGGER.error("Failed to cancel COD and create return mail for mail: {}", mailId, e);
+            throw MailException.databaseError("Failed to cancel COD and create return mail", e);
         }
     }
 
@@ -3274,6 +3332,16 @@ public abstract class JdbcDataStore implements DataStore {
                 @Nullable LocalDateTime requireNotExpiredAt) {
             return supplyAsync(() -> JdbcDataStore.this.transitionCodStatus(
                     mailId, expectedStatus, newStatus, paidAt, requireNotExpiredAt));
+        }
+
+        @Override
+        public CompletableFuture<Boolean> cancelCodAndCreateReturnMail(
+                UUID mailId,
+                CodStatus expectedStatus,
+                CodStatus newStatus,
+                @Nullable StoredMail returnMail) {
+            return supplyAsync(() -> JdbcDataStore.this.cancelCodAndCreateReturnMail(
+                    mailId, expectedStatus, newStatus, returnMail));
         }
 
         @Override

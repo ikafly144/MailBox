@@ -12,7 +12,9 @@ import net.sabafly.mailBox.storage.StorageMapper;
 import net.sabafly.mailBox.utils.EconomyUtils;
 import net.sabafly.mailBox.utils.ThreadUtils;
 import net.sabafly.mailbox.api.attachment.AttachmentType;
+import net.sabafly.mailBox.mail.SystemMailUser;
 import net.sabafly.mailbox.api.model.MailUser;
+import net.sabafly.mailbox.api.model.SystemUser;
 import net.sabafly.mailbox.api.storage.DataStore;
 import net.sabafly.mailbox.api.storage.DataStoreCapabilities;
 import net.sabafly.mailbox.api.storage.LoginNotificationSummary;
@@ -20,6 +22,7 @@ import net.sabafly.mailbox.api.storage.NotificationEvent;
 import net.sabafly.mailbox.api.storage.NotificationEventType;
 import net.sabafly.mailbox.api.storage.NotificationSubscription;
 import net.sabafly.mailbox.api.storage.TemplateStore;
+import net.sabafly.mailbox.api.storage.UserStore;
 import net.sabafly.mailbox.api.storage.UserTemplateKey;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
@@ -213,13 +216,39 @@ public class ScheduleManager {
 
         if (event.type() == NotificationEventType.NEW_MAIL && event.newMailCount() > 0) {
             Player player = onlinePlayerLookup.apply(recipientId);
-            if (player != null) {
-                try {
-                    notificationService.notifyNewMail(player, event.newMailCount());
-                } catch (Exception e) {
-                    MailBox.logger().error("Failed to dispatch push mail notification for {}", recipientId, e);
-                }
+            if (player == null) {
+                return;
             }
+            UserStore userStore = dataStore.users();
+            if (userStore == null) {
+                dispatchPushNotification(recipientId, player, event.newMailCount());
+                return;
+            }
+            try {
+                userStore.getUser(recipientId).whenComplete((userOpt, err) -> {
+                    if (err != null) {
+                        MailBox.logger().error("Failed to verify active user {} for push notification", recipientId, err);
+                        return;
+                    }
+                    if (!running || userOpt == null || userOpt.isEmpty() || !userOpt.get().isActive()) {
+                        return;
+                    }
+                    Player currentPlayer = onlinePlayerLookup.apply(recipientId);
+                    if (currentPlayer != null) {
+                        dispatchPushNotification(recipientId, currentPlayer, event.newMailCount());
+                    }
+                });
+            } catch (Exception e) {
+                MailBox.logger().error("Failed to verify active user {} for push notification", recipientId, e);
+            }
+        }
+    }
+
+    private void dispatchPushNotification(UUID recipientId, Player player, int count) {
+        try {
+            notificationService.notifyNewMail(player, count);
+        } catch (Exception e) {
+            MailBox.logger().error("Failed to dispatch push mail notification for {}", recipientId, e);
         }
     }
 
@@ -237,18 +266,28 @@ public class ScheduleManager {
             onlineIds.add(uuid);
         }
 
+        Map<UUID, MailUser> usersById = dataStore.users().getUsersByIds(onlineIds).join();
+
         if (pollNotifications) {
-            Map<UUID, Integer> unreadNotificationCounts = dataStore.notifications()
-                    .consumeUnreadNotificationCounts(onlineIds)
-                    .join();
-            for (Map.Entry<UUID, Integer> entry : unreadNotificationCounts.entrySet()) {
-                int count = entry.getValue();
-                if (count <= 0) {
-                    continue;
+            List<UUID> activeOnlineIds = new ArrayList<>(onlineIds.size());
+            for (UUID id : onlineIds) {
+                if (usersById.get(id) instanceof PlayerUser playerUser && playerUser.isActive()) {
+                    activeOnlineIds.add(id);
                 }
-                Player player = playersById.get(entry.getKey());
-                if (player != null) {
-                    notificationService.notifyNewMail(player, count);
+            }
+            if (!activeOnlineIds.isEmpty()) {
+                Map<UUID, Integer> unreadNotificationCounts = dataStore.notifications()
+                        .consumeUnreadNotificationCounts(activeOnlineIds)
+                        .join();
+                for (Map.Entry<UUID, Integer> entry : unreadNotificationCounts.entrySet()) {
+                    int count = entry.getValue();
+                    if (count <= 0) {
+                        continue;
+                    }
+                    Player player = playersById.get(entry.getKey());
+                    if (player != null) {
+                        notificationService.notifyNewMail(player, count);
+                    }
                 }
             }
         }
@@ -273,7 +312,6 @@ public class ScheduleManager {
             return;
         }
 
-        Map<UUID, MailUser> usersById = dataStore.users().getUsersByIds(onlineIds).join();
         List<UUID> templateIds = templates.stream().map(MailTemplateImpl::id).toList();
         Map<UserTemplateKey, LocalDateTime> deliveredTimes = templateStore
                 .getUserTemplateTimesBatch(onlineIds, templateIds)
@@ -331,6 +369,12 @@ public class ScheduleManager {
     }
 
     private static boolean isValidAutoSendTemplate(MailTemplateImpl template) {
+        MailUser sender = template.sender();
+        if (!(sender instanceof SystemUser)
+                && !SystemMailUser.SYSTEM_UUID.equals(sender.id())
+                && !sender.isActive()) {
+            return false;
+        }
         if (template.codPrice() <= 0.0) {
             return true;
         }

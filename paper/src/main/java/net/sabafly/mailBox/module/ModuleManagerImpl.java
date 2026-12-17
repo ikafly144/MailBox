@@ -1182,7 +1182,7 @@ public final class ModuleManagerImpl implements ModuleManager {
 
             @Override
             public void registerPlayerRegistrationHandler(PlayerRegistrationHandler handler) {
-                ModuleManagerImpl.this.registerPlayerRegistrationHandler(managed.descriptor.id(), handler);
+                ModuleManagerImpl.this.registerPlayerRegistrationHandler(managed.descriptor.id(), scoped, handler);
             }
         };
         return new ModuleContextImpl<>(
@@ -1227,11 +1227,19 @@ public final class ModuleManagerImpl implements ModuleManager {
         }
     }
 
-    private void registerPlayerRegistrationHandler(String moduleId, PlayerRegistrationHandler handler) {
+    private void registerPlayerRegistrationHandler(
+            String moduleId, ScopedEventBus callerScope, PlayerRegistrationHandler handler) {
         Objects.requireNonNull(handler, "handler");
         synchronized (lock) {
             ManagedModule owner = modules.get(moduleId);
-            if (owner == null || owner.disabling || owner.state == ModuleState.DISABLED || owner.state == ModuleState.FAILED) {
+            boolean activeScope = owner != null
+                    && !owner.disabling
+                    && owner.scopedEventBus == callerScope
+                    && !callerScope.isClosed()
+                    && (owner.state == ModuleState.ENABLED
+                            || owner.state == ModuleState.LOADED
+                            || owner.transitioning);
+            if (!activeScope) {
                 throw new IllegalStateException("Module '" + moduleId
                         + "' cannot register PlayerRegistrationHandler while not active");
             }

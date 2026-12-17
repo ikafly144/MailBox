@@ -11,6 +11,7 @@ import static net.sabafly.mailBox.storage.StorageFutures.await;
 import net.sabafly.mailBox.mail.MailImpl;
 import net.sabafly.mailBox.mail.MailTemplateImpl;
 import net.sabafly.mailbox.api.model.PlayerUser;
+import net.sabafly.mailbox.api.model.SystemUser;
 import net.sabafly.mailBox.mail.SystemMailUser;
 import net.sabafly.mailBox.mail.TemplateAnnouncementImpl;
 import net.sabafly.mailbox.api.attachment.AttachmentType;
@@ -238,7 +239,14 @@ public class TemplateServiceImpl implements TemplateService {
             if (endAt != null && !endAt.isAfter(now)) {
                 throw new IllegalArgumentException("Announcement end_at must be in the future");
             }
+            if (!dataStore.capabilities().supportsGlobalUserEnumeration()) {
+                throw MailException.unsupportedOperation(
+                        "Active DataStore '" + dataStore.id() + "' does not support global user enumeration required for announcements");
+            }
             validateAnnouncementTemplate(template);
+            if (!isActiveSender(template.sender())) {
+                throw MailException.userDisabled(template.sender().key().asMinimalString());
+            }
 
             TemplateAnnouncementImpl snapshot = TemplateAnnouncementImpl.fromTemplate(template, now, endAt);
             await(requireAnnouncementStore().createAnnouncement(mapper.toStoredAnnouncement(snapshot)));
@@ -267,6 +275,9 @@ public class TemplateServiceImpl implements TemplateService {
         if (!dataStore.capabilities().supportsGlobalUserEnumeration()) {
             throw MailException.unsupportedOperation(
                     "Active DataStore '" + dataStore.id() + "' does not support global user enumeration required for announcements");
+        }
+        if (!isActiveSender(announcement.sender())) {
+            throw MailException.userDisabled(announcement.sender().key().asMinimalString());
         }
         List<PlayerUser> players = await(dataStore.users().getAllUsers()).stream()
                 .filter(PlayerUser.class::isInstance)
@@ -379,7 +390,7 @@ public class TemplateServiceImpl implements TemplateService {
                 if (alreadyDelivered.contains(announcement.id())) {
                     continue;
                 }
-                if (!isAnnouncementDeliverable(announcement)) {
+                if (!isAnnouncementDeliverable(announcement) || !isActiveSender(announcement.sender())) {
                     continue;
                 }
                 MailImpl mail = announcement.createMail(user);
@@ -420,5 +431,14 @@ public class TemplateServiceImpl implements TemplateService {
                 && vaultEnabledSupplier.getAsBoolean()
                 && !announcement.attachmentsInternal().isEmpty()
                 && announcement.attachmentsInternal().stream().noneMatch(a -> a.getType().equals(AttachmentType.CURRENCY));
+    }
+
+    private boolean isActiveSender(MailUser sender) {
+        if (sender instanceof SystemUser || SystemMailUser.SYSTEM_UUID.equals(sender.id())) {
+            return true;
+        }
+        return await(dataStore.users().getUser(sender.id()))
+                .map(MailUser::isActive)
+                .orElse(false);
     }
 }

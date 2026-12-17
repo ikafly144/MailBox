@@ -21,8 +21,10 @@ import java.util.concurrent.CompletableFuture;
  * set to {@code false} may fail {@link #getAllUsers()}, {@link #getAllPlayerUsers()}, and
  * {@link #getAllUserAddresses()} with {@link MailException.ErrorCode#UNSUPPORTED_OPERATION}.
  * Implementations with {@link DataStoreCapabilities#supportsOfflineUserAccess()} set to
- * {@code false} are only required to serve connected registered players and address lookups
- * required for mail delivery.
+ * {@code false} are only required to serve connected registered players and recipient
+ * lookups ({@link #getUser(UUID)} and {@link #getUserByAddress(Key)}) required for mail
+ * delivery while a player is connected. Headless operations on a slave with no connected
+ * players require a player-independent transport (such as Valkey/Redis or direct DB).
  */
 public interface UserStore {
 

@@ -25,8 +25,10 @@ package net.sabafly.mailbox.api.storage;
  *                                      are supported
  * @param supportsOfflineUserAccess     {@code true} if arbitrary offline users and their mailboxes
  *                                      can be read from this store; when {@code false}, only
- *                                      connected registered players and outbound mail delivery
- *                                      are guaranteed
+ *                                      connected registered players and player-connected outbound
+ *                                      mail delivery (via master-side recipient resolution) are
+ *                                      guaranteed, while headless 0-player slave operations require
+ *                                      a player-independent transport such as Valkey/Redis
  */
 public record DataStoreCapabilities(
         boolean runsLocalScheduling,
@@ -56,10 +58,10 @@ public record DataStoreCapabilities(
     }
 
     /**
-     * Minimal core-only slave / proxy datastore capabilities: no local scheduling,
-     * push notifications enabled, connected-player-only minimum guarantee without
-     * templates, announcements, metadata queries, global user enumeration, or
-     * arbitrary offline user access.
+     * Minimal core-only slave / proxy datastore capabilities (e.g. Plugin Messaging):
+     * no local scheduling, push notifications enabled, connected-player-driven minimum
+     * guarantee without templates, announcements, metadata queries, global user
+     * enumeration, or arbitrary offline user access.
      */
     public static DataStoreCapabilities minimalProxy() {
         return new DataStoreCapabilities(false, true, false, false, false, false, false);

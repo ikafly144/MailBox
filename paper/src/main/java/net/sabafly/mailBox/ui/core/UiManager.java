@@ -148,7 +148,7 @@ public final class UiManager implements Listener, MailBoxUI {
                         return;
                     }
                     openRegistrationFlow(viewer, () -> {
-                        if (viewer.isOnline()) {
+                        if (viewer.isOnline() && viewer.hasPermission("mailbox.inbox")) {
                             openInbox(viewer);
                         }
                     });
@@ -168,8 +168,27 @@ public final class UiManager implements Listener, MailBoxUI {
     }
 
     public void openInbox(Player viewer, MailUser owner) {
-        ScreenNavigator nav = navigator(viewer);
-        nav.openRoot(new InboxDialogScreen(viewer, nav, owner, mailService));
+        ThreadUtils.runSync(viewer, () -> {
+            ScreenNavigator nav = navigator(viewer);
+            nav.openRoot(new InboxDialogScreen(viewer, nav, owner, mailService, userService));
+        });
+    }
+
+    public void closeSelfInbox(UUID userId) {
+        Player player = Bukkit.getPlayer(userId);
+        if (player == null || !player.isOnline()) {
+            return;
+        }
+        ThreadUtils.runSync(player, () -> {
+            ScreenNavigator nav = navigators.get(userId);
+            if (nav == null) {
+                return;
+            }
+            if (nav.hasScreen(screen -> screen instanceof InboxDialogScreen inbox && inbox.isOwnInbox())) {
+                nav.closeAll();
+                player.sendMessage(miniMessage().deserialize(MailBox.messages().userDisabled));
+            }
+        });
     }
 
     public void openCompose(Player viewer, @Nullable MailUser recipient) {
@@ -182,9 +201,11 @@ public final class UiManager implements Listener, MailBoxUI {
                                     miniMessage().deserialize(MailBox.messages().userDisabled)));
                             return;
                         }
-                        ScreenNavigator nav = navigator(viewer);
                         String recipientAddress = recipient != null ? recipient.key().asMinimalString() : "";
-                        nav.openRoot(ComposeDialogScreen.forMail(viewer, nav, mailService, userService, recipientAddress));
+                        ThreadUtils.runSync(viewer, () -> {
+                            ScreenNavigator nav = navigator(viewer);
+                            nav.openRoot(ComposeDialogScreen.forMail(viewer, nav, mailService, userService, recipientAddress));
+                        });
                         return;
                     }
                     ThreadUtils.runSync(viewer, () -> openRegistrationFlow(viewer, () -> {

@@ -20,9 +20,12 @@ import java.util.concurrent.CompletableFuture;
  *
  * <h2>Minimum API Guarantees</h2>
  * <p>All compliant {@link net.sabafly.mailbox.api.storage.DataStore} implementations
- * (including slave or proxy-backed stores) guarantee lookups and lifecycle operations
- * for currently connected registered players, as well as address resolution required to
- * deliver mail. Lookups for arbitrary offline users depend on
+ * (including Plugin Messaging slave or proxy-backed stores) guarantee lookups and
+ * lifecycle operations for currently connected registered players, as well as recipient
+ * resolution ({@link #findById(UUID)} / {@link #findByAddress(Key)}) required to deliver
+ * mail while a player is connected. Headless operations on a slave with no connected
+ * players require a player-independent transport (such as Valkey/Redis or direct DB).
+ * Lookups for arbitrary offline users depend on
  * {@link DataStoreCapabilities#supportsOfflineUserAccess()}, and global user enumeration
  * ({@link #listAll()}) depends on
  * {@link DataStoreCapabilities#supportsGlobalUserEnumeration()}; unsupported operations

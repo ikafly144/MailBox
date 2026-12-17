@@ -11,6 +11,7 @@ import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.Predicate;
 
 @NullMarked
 public final class ScreenNavigator {
@@ -153,6 +154,11 @@ public final class ScreenNavigator {
 
     public Optional<Screen> current() {
         return Optional.ofNullable(stack.peek());
+    }
+
+    public boolean hasScreen(Predicate<Screen> predicate) {
+        Objects.requireNonNull(predicate, "predicate");
+        return stack.stream().anyMatch(predicate);
     }
 
     public int depth() {
