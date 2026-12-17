@@ -2134,6 +2134,45 @@ public abstract class JdbcDataStore implements DataStore {
         }
     }
 
+    private boolean lockAndVerifyActiveUsers(
+            Connection conn,
+            String recipientIdStr,
+            @Nullable String senderIdStr) throws SQLException {
+        String systemIdStr = SystemMailUser.SYSTEM_UUID.toString();
+        boolean checkSender = senderIdStr != null
+                && !senderIdStr.equalsIgnoreCase(systemIdStr)
+                && !senderIdStr.equalsIgnoreCase(recipientIdStr);
+        String firstId;
+        String secondId;
+        if (!checkSender) {
+            firstId = recipientIdStr;
+            secondId = null;
+        } else if (recipientIdStr.compareTo(senderIdStr) <= 0) {
+            firstId = recipientIdStr;
+            secondId = senderIdStr;
+        } else {
+            firstId = senderIdStr;
+            secondId = recipientIdStr;
+        }
+        String firstStatus = runner.query(conn,
+                "SELECT status FROM mailbox_users WHERE uuid = ? FOR UPDATE",
+                rs -> rs.next() ? rs.getString("status") : null,
+                firstId);
+        if (firstStatus == null || parseUserStatus(firstStatus) != UserStatus.ACTIVE) {
+            return false;
+        }
+        if (secondId != null) {
+            String secondStatus = runner.query(conn,
+                    "SELECT status FROM mailbox_users WHERE uuid = ? FOR UPDATE",
+                    rs -> rs.next() ? rs.getString("status") : null,
+                    secondId);
+            if (secondStatus == null || parseUserStatus(secondStatus) != UserStatus.ACTIVE) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     public boolean tryDeliverAutoSendMail(
             MailUser user,
             UUID templateId,
@@ -2144,28 +2183,25 @@ public abstract class JdbcDataStore implements DataStore {
         String templateIdStr = templateId.toString();
         try {
             return supplyInTransaction(conn -> {
-                Optional<Optional<Duration>> templateInterval = runner.query(conn,
-                        "SELECT auto_send, send_interval FROM mailbox_templates WHERE id = ? FOR UPDATE",
+                record TemplateDeliveryState(@Nullable Duration interval, @Nullable String senderId) {}
+                TemplateDeliveryState templateState = runner.query(conn,
+                        "SELECT auto_send, send_interval, sender FROM mailbox_templates WHERE id = ? FOR UPDATE",
                         rs -> {
                             if (!rs.next() || !rs.getBoolean("auto_send")) {
-                                return Optional.empty();
+                                return null;
                             }
                             long v = rs.getLong("send_interval");
                             Duration dur = (!rs.wasNull() && v > 0) ? Duration.ofSeconds(v) : null;
-                            return Optional.of(Optional.ofNullable(dur));
+                            return new TemplateDeliveryState(dur, rs.getString("sender"));
                         },
                         templateIdStr);
-                if (templateInterval.isEmpty()) {
+                if (templateState == null) {
                     return false;
                 }
-                String userStatus = runner.query(conn,
-                        "SELECT status FROM mailbox_users WHERE uuid = ? FOR UPDATE",
-                        rs -> rs.next() ? rs.getString("status") : null,
-                        userIdStr);
-                if (userStatus == null || parseUserStatus(userStatus) != UserStatus.ACTIVE) {
+                if (!lockAndVerifyActiveUsers(conn, userIdStr, templateState.senderId())) {
                     return false;
                 }
-                Duration intervalDuration = templateInterval.get().orElse(null);
+                Duration intervalDuration = templateState.interval();
                 if (!Objects.equals(expectedInterval, intervalDuration)) {
                     return false;
                 }
@@ -2948,18 +2984,22 @@ public abstract class JdbcDataStore implements DataStore {
         String annIdStr = announcement.id().toString();
         try {
             return supplyInTransaction(conn -> {
-                Boolean activeAnnouncement = runner.query(conn,
-                        "SELECT cancelled_at FROM mailbox_template_announcements WHERE id = ? FOR UPDATE",
-                        rs -> rs.next() && rs.getTimestamp("cancelled_at") == null,
+                record AnnouncementDeliveryState(boolean active, @Nullable String senderId) {}
+                AnnouncementDeliveryState annState = runner.query(conn,
+                        "SELECT cancelled_at, sender FROM mailbox_template_announcements WHERE id = ? FOR UPDATE",
+                        rs -> {
+                            if (!rs.next()) {
+                                return null;
+                            }
+                            return new AnnouncementDeliveryState(
+                                    rs.getTimestamp("cancelled_at") == null,
+                                    rs.getString("sender"));
+                        },
                         annIdStr);
-                if (!Boolean.TRUE.equals(activeAnnouncement)) {
+                if (annState == null || !annState.active()) {
                     return false;
                 }
-                String userStatus = runner.query(conn,
-                        "SELECT status FROM mailbox_users WHERE uuid = ? FOR UPDATE",
-                        rs -> rs.next() ? rs.getString("status") : null,
-                        userIdStr);
-                if (userStatus == null || parseUserStatus(userStatus) != UserStatus.ACTIVE) {
+                if (!lockAndVerifyActiveUsers(conn, userIdStr, annState.senderId())) {
                     return false;
                 }
                 try {

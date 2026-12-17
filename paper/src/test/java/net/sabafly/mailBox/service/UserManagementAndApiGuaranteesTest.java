@@ -74,7 +74,11 @@ class UserManagementAndApiGuaranteesTest {
     private UserLifecycleGuard lifecycleGuard;
     private UserServiceImpl userService;
     private TemplateServiceImpl templateService;
+    private record EconomyOp(UUID playerId, double amount) {}
+
     private List<UUID> evictedStats;
+    private List<EconomyOp> withdrawals;
+    private List<EconomyOp> deposits;
     private ItemStack dummyIcon;
     private Server previousServer;
     private Map<UUID, OfflinePlayer> offlinePlayers;
@@ -120,6 +124,8 @@ class UserManagementAndApiGuaranteesTest {
         database.initialize().join();
         eventBus = new EventBusImpl();
         evictedStats = new ArrayList<>();
+        withdrawals = new ArrayList<>();
+        deposits = new ArrayList<>();
 
         MailServiceImpl.EconomyOperations economyOps = new MailServiceImpl.EconomyOperations() {
             @Override
@@ -129,11 +135,13 @@ class UserManagementAndApiGuaranteesTest {
 
             @Override
             public boolean withdraw(Player player, double amount) {
+                withdrawals.add(new EconomyOp(player.getUniqueId(), amount));
                 return true;
             }
 
             @Override
             public boolean deposit(Player player, double amount) {
+                deposits.add(new EconomyOp(player.getUniqueId(), amount));
                 return true;
             }
 
@@ -964,6 +972,8 @@ class UserManagementAndApiGuaranteesTest {
         }
 
         // 3. payCod when CAS fails after withdrawal and refund task retires -> still refunds and releases guards
+        withdrawals.clear();
+        deposits.clear();
         java.util.concurrent.atomic.AtomicInteger syncCallCount = new java.util.concurrent.atomic.AtomicInteger();
         mailService.setPlayerSyncScheduler((player, task, retired) -> {
             if (syncCallCount.incrementAndGet() == 1) {
@@ -983,6 +993,8 @@ class UserManagementAndApiGuaranteesTest {
         try {
             MailException casEx = assertThrowsMailException(() -> mailService.payCod(onlineBuyer, codMail.id()).join());
             assertEquals(MailException.ErrorCode.COD_STATE_INVALID, casEx.errorCode());
+            assertEquals(List.of(new EconomyOp(buyerId, 25.0)), withdrawals);
+            assertEquals(List.of(new EconomyOp(buyerId, 25.0)), deposits);
         } finally {
             mailService.setPlayerSyncScheduler((player, task, retired) -> {
                 task.run();
@@ -1054,5 +1066,105 @@ class UserManagementAndApiGuaranteesTest {
         assertTrue(database.mails().getAllMails(recipient, net.kyori.adventure.util.TriState.NOT_SET).join().isEmpty());
         assertTrue(database.announcements().orElseThrow()
                 .getDeliveredAnnouncementIds(recipientId, List.of(ann.id())).join().isEmpty());
+
+        // 5. Disabled sender cannot deliver via auto_send or announcement, while SystemUser deliveries continue to work
+        UUID disabledAuthorId = UUID.randomUUID();
+        UUID targetId = UUID.randomUUID();
+        PlayerUser disabledAuthor = userService.registerPlayer(disabledAuthorId, "Round5DisabledAuthor").join();
+        net.sabafly.mailbox.api.model.MailTemplate disabledTmpl = templateService.create(b -> b
+                .sender(disabledAuthor)
+                .subject("Disabled Author AutoSend")
+                .content("Body")
+                .autoSend(true)).join();
+        net.sabafly.mailbox.api.model.TemplateAnnouncement disabledAnn = templateService.announce(disabledTmpl.id(), null).join();
+        net.sabafly.mailbox.api.storage.StoredTemplateAnnouncement disabledAnnSnapshot =
+                database.announcements().orElseThrow().getAnnouncement(disabledAnn.id()).join().orElseThrow();
+        PlayerUser targetUser = userService.registerPlayer(targetId, "Round5Target").join();
+
+        userService.disableUser(disabledAuthorId).join();
+
+        net.sabafly.mailbox.api.storage.StoredMail disabledAutoMail = new net.sabafly.mailbox.api.storage.StoredMail(
+                UUID.randomUUID(),
+                disabledAuthor,
+                targetUser,
+                "Disabled Author AutoSend",
+                "Body",
+                List.of(),
+                false,
+                LocalDateTime.now(),
+                0.0,
+                net.sabafly.mailbox.api.model.CodStatus.NONE,
+                null,
+                null,
+                net.sabafly.mailbox.api.model.MailMetadata.empty());
+        assertFalse(database.templates().orElseThrow()
+                .tryDeliverAutoSendMail(targetUser, disabledTmpl.id(), 0, null, disabledAutoMail).join());
+
+        net.sabafly.mailbox.api.storage.StoredMail disabledAnnMail = new net.sabafly.mailbox.api.storage.StoredMail(
+                UUID.randomUUID(),
+                disabledAuthor,
+                targetUser,
+                "Disabled Author Ann",
+                "Body",
+                List.of(),
+                false,
+                LocalDateTime.now(),
+                0.0,
+                net.sabafly.mailbox.api.model.CodStatus.NONE,
+                null,
+                null,
+                net.sabafly.mailbox.api.model.MailMetadata.empty());
+        assertFalse(database.announcements().orElseThrow()
+                .tryDeliverAnnouncementMail(targetUser, disabledAnnSnapshot, disabledAnnMail).join());
+
+        assertTrue(database.mails().getAllMails(targetUser, net.kyori.adventure.util.TriState.NOT_SET).join().isEmpty());
+        assertTrue(database.announcements().orElseThrow()
+                .getDeliveredAnnouncementIds(targetId, List.of(disabledAnn.id())).join().isEmpty());
+
+        net.sabafly.mailbox.api.model.MailUser sysUser = SystemMailUser.SYSTEM_USER;
+        net.sabafly.mailbox.api.model.MailTemplate sysTmpl = templateService.create(b -> b
+                .sender(sysUser)
+                .subject("System AutoSend")
+                .content("Body")
+                .autoSend(true)).join();
+        net.sabafly.mailbox.api.model.TemplateAnnouncement sysAnn = templateService.announce(sysTmpl.id(), null).join();
+        net.sabafly.mailbox.api.storage.StoredTemplateAnnouncement sysAnnSnapshot =
+                database.announcements().orElseThrow().getAnnouncement(sysAnn.id()).join().orElseThrow();
+        UUID sysRecipientId = UUID.randomUUID();
+        PlayerUser sysRecipient = userService.registerPlayer(sysRecipientId, "Round5SysRecipient").join();
+
+        net.sabafly.mailbox.api.storage.StoredMail sysAutoMail = new net.sabafly.mailbox.api.storage.StoredMail(
+                UUID.randomUUID(),
+                sysUser,
+                sysRecipient,
+                "System AutoSend",
+                "Body",
+                List.of(),
+                false,
+                LocalDateTime.now(),
+                0.0,
+                net.sabafly.mailbox.api.model.CodStatus.NONE,
+                null,
+                null,
+                net.sabafly.mailbox.api.model.MailMetadata.empty());
+        assertTrue(database.templates().orElseThrow()
+                .tryDeliverAutoSendMail(sysRecipient, sysTmpl.id(), 0, null, sysAutoMail).join());
+
+        net.sabafly.mailbox.api.storage.StoredMail sysAnnMail = new net.sabafly.mailbox.api.storage.StoredMail(
+                UUID.randomUUID(),
+                sysUser,
+                sysRecipient,
+                "System Ann",
+                "Body",
+                List.of(),
+                false,
+                LocalDateTime.now(),
+                0.0,
+                net.sabafly.mailbox.api.model.CodStatus.NONE,
+                null,
+                null,
+                net.sabafly.mailbox.api.model.MailMetadata.empty());
+        assertTrue(database.announcements().orElseThrow()
+                .tryDeliverAnnouncementMail(sysRecipient, sysAnnSnapshot, sysAnnMail).join());
     }
 }
