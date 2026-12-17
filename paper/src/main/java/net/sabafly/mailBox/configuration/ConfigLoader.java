@@ -3,6 +3,7 @@ package net.sabafly.mailBox.configuration;
 import net.sabafly.mailBox.configuration.type.DurationOrDisabledSerializer;
 import net.sabafly.mailBox.configuration.type.DurationSerializer;
 import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.spongepowered.configurate.CommentedConfigurationNode;
@@ -62,7 +63,7 @@ public class ConfigLoader implements LegacyConfigMigrator {
             YamlConfigurationLoader loader = createLoader();
             Path configPath = this.dataDir.resolve("config.yml");
             try {
-                if (Files.exists(configPath)) {
+                if (!Files.notExists(configPath)) {
                     CommentedConfigurationNode root = loader.load();
                     boolean dirty = false;
 
@@ -80,6 +81,11 @@ public class ConfigLoader implements LegacyConfigMigrator {
 
                         root.removeChild("messages");
                         root.node("locale").set(Locale.CUSTOM);
+                        dirty = true;
+                    }
+
+                    // Legacy migration: convert database.type to storage.provider (keeping database for storage modules to claim)
+                    if (migrateLegacyStorageProvider(root)) {
                         dirty = true;
                     }
 
@@ -119,6 +125,42 @@ public class ConfigLoader implements LegacyConfigMigrator {
      * can subsequently claim toast display settings via
      * {@link #migrateSection(List, Predicate)}.
      */
+    /**
+     * Migrates legacy {@code database.type} into {@code storage.provider} when
+     * {@code storage} is absent. Preserves {@code database} so the matching
+     * datastore module can claim and migrate connection settings via
+     * {@link #migrateSection(List, Predicate)}.
+     */
+    /**
+     * Normalizes a legacy {@code database.type} value using Configurate enum
+     * matching rules (case-insensitive, trimming whitespace, ignoring {@code _}
+     * and {@code -}). Blank or missing values default to {@code "h2"}.
+     */
+    public static String normalizeLegacyDatabaseType(@Nullable String rawType) {
+        if (rawType == null || rawType.isBlank()) {
+            return "h2";
+        }
+        String trimmed = rawType.trim().toLowerCase(java.util.Locale.ROOT);
+        String stripped = trimmed.replace("_", "").replace("-", "");
+        return switch (stripped) {
+            case "h2" -> "h2";
+            case "mysql" -> "mysql";
+            default -> trimmed;
+        };
+    }
+
+    private static boolean migrateLegacyStorageProvider(CommentedConfigurationNode root) throws Exception {
+        CommentedConfigurationNode databaseNode = root.node("database");
+        if (databaseNode.virtual() || !root.node("storage").virtual()) {
+            return false;
+        }
+        String rawType = databaseNode.node("type").getString("H2");
+        String provider = normalizeLegacyDatabaseType(rawType);
+        root.node("storage", "provider").set(provider);
+        logger.info("Migrated legacy 'database.type' to 'storage.provider: {}'.", provider);
+        return true;
+    }
+
     private static boolean migrateLegacyNotificationChannels(CommentedConfigurationNode root) throws Exception {
         CommentedConfigurationNode notificationNode = root.node("notification");
         if (notificationNode.virtual() || !notificationNode.node("channels").virtual()) {
@@ -163,6 +205,12 @@ public class ConfigLoader implements LegacyConfigMigrator {
 
     @Override
     public boolean migrateSection(List<String> path, Predicate<CommentedConfigurationNode> migrator) {
+        return migrateSectionWithResult(path, migrator) == MigrationResult.MIGRATED;
+    }
+
+    @Override
+    public MigrationResult migrateSectionWithResult(
+            List<String> path, Predicate<CommentedConfigurationNode> migrator) {
         Objects.requireNonNull(path, "path");
         Objects.requireNonNull(migrator, "migrator");
         if (path.isEmpty()) {
@@ -170,8 +218,13 @@ public class ConfigLoader implements LegacyConfigMigrator {
         }
         synchronized (configFileLock) {
             Path configPath = this.dataDir.resolve("config.yml");
+            if (Files.notExists(configPath)) {
+                return MigrationResult.NOT_FOUND;
+            }
             if (!Files.exists(configPath)) {
-                return false;
+                logger.error("Cannot verify accessibility of config file {} while migrating {}",
+                        configPath, String.join(".", path));
+                return MigrationResult.FAILED;
             }
             YamlConfigurationLoader loader = createLoader();
             try {
@@ -179,18 +232,19 @@ public class ConfigLoader implements LegacyConfigMigrator {
                 Object[] pathArr = path.toArray();
                 CommentedConfigurationNode target = root.node(pathArr);
                 if (target.virtual()) {
-                    return false;
+                    return MigrationResult.NOT_FOUND;
                 }
-                // Ensure core notification.channels migration is committed before any
-                // module claims and removes a legacy section (e.g. notification.toast).
-                boolean coreMigrated = migrateLegacyNotificationChannels(root);
+                // Ensure core storage.provider and notification.channels migrations are committed before
+                // any module claims and removes a legacy section (e.g. database or notification.toast).
+                boolean coreMigrated = migrateLegacyStorageProvider(root)
+                        | migrateLegacyNotificationChannels(root);
                 if (!migrator.test(target)) {
                     if (coreMigrated) {
                         Config converted = root.get(Config.class, this.config);
                         saveConfigNode(loader, root);
                         this.config = converted;
                     }
-                    return false;
+                    return MigrationResult.NOT_FOUND;
                 }
                 if (path.size() == 1) {
                     root.removeChild(path.getFirst());
@@ -203,10 +257,10 @@ public class ConfigLoader implements LegacyConfigMigrator {
                 if (coreMigrated) {
                     this.config = converted;
                 }
-                return true;
+                return MigrationResult.MIGRATED;
             } catch (Exception e) {
                 logger.error("Failed to migrate legacy config section {}", String.join(".", path), e);
-                return false;
+                return MigrationResult.FAILED;
             }
         }
     }

@@ -9,6 +9,7 @@ import net.sabafly.mailBox.utils.ThreadUtils;
 import net.sabafly.mailbox.api.module.MailBoxModule;
 import net.sabafly.mailbox.api.module.ModuleContext;
 import net.sabafly.mailbox.api.module.ModuleDescriptor;
+import net.sabafly.mailbox.api.module.ModulePhase;
 import org.bukkit.plugin.RegisteredServiceProvider;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
@@ -50,7 +51,7 @@ public final class VaultModule implements MailBoxModule {
     }
 
     @Override
-    public void onEnable(ModuleContext context) {
+    public void onEnable(ModuleContext<ModulePhase.Runtime> context) {
         Path currencyMappingFile = context.dataDirectory().resolve("currencies.yml");
         synchronized (stateLock) {
             active = true;
@@ -88,7 +89,7 @@ public final class VaultModule implements MailBoxModule {
         });
     }
 
-    private @Nullable EconomyProvider resolveVault2Provider(ModuleContext context, Path currencyMappingFile) {
+    private @Nullable EconomyProvider resolveVault2Provider(ModuleContext<?> context, Path currencyMappingFile) {
         try {
             RegisteredServiceProvider<net.milkbowl.vault2.economy.Economy> registration =
                     plugin.getServer().getServicesManager().getRegistration(net.milkbowl.vault2.economy.Economy.class);
@@ -105,7 +106,7 @@ public final class VaultModule implements MailBoxModule {
     }
 
     @SuppressWarnings("deprecation")
-    private @Nullable EconomyProvider resolveLegacyVaultProvider(ModuleContext context) {
+    private @Nullable EconomyProvider resolveLegacyVaultProvider(ModuleContext<?> context) {
         try {
             RegisteredServiceProvider<Economy> registration =
                     plugin.getServer().getServicesManager().getRegistration(Economy.class);

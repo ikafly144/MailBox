@@ -1,7 +1,6 @@
 package net.sabafly.mailBox.service;
 
 import net.kyori.adventure.key.Key;
-import net.sabafly.mailBox.database.Database;
 import net.sabafly.mailBox.mail.PlayerMailUser;
 import net.sabafly.mailBox.mail.PluginMailUser;
 import net.sabafly.mailBox.mail.SystemMailUser;
@@ -11,6 +10,7 @@ import net.sabafly.mailbox.api.model.PlayerUser;
 import net.sabafly.mailbox.api.model.PluginUser;
 import net.sabafly.mailbox.api.model.SystemUser;
 import net.sabafly.mailbox.api.service.UserService;
+import net.sabafly.mailbox.api.storage.DataStore;
 import org.bukkit.Bukkit;
 import org.bukkit.OfflinePlayer;
 import org.jspecify.annotations.NullMarked;
@@ -26,11 +26,11 @@ import java.util.concurrent.CompletableFuture;
 @NullMarked
 public class UserServiceImpl implements UserService {
 
-    private final Database database;
+    private final DataStore dataStore;
     private final AsyncExecutor executor;
 
-    public UserServiceImpl(Database database, AsyncExecutor executor) {
-        this.database = Objects.requireNonNull(database, "database");
+    public UserServiceImpl(DataStore dataStore, AsyncExecutor executor) {
+        this.dataStore = Objects.requireNonNull(dataStore, "dataStore");
         this.executor = Objects.requireNonNull(executor, "executor");
     }
 
@@ -42,13 +42,13 @@ public class UserServiceImpl implements UserService {
     @Override
     public CompletableFuture<Optional<MailUser>> findById(UUID id) {
         Objects.requireNonNull(id, "id");
-        return executor.supplyAsync(() -> Optional.ofNullable(database.getUser(id)));
+        return dataStore.users().getUser(id);
     }
 
     @Override
     public CompletableFuture<Optional<MailUser>> findByAddress(Key address) {
         Objects.requireNonNull(address, "address");
-        return executor.supplyAsync(() -> Optional.ofNullable(database.getUserByAddress(address)));
+        return dataStore.users().getUserByAddress(address);
     }
 
     @SuppressWarnings("PatternValidation")
@@ -65,17 +65,16 @@ public class UserServiceImpl implements UserService {
                 throw MailException.userNotFound("Player has never joined this server: " + playerId);
             }
             Key key = Key.key("minecraft", MailUser.sanitizeName(playerName));
-            PlayerMailUser mailUser = new PlayerMailUser(offlinePlayer, key);
-            return database.getOrCreateUser(mailUser);
-        });
+            return new PlayerMailUser(offlinePlayer, key);
+        }).thenCompose(mailUser -> dataStore.users().getOrCreateUser(mailUser)
+                .thenApply(user -> (PlayerUser) user));
     }
 
     public CompletableFuture<PlayerUser> getOrCreatePlayer(OfflinePlayer player) {
         Objects.requireNonNull(player, "player");
-        return executor.supplyAsync(() -> {
-            PlayerMailUser mailUser = new PlayerMailUser(player, PlayerMailUser.keyOf(player));
-            return database.getOrCreateUser(mailUser);
-        });
+        PlayerMailUser mailUser = new PlayerMailUser(player, PlayerMailUser.keyOf(player));
+        return dataStore.users().getOrCreateUser(mailUser)
+                .thenApply(user -> (PlayerUser) user);
     }
 
     @Override
@@ -85,9 +84,9 @@ public class UserServiceImpl implements UserService {
         if (pluginId.isBlank()) {
             return CompletableFuture.failedFuture(new IllegalArgumentException("pluginId must not be blank"));
         }
-        return executor.supplyAsync(() -> {
-            PluginMailUser pluginUser = PluginMailUser.createPlugin(name, pluginId, skinId);
-            if (!database.createUser(pluginUser)) {
+        PluginMailUser pluginUser = PluginMailUser.createPlugin(name, pluginId, skinId);
+        return dataStore.users().createUser(pluginUser).thenApply(created -> {
+            if (!created) {
                 throw MailException.userAlreadyExists(pluginUser.key().asMinimalString());
             }
             return pluginUser;
@@ -103,17 +102,13 @@ public class UserServiceImpl implements UserService {
             return CompletableFuture.failedFuture(new IllegalArgumentException("pluginId must not be blank"));
         }
         Key key = Key.key(pluginId.toLowerCase(Locale.ROOT), MailUser.sanitizeName(name));
-        return executor.supplyAsync(() -> {
-            MailUser found = database.getUserByAddress(key);
-            if (found instanceof PluginUser pluginUser) {
-                return Optional.of(pluginUser);
-            }
-            return Optional.empty();
-        });
+        return dataStore.users().getUserByAddress(key).thenApply(found -> found
+                .filter(PluginUser.class::isInstance)
+                .map(PluginUser.class::cast));
     }
 
     @Override
     public CompletableFuture<List<MailUser>> listAll() {
-        return executor.supplyAsync(database::getAllUsers);
+        return dataStore.users().getAllUsers();
     }
 }

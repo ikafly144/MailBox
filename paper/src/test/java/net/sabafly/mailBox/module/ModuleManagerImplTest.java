@@ -6,6 +6,7 @@ import net.sabafly.mailbox.api.event.MailBoxEvent;
 import net.sabafly.mailbox.api.module.MailBoxModule;
 import net.sabafly.mailbox.api.module.ModuleContainer;
 import net.sabafly.mailbox.api.module.ModuleContext;
+import net.sabafly.mailbox.api.module.ModulePhase;
 import net.sabafly.mailbox.api.module.ModuleDescriptor;
 import net.sabafly.mailbox.api.module.ModuleSource;
 import net.sabafly.mailbox.api.module.ModuleState;
@@ -176,11 +177,12 @@ class ModuleManagerImplTest {
                                 import example.lib.LibHelper;
                                 import net.sabafly.mailbox.api.module.MailBoxModule;
                                 import net.sabafly.mailbox.api.module.ModuleContext;
+import net.sabafly.mailbox.api.module.ModulePhase;
                                 import java.nio.charset.StandardCharsets;
                                 import java.nio.file.Files;
                                 public final class ConsumerModule implements MailBoxModule {
                                     @Override
-                                    public void onEnable(ModuleContext context) {
+                                    public void onEnable(ModuleContext<ModulePhase.Runtime> context) {
                                         try {
                                             Files.createDirectories(context.dataDirectory());
                                             Files.writeString(
@@ -245,7 +247,7 @@ class ModuleManagerImplTest {
                 ModuleDescriptor.builder("listener-mod", "Listener", "1.0.0").build(),
                 new MailBoxModule() {
                     @Override
-                    public void onEnable(ModuleContext context) {
+                    public void onEnable(ModuleContext<ModulePhase.Runtime> context) {
                         context.events().subscribe(TestEvent.class, e -> received.incrementAndGet());
                     }
                 });
@@ -418,7 +420,7 @@ class ModuleManagerImplTest {
                 ModuleDescriptor.builder("failing-load", "FailingLoad", "1.0.0").build(),
                 new MailBoxModule() {
                     @Override
-                    public void onLoad(ModuleContext context) {
+                    public void onLoad(ModuleContext<ModulePhase.Runtime> context) {
                         context.events().subscribe(TestEvent.class, e -> failedLoadEvents.incrementAndGet());
                         throw new RuntimeException("load boom");
                     }
@@ -428,7 +430,7 @@ class ModuleManagerImplTest {
                         .depends(List.of("failing-load")).build(),
                 new MailBoxModule() {
                     @Override
-                    public void onLoad(ModuleContext context) {
+                    public void onLoad(ModuleContext<ModulePhase.Runtime> context) {
                         dependentOnLoadCalled.set(true);
                     }
                 });
@@ -436,7 +438,7 @@ class ModuleManagerImplTest {
                 ModuleDescriptor.builder("pre-disabled", "PreDisabled", "1.0.0").build(),
                 new MailBoxModule() {
                     @Override
-                    public void onLoad(ModuleContext context) {
+                    public void onLoad(ModuleContext<ModulePhase.Runtime> context) {
                         context.events().subscribe(TestEvent.class, e -> disabledLoadEvents.incrementAndGet());
                     }
                 });
@@ -469,7 +471,7 @@ class ModuleManagerImplTest {
                 ModuleDescriptor.builder("scoped-mod", "Scoped", "1.0.0").build(),
                 new MailBoxModule() {
                     @Override
-                    public void onEnable(ModuleContext context) {
+                    public void onEnable(ModuleContext<ModulePhase.Runtime> context) {
                         if (capturedFirstScope.get() == null) {
                             capturedFirstScope.set(context.events());
                         }
@@ -530,10 +532,10 @@ class ModuleManagerImplTest {
         manager.registerBuiltin(
                 ModuleDescriptor.builder("mod-a", "A", "1.0.0").build(),
                 new MailBoxModule() {
-                    private ModuleContext ctx;
+                    private ModuleContext<ModulePhase.Runtime> ctx;
 
                     @Override
-                    public void onEnable(ModuleContext context) {
+                    public void onEnable(ModuleContext<ModulePhase.Runtime> context) {
                         this.ctx = context;
                     }
 
@@ -593,10 +595,10 @@ class ModuleManagerImplTest {
         manager.registerBuiltin(
                 ModuleDescriptor.builder("second", "Second", "1.0.0").build(),
                 new MailBoxModule() {
-                    private ModuleContext ctx;
+                    private ModuleContext<ModulePhase.Runtime> ctx;
 
                     @Override
-                    public void onEnable(ModuleContext context) {
+                    public void onEnable(ModuleContext<ModulePhase.Runtime> context) {
                         this.ctx = context;
                     }
 
@@ -630,7 +632,7 @@ class ModuleManagerImplTest {
                 ModuleDescriptor.builder("flaky", "Flaky", "1.0.0").build(),
                 new MailBoxModule() {
                     @Override
-                    public void onEnable(ModuleContext context) {
+                    public void onEnable(ModuleContext<ModulePhase.Runtime> context) {
                         if (shouldFail.get()) {
                             throw new RuntimeException("temporary failure");
                         }
@@ -720,12 +722,12 @@ class ModuleManagerImplTest {
     private static MailBoxModule recordingModule(String id, List<String> events) {
         return new MailBoxModule() {
             @Override
-            public void onLoad(ModuleContext context) {
+            public void onLoad(ModuleContext<ModulePhase.Runtime> context) {
                 events.add("load:" + id);
             }
 
             @Override
-            public void onEnable(ModuleContext context) {
+            public void onEnable(ModuleContext<ModulePhase.Runtime> context) {
                 events.add("enable:" + id);
             }
 

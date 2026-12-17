@@ -70,6 +70,7 @@ public final class ModuleManifestParser {
         List<String> depends = optionalStringList(obj, "depends", false);
         List<String> softDepends = optionalStringList(obj, "softDepends", false);
         List<String> platforms = optionalStringList(obj, "platforms", true);
+        boolean storageProvider = optionalBoolean(obj, "storageProvider", false);
 
         return ModuleDescriptor.builder(id, name, version)
                 .mainClass(main)
@@ -78,7 +79,19 @@ public final class ModuleManifestParser {
                 .depends(depends)
                 .softDepends(softDepends)
                 .platforms(platforms)
+                .storageProvider(storageProvider)
                 .build();
+    }
+
+    private static boolean optionalBoolean(JsonObject obj, String key, boolean defaultValue) {
+        JsonElement elem = obj.get(key);
+        if (elem == null || elem.isJsonNull()) {
+            return defaultValue;
+        }
+        if (!elem.isJsonPrimitive() || !elem.getAsJsonPrimitive().isBoolean()) {
+            throw new IllegalArgumentException("Field '" + key + "' must be a boolean in " + MANIFEST_FILE);
+        }
+        return elem.getAsBoolean();
     }
 
     private static String requiredString(JsonObject obj, String key) {

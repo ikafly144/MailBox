@@ -5,7 +5,7 @@ import net.kyori.adventure.text.minimessage.MiniMessage;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import net.sabafly.mailBox.configuration.Config;
 import net.sabafly.mailBox.configuration.Messages;
-import net.sabafly.mailBox.database.Database;
+import net.sabafly.mailbox.api.storage.PlayerMailStats;
 import net.sabafly.mailBox.service.PlayerMailStatsCache;
 import org.bukkit.OfflinePlayer;
 import org.jetbrains.annotations.NotNull;
@@ -95,7 +95,7 @@ public final class MailBoxPlaceholderExpansion extends PlaceholderExpansion {
         if (player == null) {
             return null;
         }
-        Database.PlayerMailStats stats = statsCache.getOrTriggerRefresh(player.getUniqueId());
+        PlayerMailStats stats = statsCache.getOrTriggerRefresh(player.getUniqueId());
         Config cfg = configSupplier.get();
         int maxMailCount = cfg.mail.maxMailCount;
         String unlimitedSymbol = cfg.placeholder != null && cfg.placeholder.unlimitedSymbol != null
@@ -125,7 +125,7 @@ public final class MailBoxPlaceholderExpansion extends PlaceholderExpansion {
         };
     }
 
-    private String resolveLatestSubjectPlain(Database.PlayerMailStats stats) {
+    private String resolveLatestSubjectPlain(PlayerMailStats stats) {
         if (stats.totalMails() <= 0 || stats.latestSubject() == null) {
             return "";
         }

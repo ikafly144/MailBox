@@ -41,7 +41,7 @@ import net.sabafly.mailBox.commands.arguments.MailTemplateArgumentType;
 import net.sabafly.mailBox.commands.arguments.MailUserArgumentType;
 import net.sabafly.mailBox.mail.IAttachment;
 import net.sabafly.mailBox.mail.MailTemplateImpl;
-import net.sabafly.mailBox.mail.PlayerMailUser;
+import net.sabafly.mailbox.api.model.PlayerUser;
 import net.sabafly.mailBox.mail.SystemMailUser;
 import net.sabafly.mailBox.mail.attachments.AttachmentFactoryImpl;
 import net.sabafly.mailBox.mail.attachments.CurrencyAttachment;
@@ -68,7 +68,11 @@ import java.util.UUID;
 import java.util.function.Function;
 
 import static net.kyori.adventure.text.minimessage.MiniMessage.miniMessage;
-import static net.sabafly.mailBox.MailBox.database;
+import net.sabafly.mailBox.storage.StorageMapper;
+import net.sabafly.mailbox.api.exception.MailException;
+import net.sabafly.mailbox.api.storage.TemplateStore;
+import static net.sabafly.mailBox.MailBox.dataStore;
+import static net.sabafly.mailBox.storage.StorageFutures.await;
 import static net.sabafly.mailBox.MailBox.messages;
 
 @NullMarked
@@ -80,6 +84,11 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                         () -> "You can't send mail to yourself");
 
         private final MailBox plugin;
+
+    private static TemplateStore requireTemplateStore() {
+        return dataStore().templates().orElseThrow(() -> MailException.unsupportedOperation(
+                "Active DataStore '" + dataStore().id() + "' does not support templates"));
+    }
         private final MailServiceImpl mailService;
 
         public MailCommands(MailBox plugin, MailServiceImpl mailService) {
@@ -137,7 +146,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                                                                         final var sendTargets = targets
                                                                                                                                         .stream()
                                                                                                                                         .map(Player::getUniqueId)
-                                                                                                                                        .map(database()::<PlayerMailUser>getUser)
+                                                                                                                                        .map(uid -> await(dataStore().users().getUser(uid)).filter(PlayerUser.class::isInstance).map(PlayerUser.class::cast).orElse(null))
                                                                                                                                         .filter(Objects::nonNull)
                                                                                                                                         .toList();
                                                                                                                         if (sendTargets.size() < targets
@@ -197,7 +206,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                                                         String subject = context
                                                                                                                         .getArgument("subject",
                                                                                                                                         String.class);
-                                                                                                        if (database().existsMailTemplateBySubject(subject)) {
+                                                                                                        if (await(requireTemplateStore().existsTemplateBySubject(subject))) {
                                                                                                                 context.getSource()
                                                                                                                                 .getSender()
                                                                                                                                 .sendMessage(miniMessage()
@@ -224,8 +233,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                                                                         null,
                                                                                                                         null,
                                                                                                                         null);
-                                                                                                        database().createMailTemplate(
-                                                                                                                        template);
+                                                                                                        await(requireTemplateStore().createTemplate(StorageMapper.DEFAULT.toStoredTemplate(template)));
                                                                                                         context.getSource()
                                                                                                                         .getSender()
                                                                                                                         .sendMessage(miniMessage()
@@ -246,8 +254,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                                                         var template = context
                                                                                                                         .getArgument("template",
                                                                                                                                         MailTemplateImpl.class);
-                                                                                                        database().deleteMailTemplate(
-                                                                                                                        template);
+                                                                                                        await(requireTemplateStore().deleteTemplate(template.id()));
                                                                                                         context.getSource()
                                                                                                                         .getSender()
                                                                                                                         .sendMessage(miniMessage()
@@ -279,7 +286,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                                                                                         String newSubject = context
                                                                                                                                                         .getArgument("new_subject",
                                                                                                                                                                         String.class);
-                                                                                                                                        if (database().existsMailTemplateBySubject(newSubject)) {
+                                                                                                                                        if (await(requireTemplateStore().existsTemplateBySubject(newSubject))) {
                                                                                                                                                 context.getSource()
                                                                                                                                                                 .getSender()
                                                                                                                                                                 .sendMessage(miniMessage()
@@ -297,8 +304,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                                                                                         }
                                                                                                                                         template.setSubject(
                                                                                                                                                         newSubject);
-                                                                                                                                        database().updateMailTemplate(
-                                                                                                                                                        template);
+                                                                                                                                        await(requireTemplateStore().updateTemplate(StorageMapper.DEFAULT.toStoredTemplate(template)));
                                                                                                                                         context.getSource()
                                                                                                                                                         .getSender()
                                                                                                                                                         .sendMessage(miniMessage()
@@ -333,8 +339,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                                                                                         template.setContent(
                                                                                                                                                         miniMessage().serialize(
                                                                                                                                                                         newContent));
-                                                                                                                                        database().updateMailTemplate(
-                                                                                                                                                        template);
+                                                                                                                                        await(requireTemplateStore().updateTemplate(StorageMapper.DEFAULT.toStoredTemplate(template)));
                                                                                                                                         context.getSource()
                                                                                                                                                         .getSender()
                                                                                                                                                         .sendMessage(miniMessage()
@@ -361,8 +366,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                                                                                                                         MailUser.class);
                                                                                                                                         template.setSender(
                                                                                                                                                         newSender);
-                                                                                                                                        database().updateMailTemplate(
-                                                                                                                                                        template);
+                                                                                                                                        await(requireTemplateStore().updateTemplate(StorageMapper.DEFAULT.toStoredTemplate(template)));
                                                                                                                                         context.getSource()
                                                                                                                                                         .getSender()
                                                                                                                                                         .sendMessage(miniMessage()
@@ -400,11 +404,9 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                                                                                                                                 .deserialize(messages().composeInvalidCodPrice));
                                                                                                                                                 return Command.SINGLE_SUCCESS;
                                                                                                                                         }
-                                                                                                                                        if (price > 0.0 && database()
-                                                                                                                                                        .getTemplateAttachments(
-                                                                                                                                                                        template)
+                                                                                                                                        if (price > 0.0 && await(dataStore().attachments().getTemplateAttachments(template.id()))
                                                                                                                                                         .stream()
-                                                                                                                                                        .anyMatch(a -> a.getType().equals(AttachmentType.CURRENCY))) {
+                                                                                                                                                        .anyMatch(a -> a.type().equals(AttachmentType.CURRENCY))) {
                                                                                                                                                 context.getSource()
                                                                                                                                                                 .getSender()
                                                                                                                                                                 .sendMessage(miniMessage()
@@ -413,8 +415,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                                                                                         }
                                                                                                                                         template.setCodPrice(
                                                                                                                                                         price);
-                                                                                                                                        database().updateMailTemplate(
-                                                                                                                                                        template);
+                                                                                                                                        await(requireTemplateStore().updateTemplate(StorageMapper.DEFAULT.toStoredTemplate(template)));
                                                                                                                                         context.getSource()
                                                                                                                                                         .getSender()
                                                                                                                                                         .sendMessage(miniMessage()
@@ -438,9 +439,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                                                                                         var template = context
                                                                                                                                                         .getArgument("template",
                                                                                                                                                                         MailTemplateImpl.class);
-                                                                                                                                        var attachments = database()
-                                                                                                                                                        .getTemplateAttachments(
-                                                                                                                                                                        template);
+                                                                                                                                        var attachments = StorageMapper.DEFAULT.fromStoredAttachments(await(dataStore().attachments().getTemplateAttachments(template.id())));
                                                                                                                                         if (attachments.isEmpty()) {
                                                                                                                                                 context.getSource()
                                                                                                                                                                 .getSender()
@@ -494,9 +493,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                                                                                                                         .getArgument("attachment_index",
                                                                                                                                                                                         Integer.class)
                                                                                                                                                                         - 1;
-                                                                                                                                                        var attachments = database()
-                                                                                                                                                                        .getTemplateAttachments(
-                                                                                                                                                                                        template);
+                                                                                                                                                        var attachments = StorageMapper.DEFAULT.fromStoredAttachments(await(dataStore().attachments().getTemplateAttachments(template.id())));
                                                                                                                                                         if (index < 0 || index >= attachments
                                                                                                                                                                         .size()) {
                                                                                                                                                                 context.getSource()
@@ -512,9 +509,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                                                                                                         }
                                                                                                                                                         var attachment = attachments
                                                                                                                                                                         .get(index);
-                                                                                                                                                        database().deleteTemplateAttachment(
-                                                                                                                                                                        template,
-                                                                                                                                                                        attachment);
+                                                                                                                                                        await(dataStore().attachments().deleteTemplateAttachment(template.id(), attachment.getId()));
                                                                                                                                                         context.getSource()
                                                                                                                                                                         .getSender()
                                                                                                                                                                         .sendMessage(miniMessage()
@@ -745,7 +740,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                         internal = currencyAttachment.withCurrency(targetId);
                                 }
                         }
-                        database().createTemplateAttachment(template, internal);
+                        await(dataStore().attachments().createTemplateAttachment(template.id(), StorageMapper.DEFAULT.toStoredAttachment(internal)));
                         context.getSource().getSender().sendMessage(miniMessage().deserialize(
                                         messages().templateAttachmentAddSuccess,
                                         Placeholder.component("template",

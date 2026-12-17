@@ -3,10 +3,14 @@ package net.sabafly.mailBox.service;
 import net.sabafly.mailBox.MailBox;
 import net.sabafly.mailBox.utils.EconomyUtils;
 import net.sabafly.mailBox.configuration.Config;
-import net.sabafly.mailBox.database.Database;
+import net.sabafly.mailBox.storage.StorageMapper;
+import net.sabafly.mailbox.api.storage.AnnouncementStore;
+import net.sabafly.mailbox.api.storage.DataStore;
+import net.sabafly.mailbox.api.storage.TemplateStore;
+import static net.sabafly.mailBox.storage.StorageFutures.await;
 import net.sabafly.mailBox.mail.MailImpl;
 import net.sabafly.mailBox.mail.MailTemplateImpl;
-import net.sabafly.mailBox.mail.PlayerMailUser;
+import net.sabafly.mailbox.api.model.PlayerUser;
 import net.sabafly.mailBox.mail.SystemMailUser;
 import net.sabafly.mailBox.mail.TemplateAnnouncementImpl;
 import net.sabafly.mailbox.api.attachment.AttachmentType;
@@ -42,16 +46,17 @@ public class TemplateServiceImpl implements TemplateService {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(TemplateServiceImpl.class);
 
-    private final Database database;
+    private final DataStore dataStore;
+    private final StorageMapper mapper;
     private final AsyncExecutor executor;
     private final MailService mailService;
     private final Supplier<Config> configSupplier;
     private final BooleanSupplier vaultEnabledSupplier;
     private final Consumer<UUID> statsInvalidator;
 
-    public TemplateServiceImpl(Database database, AsyncExecutor executor, MailService mailService) {
+    public TemplateServiceImpl(DataStore dataStore, AsyncExecutor executor, MailService mailService) {
         this(
-                database,
+                dataStore,
                 executor,
                 mailService,
                 () -> MailBox.tryConfig().orElseGet(Config::new),
@@ -61,18 +66,40 @@ public class TemplateServiceImpl implements TemplateService {
     }
 
     public TemplateServiceImpl(
-            Database database,
+            DataStore dataStore,
             AsyncExecutor executor,
             MailService mailService,
             Supplier<Config> configSupplier,
             BooleanSupplier vaultEnabledSupplier,
             Consumer<UUID> statsInvalidator) {
-        this.database = Objects.requireNonNull(database, "database");
+        this(dataStore, StorageMapper.DEFAULT, executor, mailService, configSupplier, vaultEnabledSupplier, statsInvalidator);
+    }
+
+    public TemplateServiceImpl(
+            DataStore dataStore,
+            StorageMapper mapper,
+            AsyncExecutor executor,
+            MailService mailService,
+            Supplier<Config> configSupplier,
+            BooleanSupplier vaultEnabledSupplier,
+            Consumer<UUID> statsInvalidator) {
+        this.dataStore = Objects.requireNonNull(dataStore, "dataStore");
+        this.mapper = Objects.requireNonNull(mapper, "mapper");
         this.executor = Objects.requireNonNull(executor, "executor");
         this.mailService = Objects.requireNonNull(mailService, "mailService");
         this.configSupplier = Objects.requireNonNull(configSupplier, "configSupplier");
         this.vaultEnabledSupplier = Objects.requireNonNull(vaultEnabledSupplier, "vaultEnabledSupplier");
         this.statsInvalidator = Objects.requireNonNull(statsInvalidator, "statsInvalidator");
+    }
+
+    private TemplateStore requireTemplateStore() {
+        return dataStore.templates().orElseThrow(() -> MailException.unsupportedOperation(
+                "Active DataStore '" + dataStore.id() + "' does not support templates"));
+    }
+
+    private AnnouncementStore requireAnnouncementStore() {
+        return dataStore.announcements().orElseThrow(() -> MailException.unsupportedOperation(
+                "Active DataStore '" + dataStore.id() + "' does not support announcements"));
     }
 
     @Override
@@ -83,13 +110,13 @@ public class TemplateServiceImpl implements TemplateService {
         MailTemplateDraft draft = builder.build();
 
         return executor.supplyAsync(() -> {
-            boolean duplicate = database.existsMailTemplateBySubject(draft.subject());
+            boolean duplicate = await(requireTemplateStore().existsTemplateBySubject(draft.subject()));
             if (duplicate) {
                 throw MailException.templateAlreadyExists(draft.subject());
             }
             MailUser sender = draft.sender() != null ? draft.sender() : SystemMailUser.SYSTEM_USER;
             MailTemplateImpl template = MailTemplateImpl.fromDraft(draft, sender);
-            database.createMailTemplate(template);
+            await(requireTemplateStore().createTemplate(mapper.toStoredTemplate(template)));
             return template;
         });
     }
@@ -121,7 +148,7 @@ public class TemplateServiceImpl implements TemplateService {
                                     .metadata(template.metadata())
                                     .build(),
                             template.sender());
-            database.updateMailTemplate(impl);
+            await(requireTemplateStore().updateTemplate(mapper.toStoredTemplate(impl)));
             return impl;
         });
     }
@@ -129,21 +156,21 @@ public class TemplateServiceImpl implements TemplateService {
     @Override
     public CompletableFuture<Optional<MailTemplate>> findById(UUID id) {
         Objects.requireNonNull(id, "id");
-        return executor.supplyAsync(() -> database.getMailTemplate(id).map(t -> t));
+        return executor.supplyAsync(() -> await(requireTemplateStore().getTemplate(id)).map(mapper::fromStoredTemplate).map(t -> (MailTemplate) t));
     }
 
     @Override
     public CompletableFuture<Optional<MailTemplate>> findBySubject(String subject) {
         Objects.requireNonNull(subject, "subject");
-        return executor.supplyAsync(() -> database.getMailTemplateBySubject(subject, false)
+        return executor.supplyAsync(() -> await(requireTemplateStore().getTemplateBySubject(subject, false)).map(mapper::fromStoredTemplate)
                 .map(t -> (MailTemplate) t));
     }
 
     @Override
     public CompletableFuture<Page<MailTemplate>> list(int page, int pageSize) {
         return executor.supplyAsync(() -> {
-            long total = database.countMailTemplates();
-            List<MailTemplate> items = List.copyOf(database.getMailTemplates(page, pageSize));
+            long total = await(requireTemplateStore().countTemplates());
+            List<MailTemplate> items = List.copyOf(mapper.fromStoredTemplates(await(requireTemplateStore().getTemplates(page, pageSize))));
             return new Page<>(items, page, pageSize, total);
         });
     }
@@ -152,24 +179,24 @@ public class TemplateServiceImpl implements TemplateService {
     public CompletableFuture<Page<MailTemplate>> listBySender(MailUser sender, int page, int pageSize) {
         Objects.requireNonNull(sender, "sender");
         return executor.supplyAsync(() -> {
-            long total = database.countMailTemplatesBySender(sender);
-            List<MailTemplate> items = List.copyOf(database.getMailTemplatesBySender(sender, page, pageSize));
+            long total = await(requireTemplateStore().countTemplatesBySender(sender));
+            List<MailTemplate> items = List.copyOf(mapper.fromStoredTemplates(await(requireTemplateStore().getTemplatesBySender(sender, page, pageSize))));
             return new Page<>(items, page, pageSize, total);
         });
     }
 
     @Override
     public CompletableFuture<List<MailTemplate>> listAll() {
-        return executor.supplyAsync(() -> List.copyOf(database.getAllMailTemplates()));
+        return executor.supplyAsync(() -> List.copyOf(mapper.fromStoredTemplates(await(requireTemplateStore().getAllTemplates()))));
     }
 
     @Override
     public CompletableFuture<Void> delete(UUID templateId) {
         Objects.requireNonNull(templateId, "templateId");
         return executor.runAsync(() -> {
-            MailTemplateImpl template = database.getMailTemplate(templateId)
+            MailTemplateImpl template = await(requireTemplateStore().getTemplate(templateId)).map(mapper::fromStoredTemplate)
                     .orElseThrow(() -> MailException.templateNotFound(templateId.toString()));
-            database.deleteMailTemplate(template);
+            await(requireTemplateStore().deleteTemplate(template.id()));
         });
     }
 
@@ -177,7 +204,7 @@ public class TemplateServiceImpl implements TemplateService {
     public CompletableFuture<Mail> sendTemplate(UUID templateId, MailUser receiver) {
         Objects.requireNonNull(templateId, "templateId");
         Objects.requireNonNull(receiver, "receiver");
-        return executor.supplyAsync(() -> database.getMailTemplate(templateId)
+        return executor.supplyAsync(() -> await(requireTemplateStore().getTemplate(templateId)).map(mapper::fromStoredTemplate)
                 .orElseThrow(() -> MailException.templateNotFound(templateId.toString())))
                 .thenCompose(template -> {
                     var rendered = template.createMail(receiver);
@@ -205,7 +232,7 @@ public class TemplateServiceImpl implements TemplateService {
     public CompletableFuture<TemplateAnnouncement> announce(UUID templateId, @Nullable LocalDateTime endAt) {
         Objects.requireNonNull(templateId, "templateId");
         return executor.supplyAsync(() -> {
-            MailTemplateImpl template = database.getMailTemplate(templateId)
+            MailTemplateImpl template = await(requireTemplateStore().getTemplate(templateId)).map(mapper::fromStoredTemplate)
                     .orElseThrow(() -> MailException.templateNotFound(templateId.toString()));
             LocalDateTime now = LocalDateTime.now();
             if (endAt != null && !endAt.isAfter(now)) {
@@ -214,7 +241,7 @@ public class TemplateServiceImpl implements TemplateService {
             validateAnnouncementTemplate(template);
 
             TemplateAnnouncementImpl snapshot = TemplateAnnouncementImpl.fromTemplate(template, now, endAt);
-            database.createTemplateAnnouncement(snapshot);
+            await(requireAnnouncementStore().createAnnouncement(mapper.toStoredAnnouncement(snapshot)));
 
             return broadcastToRegisteredPlayers(snapshot);
         });
@@ -224,7 +251,7 @@ public class TemplateServiceImpl implements TemplateService {
     public CompletableFuture<TemplateAnnouncement> resumeAnnouncement(UUID announcementId) {
         Objects.requireNonNull(announcementId, "announcementId");
         return executor.supplyAsync(() -> {
-            TemplateAnnouncementImpl announcement = database.getTemplateAnnouncement(announcementId)
+            TemplateAnnouncementImpl announcement = await(requireAnnouncementStore().getAnnouncement(announcementId)).map(mapper::fromStoredAnnouncement)
                     .orElseThrow(() -> MailException.announcementNotFound(announcementId));
             if (announcement.isCancelled()) {
                 throw new IllegalStateException("Cannot resume a cancelled announcement: " + announcementId);
@@ -237,12 +264,12 @@ public class TemplateServiceImpl implements TemplateService {
     }
 
     private TemplateAnnouncement broadcastToRegisteredPlayers(TemplateAnnouncementImpl announcement) {
-        List<PlayerMailUser> players = database.getAllPlayerUsers();
+        List<PlayerUser> players = await(dataStore.users().getAllUsers()).stream().filter(PlayerUser.class::isInstance).map(PlayerUser.class::cast).toList();
         long newlyDelivered = 0L;
-        for (PlayerMailUser player : players) {
+        for (PlayerUser player : players) {
             try {
                 MailImpl mail = announcement.createMail(player);
-                if (database.tryDeliverAnnouncementMail(player, announcement, mail)) {
+                if (await(requireAnnouncementStore().tryDeliverAnnouncementMail(player, mapper.toStoredAnnouncement(announcement), mapper.toStoredMail(mail)))) {
                     newlyDelivered++;
                     statsInvalidator.accept(player.id());
                 }
@@ -253,7 +280,7 @@ public class TemplateServiceImpl implements TemplateService {
         }
         long fallbackCount = announcement.deliveredCount() + newlyDelivered;
         try {
-            return database.getTemplateAnnouncement(announcement.id())
+            return await(requireAnnouncementStore().getAnnouncement(announcement.id())).map(mapper::fromStoredAnnouncement)
                     .<TemplateAnnouncement>map(a -> a)
                     .orElseGet(() -> announcement.withDeliveredCount(fallbackCount));
         } catch (RuntimeException e) {
@@ -266,7 +293,7 @@ public class TemplateServiceImpl implements TemplateService {
     @Override
     public CompletableFuture<Optional<TemplateAnnouncement>> findAnnouncement(UUID announcementId) {
         Objects.requireNonNull(announcementId, "announcementId");
-        return executor.supplyAsync(() -> database.getTemplateAnnouncement(announcementId).map(a -> a));
+        return executor.supplyAsync(() -> await(requireAnnouncementStore().getAnnouncement(announcementId)).map(mapper::fromStoredAnnouncement).map(a -> a));
     }
 
     @Override
@@ -274,8 +301,8 @@ public class TemplateServiceImpl implements TemplateService {
         int safePage = Math.max(1, page);
         int safeSize = Math.max(1, pageSize);
         return executor.supplyAsync(() -> {
-            long total = database.countTemplateAnnouncements();
-            List<TemplateAnnouncement> items = List.copyOf(database.getTemplateAnnouncements(safePage, safeSize));
+            long total = await(requireAnnouncementStore().countAnnouncements());
+            List<TemplateAnnouncement> items = List.copyOf(mapper.fromStoredAnnouncements(await(requireAnnouncementStore().getAnnouncements(safePage, safeSize))));
             return new Page<>(items, safePage, safeSize, total);
         });
     }
@@ -287,9 +314,9 @@ public class TemplateServiceImpl implements TemplateService {
         int safePage = Math.max(1, page);
         int safeSize = Math.max(1, pageSize);
         return executor.supplyAsync(() -> {
-            long total = database.countTemplateAnnouncementsByTemplate(templateId);
+            long total = await(requireAnnouncementStore().countAnnouncementsByTemplate(templateId));
             List<TemplateAnnouncement> items = List
-                    .copyOf(database.getTemplateAnnouncementsByTemplate(templateId, safePage, safeSize));
+                    .copyOf(mapper.fromStoredAnnouncements(await(requireAnnouncementStore().getAnnouncementsByTemplate(templateId, safePage, safeSize))));
             return new Page<>(items, safePage, safeSize, total);
         });
     }
@@ -297,17 +324,17 @@ public class TemplateServiceImpl implements TemplateService {
     @Override
     public CompletableFuture<Boolean> cancelAnnouncement(UUID announcementId) {
         Objects.requireNonNull(announcementId, "announcementId");
-        return executor.supplyAsync(() -> database.cancelTemplateAnnouncement(announcementId, LocalDateTime.now()));
+        return executor.supplyAsync(() -> await(requireAnnouncementStore().cancelAnnouncement(announcementId, LocalDateTime.now())));
     }
 
     public CompletableFuture<Long> countActiveAnnouncementsByTemplate(UUID templateId) {
         Objects.requireNonNull(templateId, "templateId");
         return executor
-                .supplyAsync(() -> database.countActiveTemplateAnnouncementsByTemplate(templateId, LocalDateTime.now()));
+                .supplyAsync(() -> await(requireAnnouncementStore().countActiveAnnouncementsByTemplate(templateId, LocalDateTime.now())));
     }
 
     public CompletableFuture<Integer> countRegisteredPlayers() {
-        return executor.supplyAsync(() -> database.getAllPlayerUsers().size());
+        return executor.supplyAsync(() -> await(dataStore.users().getAllPlayerUsers()).size());
     }
 
     /**
@@ -315,15 +342,20 @@ public class TemplateServiceImpl implements TemplateService {
      * player. Intended to be invoked on player login after ensuring the user
      * exists in the database.
      */
-    public int deliverActiveAnnouncements(PlayerMailUser user) {
+    public int deliverActiveAnnouncements(PlayerUser user) {
         Objects.requireNonNull(user, "user");
         LocalDateTime now = LocalDateTime.now();
-        List<TemplateAnnouncementImpl> active = database.getActiveTemplateAnnouncements(now);
+        Optional<AnnouncementStore> annStoreOpt = dataStore.announcements();
+        if (annStoreOpt.isEmpty()) {
+            return 0;
+        }
+        AnnouncementStore annStore = annStoreOpt.get();
+        List<TemplateAnnouncementImpl> active = mapper.fromStoredAnnouncements(await(annStore.getActiveAnnouncements(now)));
         if (active.isEmpty()) {
             return 0;
         }
         List<UUID> activeIds = active.stream().map(TemplateAnnouncementImpl::id).toList();
-        Set<UUID> alreadyDelivered = database.getDeliveredAnnouncementIds(user.id(), activeIds);
+        Set<UUID> alreadyDelivered = await(annStore.getDeliveredAnnouncementIds(user.id(), activeIds));
         int delivered = 0;
         try {
             for (TemplateAnnouncementImpl announcement : active) {
@@ -334,7 +366,7 @@ public class TemplateServiceImpl implements TemplateService {
                     continue;
                 }
                 MailImpl mail = announcement.createMail(user);
-                if (database.tryDeliverAnnouncementMail(user, announcement, mail)) {
+                if (await(annStore.tryDeliverAnnouncementMail(user, mapper.toStoredAnnouncement(announcement), mapper.toStoredMail(mail)))) {
                     delivered++;
                 }
             }

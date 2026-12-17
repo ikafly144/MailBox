@@ -4,7 +4,11 @@ import net.kyori.adventure.key.Key;
 import net.kyori.adventure.util.TriState;
 import net.sabafly.mailBox.configuration.Config;
 import net.sabafly.mailBox.database.ItemCodec;
-import net.sabafly.mailBox.database.impl.H2;
+import net.sabafly.mailBox.module.builtin.storage.h2.H2DataStore;
+import net.sabafly.mailBox.storage.StorageMapper;
+import net.sabafly.mailbox.api.storage.StoredMail;
+import net.sabafly.mailbox.api.storage.StoredMailTemplate;
+import net.sabafly.mailbox.api.storage.StoredTemplateAnnouncement;
 import net.sabafly.mailBox.mail.MailImpl;
 import net.sabafly.mailBox.mail.MailTemplateImpl;
 import net.sabafly.mailBox.mail.PlayerMailUser;
@@ -52,6 +56,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class TemplateAnnouncementTest {
 
     private TestH2 database;
+    private StorageMapper mapper;
     private AsyncExecutor executor;
     private Config config;
     private AtomicBoolean vaultEnabled;
@@ -109,8 +114,9 @@ class TemplateAnnouncementTest {
 
         String jdbc = "jdbc:h2:mem:ann_test_" + UUID.randomUUID().toString().replace("-", "")
                 + ";mode=MySQL;DB_CLOSE_DELAY=-1";
-        database = new TestH2(jdbc, codec);
-        database.setup();
+        mapper = new StorageMapper(codec);
+        database = new TestH2(jdbc);
+        database.initialize().join();
 
         executor = new AsyncExecutor("Test-Announce", 2);
         config = new Config();
@@ -119,13 +125,19 @@ class TemplateAnnouncementTest {
 
         mailService = new MailServiceImpl(
                 database,
+                mapper,
                 executor,
                 () -> config,
                 vaultEnabled::get,
-                new EventBusImpl(),
+                new EventBusImpl()::post,
+                (player, task) -> task.run(),
+                net.sabafly.mailBox.configuration.Messages::new,
+                MailServiceImpl.EconomyOperations.vaultDefault(),
+                MailServiceImpl.PayoutAttachmentFactory.vaultDefault(),
                 invalidatedPlayers::add);
         templateService = new TemplateServiceImpl(
                 database,
+                mapper,
                 executor,
                 mailService,
                 () -> config,
@@ -146,7 +158,7 @@ class TemplateAnnouncementTest {
     @AfterEach
     void tearDown() throws Exception {
         executor.shutdown();
-        database.close();
+        database.closeAsync().join();
         Field serverField = Bukkit.class.getDeclaredField("server");
         serverField.setAccessible(true);
         serverField.set(null, previousServer);
@@ -182,7 +194,7 @@ class TemplateAnnouncementTest {
                 null,
                 0.0,
                 customMeta);
-        database.createMailTemplate(template);
+        database.createMailTemplate(mapper.toStoredTemplate(template));
 
         LocalDateTime endAt = LocalDateTime.now().plusHours(2);
         TemplateAnnouncement announcement = templateService.announce(template.id(), endAt).join();
@@ -194,14 +206,14 @@ class TemplateAnnouncementTest {
         assertTrue(invalidatedPlayers.contains(bob.id()));
 
         // Existing registered players received personalized mail; system & plugin users did not
-        List<MailImpl> aliceMails = new ArrayList<>(database.getAllMails(alice, TriState.NOT_SET));
-        List<MailImpl> bobMails = new ArrayList<>(database.getAllMails(bob, TriState.NOT_SET));
+        List<StoredMail> aliceMails = new ArrayList<>(database.mails().getAllMails(alice, TriState.NOT_SET).join());
+        List<StoredMail> bobMails = new ArrayList<>(database.mails().getAllMails(bob, TriState.NOT_SET).join());
         assertEquals(1, aliceMails.size());
         assertEquals(1, bobMails.size());
-        assertTrue(database.getAllMails(pluginUser, TriState.NOT_SET).isEmpty());
-        assertTrue(database.getAllMails(SystemMailUser.SYSTEM_USER, TriState.NOT_SET).isEmpty());
+        assertTrue(database.mails().getAllMails(pluginUser, TriState.NOT_SET).join().isEmpty());
+        assertTrue(database.mails().getAllMails(SystemMailUser.SYSTEM_USER, TriState.NOT_SET).join().isEmpty());
 
-        MailImpl aliceMail = aliceMails.getFirst();
+        MailImpl aliceMail = mapper.fromStoredMail(aliceMails.getFirst());
         assertEquals("Welcome Alice", aliceMail.subject());
         assertEquals("Hello Alice, claim your reward!", aliceMail.content());
         assertEquals(1, aliceMail.attachmentsInternal().size());
@@ -218,8 +230,8 @@ class TemplateAnnouncementTest {
         template.setSubject("Modified Subject");
         template.setContent("Modified Content");
         template.setAttachments(List.of());
-        database.updateMailTemplate(template);
-        database.deleteMailTemplate(template);
+        database.updateMailTemplate(mapper.toStoredTemplate(template));
+        database.deleteMailTemplate(template.id());
 
         // New player joins before end_at -> must receive the original snapshotted content & attachment
         PlayerMailUser charlie = mockPlayerUser("Charlie");
@@ -231,11 +243,11 @@ class TemplateAnnouncementTest {
         int deliveredSecond = templateService.deliverActiveAnnouncements(charlie);
         assertEquals(0, deliveredSecond);
 
-        List<MailImpl> charlieMails = new ArrayList<>(database.getAllMails(charlie, TriState.NOT_SET));
+        List<StoredMail> charlieMails = new ArrayList<>(database.mails().getAllMails(charlie, TriState.NOT_SET).join());
         assertEquals(1, charlieMails.size());
         assertEquals("Welcome Charlie", charlieMails.getFirst().subject());
         assertEquals("Hello Charlie, claim your reward!", charlieMails.getFirst().content());
-        assertEquals(1, charlieMails.getFirst().attachmentsInternal().size());
+        assertEquals(1, charlieMails.getFirst().attachments().size());
 
         // Stored announcement reflects updated deliveredCount and null templateId after deletion
         TemplateAnnouncement reloaded = templateService.findAnnouncement(announcement.id()).join().orElseThrow();
@@ -247,7 +259,7 @@ class TemplateAnnouncementTest {
     void oneShotAnnouncementDoesNotDeliverToNewPlayers() {
         MailTemplateImpl template = MailTemplateImpl.createNow(
                 SystemMailUser.SYSTEM_USER, "One-Shot News", "Body", List.of());
-        database.createMailTemplate(template);
+        database.createMailTemplate(mapper.toStoredTemplate(template));
 
         TemplateAnnouncement announcement = templateService.announce(template.id(), null).join();
         assertEquals(2L, announcement.deliveredCount());
@@ -257,14 +269,14 @@ class TemplateAnnouncementTest {
         PlayerMailUser newcomer = mockPlayerUser("Newcomer");
         database.createUser(newcomer);
         assertEquals(0, templateService.deliverActiveAnnouncements(newcomer));
-        assertTrue(database.getAllMails(newcomer, TriState.NOT_SET).isEmpty());
+        assertTrue(database.mails().getAllMails(newcomer, TriState.NOT_SET).join().isEmpty());
     }
 
     @Test
     void cancelledAnnouncementStopsDeliveringToNewPlayers() {
         MailTemplateImpl template = MailTemplateImpl.createNow(
                 SystemMailUser.SYSTEM_USER, "Event Gift", "Body", List.of());
-        database.createMailTemplate(template);
+        database.createMailTemplate(mapper.toStoredTemplate(template));
 
         TemplateAnnouncement announcement = templateService.announce(template.id(), LocalDateTime.now().plusDays(1))
                 .join();
@@ -287,7 +299,7 @@ class TemplateAnnouncementTest {
     void validatesPastEndAtAndCodTemplateConstraintsAndListsPaginated() {
         MailTemplateImpl regular = MailTemplateImpl.createNow(
                 SystemMailUser.SYSTEM_USER, "Regular", "Body", List.of());
-        database.createMailTemplate(regular);
+        database.createMailTemplate(mapper.toStoredTemplate(regular));
 
         CompletionException pastErr = assertThrows(CompletionException.class,
                 () -> templateService.announce(regular.id(), LocalDateTime.now().minusMinutes(5)).join());
@@ -297,7 +309,7 @@ class TemplateAnnouncementTest {
         MailTemplateImpl emptyCod = new MailTemplateImpl(
                 UUID.randomUUID(), "Empty COD", "Body", List.of(), false,
                 SystemMailUser.SYSTEM_USER, null, null, null, null, 100.0);
-        database.createMailTemplate(emptyCod);
+        database.createMailTemplate(mapper.toStoredTemplate(emptyCod));
         CompletionException missingAttErr = assertThrows(CompletionException.class,
                 () -> templateService.announce(emptyCod.id(), null).join());
         assertInstanceOf(MailException.class, missingAttErr.getCause());
@@ -310,7 +322,7 @@ class TemplateAnnouncementTest {
         MailTemplateImpl vaultCod = new MailTemplateImpl(
                 UUID.randomUUID(), "Vault COD", "Body", List.of(vaultAtt), false,
                 SystemMailUser.SYSTEM_USER, null, null, null, null, 100.0);
-        database.registerInMemoryTemplate(vaultCod);
+        database.registerInMemoryTemplate(mapper.toStoredTemplate(vaultCod));
         CompletionException vaultErr = assertThrows(CompletionException.class,
                 () -> templateService.announce(vaultCod.id(), null).join());
         assertInstanceOf(MailException.class, vaultErr.getCause());
@@ -334,22 +346,22 @@ class TemplateAnnouncementTest {
     void partialBroadcastFailureReturnsCreatedAnnouncementAndResumeDeliversOnlyRemainingRecipients() {
         MailTemplateImpl template = MailTemplateImpl.createNow(
                 SystemMailUser.SYSTEM_USER, "One-Shot Recovery", "Body", List.of());
-        database.createMailTemplate(template);
+        database.createMailTemplate(mapper.toStoredTemplate(template));
 
         AtomicBoolean failBobOnce = new AtomicBoolean(true);
         database.setDeliveryFailurePredicate((user, _) -> user.id().equals(bob.id()) && failBobOnce.getAndSet(false));
 
         TemplateAnnouncement initial = templateService.announce(template.id(), null).join();
         assertEquals(1L, initial.deliveredCount());
-        assertEquals(1, database.getAllMails(alice, TriState.NOT_SET).size());
-        assertEquals(0, database.getAllMails(bob, TriState.NOT_SET).size());
+        assertEquals(1, database.mails().getAllMails(alice, TriState.NOT_SET).join().size());
+        assertEquals(0, database.mails().getAllMails(bob, TriState.NOT_SET).join().size());
 
         // Resume using the same announcement ID -> delivers only to Bob without duplicating Alice
         TemplateAnnouncement resumed = templateService.resumeAnnouncement(initial.id()).join();
         assertEquals(initial.id(), resumed.id());
         assertEquals(2L, resumed.deliveredCount());
-        assertEquals(1, database.getAllMails(alice, TriState.NOT_SET).size());
-        assertEquals(1, database.getAllMails(bob, TriState.NOT_SET).size());
+        assertEquals(1, database.mails().getAllMails(alice, TriState.NOT_SET).join().size());
+        assertEquals(1, database.mails().getAllMails(bob, TriState.NOT_SET).join().size());
 
         // Resuming a cancelled announcement must fail
         TemplateAnnouncement cancellable = templateService.announce(template.id(), LocalDateTime.now().plusHours(1)).join();
@@ -365,8 +377,8 @@ class TemplateAnnouncementTest {
                 SystemMailUser.SYSTEM_USER, "First Notice", "Body A", List.of());
         MailTemplateImpl second = MailTemplateImpl.createNow(
                 SystemMailUser.SYSTEM_USER, "Second Notice", "Body B", List.of());
-        database.createMailTemplate(first);
-        database.createMailTemplate(second);
+        database.createMailTemplate(mapper.toStoredTemplate(first));
+        database.createMailTemplate(mapper.toStoredTemplate(second));
 
         TemplateAnnouncement annA = templateService.announce(first.id(), LocalDateTime.now().plusHours(2)).join();
         TemplateAnnouncement annB = templateService.announce(second.id(), LocalDateTime.now().plusHours(2)).join();
@@ -393,28 +405,28 @@ class TemplateAnnouncementTest {
         assertThrows(MailException.class, () -> templateService.deliverActiveAnnouncements(dave));
         assertTrue(invalidatedPlayers.contains(dave.id()),
                 "Stats cache must still be invalidated when at least one announcement was committed before failure");
-        assertEquals(1, database.getAllMails(dave, TriState.NOT_SET).size());
+        assertEquals(1, database.mails().getAllMails(dave, TriState.NOT_SET).join().size());
     }
 
-    private static final class TestH2 extends H2 {
-        private final Map<UUID, MailTemplateImpl> inMemoryTemplates = new ConcurrentHashMap<>();
-        private volatile BiPredicate<MailUser, TemplateAnnouncementImpl> deliveryFailurePredicate = (_, _) -> false;
+    private static final class TestH2 extends H2DataStore {
+        private final Map<UUID, StoredMailTemplate> inMemoryTemplates = new ConcurrentHashMap<>();
+        private volatile BiPredicate<MailUser, StoredTemplateAnnouncement> deliveryFailurePredicate = (_, _) -> false;
 
-        TestH2(String jdbcUrl, ItemCodec codec) {
-            super(jdbcUrl, codec, 4);
+        TestH2(String jdbcUrl) {
+            super(jdbcUrl, Runnable::run, 4);
         }
 
-        void registerInMemoryTemplate(MailTemplateImpl template) {
+        void registerInMemoryTemplate(StoredMailTemplate template) {
             inMemoryTemplates.put(template.id(), template);
         }
 
-        void setDeliveryFailurePredicate(BiPredicate<MailUser, TemplateAnnouncementImpl> predicate) {
+        void setDeliveryFailurePredicate(BiPredicate<MailUser, StoredTemplateAnnouncement> predicate) {
             this.deliveryFailurePredicate = predicate;
         }
 
         @Override
-        public Optional<MailTemplateImpl> getMailTemplate(UUID uuid) {
-            MailTemplateImpl cached = inMemoryTemplates.get(uuid);
+        public Optional<StoredMailTemplate> getMailTemplate(UUID uuid) {
+            StoredMailTemplate cached = inMemoryTemplates.get(uuid);
             if (cached != null) {
                 return Optional.of(cached);
             }
@@ -424,8 +436,8 @@ class TemplateAnnouncementTest {
         @Override
         public boolean tryDeliverAnnouncementMail(
                 MailUser user,
-                TemplateAnnouncementImpl announcement,
-                MailImpl mail) {
+                StoredTemplateAnnouncement announcement,
+                StoredMail mail) {
             if (deliveryFailurePredicate.test(user, announcement)) {
                 throw MailException.databaseError("Injected delivery failure", new RuntimeException("boom"));
             }

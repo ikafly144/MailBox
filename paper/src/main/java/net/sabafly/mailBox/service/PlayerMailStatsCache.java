@@ -1,7 +1,8 @@
 package net.sabafly.mailBox.service;
 
 import net.sabafly.mailBox.configuration.Config;
-import net.sabafly.mailBox.database.Database;
+import net.sabafly.mailbox.api.storage.DataStore;
+import net.sabafly.mailbox.api.storage.PlayerMailStats;
 import org.bukkit.Bukkit;
 import org.jspecify.annotations.NullMarked;
 import org.slf4j.Logger;
@@ -19,21 +20,19 @@ import java.util.function.Supplier;
 /**
  * Non-blocking per-player cache of mail statistics for PlaceholderAPI requests.
  *
- * <p>Requests never block the caller thread on database I/O: cache misses return
- * {@link Database.PlayerMailStats#EMPTY} and trigger an asynchronous refresh,
- * while stale entries return the cached snapshot and schedule a single background
- * update.
+ * <p>Requests never block the caller thread on storage I/O: cache misses return
+ * {@link PlayerMailStats#EMPTY} and trigger an asynchronous refresh, while stale
+ * entries return the cached snapshot and schedule a single background update.
  */
 @NullMarked
 public class PlayerMailStatsCache {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(PlayerMailStatsCache.class);
 
-    private record CacheEntry(Database.PlayerMailStats stats, long fetchedAtMillis, boolean invalidated) {
+    private record CacheEntry(PlayerMailStats stats, long fetchedAtMillis, boolean invalidated) {
     }
 
-    private final Database database;
-    private final AsyncExecutor executor;
+    private final DataStore dataStore;
     private final Supplier<Config> configSupplier;
     private final LongSupplier clockMillis;
     private final Predicate<UUID> isPlayerOnline;
@@ -42,36 +41,32 @@ public class PlayerMailStatsCache {
     private final Set<UUID> pendingRefresh = ConcurrentHashMap.newKeySet();
 
     public PlayerMailStatsCache(
-            Database database,
-            AsyncExecutor executor,
+            DataStore dataStore,
             Supplier<Config> configSupplier) {
         this(
-                database,
-                executor,
+                dataStore,
                 configSupplier,
                 System::currentTimeMillis,
                 uuid -> Bukkit.getServer() != null && Bukkit.getPlayer(uuid) != null);
     }
 
     public PlayerMailStatsCache(
-            Database database,
-            AsyncExecutor executor,
+            DataStore dataStore,
             Supplier<Config> configSupplier,
             LongSupplier clockMillis,
             Predicate<UUID> isPlayerOnline) {
-        this.database = Objects.requireNonNull(database, "database");
-        this.executor = Objects.requireNonNull(executor, "executor");
+        this.dataStore = Objects.requireNonNull(dataStore, "dataStore");
         this.configSupplier = Objects.requireNonNull(configSupplier, "configSupplier");
         this.clockMillis = Objects.requireNonNull(clockMillis, "clockMillis");
         this.isPlayerOnline = Objects.requireNonNull(isPlayerOnline, "isPlayerOnline");
     }
 
-    public Database.PlayerMailStats getOrTriggerRefresh(UUID userId) {
+    public PlayerMailStats getOrTriggerRefresh(UUID userId) {
         Objects.requireNonNull(userId, "userId");
         CacheEntry entry = cache.get(userId);
         if (entry == null) {
             refreshAsync(userId, false);
-            return Database.PlayerMailStats.EMPTY;
+            return PlayerMailStats.EMPTY;
         }
         long ttlSeconds = configSupplier.get().placeholder != null
                 ? Math.max(1, configSupplier.get().placeholder.cacheTtlSeconds)
@@ -83,17 +78,18 @@ public class PlayerMailStatsCache {
         return entry.stats();
     }
 
-    public CompletableFuture<Database.PlayerMailStats> warmUp(UUID userId) {
+    public CompletableFuture<PlayerMailStats> warmUp(UUID userId) {
         Objects.requireNonNull(userId, "userId");
-        return executor.supplyAsync(() -> {
-            Database.PlayerMailStats stats = database.getPlayerMailStats(userId);
-            cache.put(userId, new CacheEntry(stats, clockMillis.getAsLong(), false));
-            return stats;
-        }).exceptionally(err -> {
-            LOGGER.warn("Failed to warm up mail stats cache for {}", userId, err);
-            CacheEntry existing = cache.get(userId);
-            return existing != null ? existing.stats() : Database.PlayerMailStats.EMPTY;
-        });
+        return dataStore.mails().getPlayerMailStats(userId)
+                .thenApply(stats -> {
+                    cache.put(userId, new CacheEntry(stats, clockMillis.getAsLong(), false));
+                    return stats;
+                })
+                .exceptionally(err -> {
+                    LOGGER.warn("Failed to warm up mail stats cache for {}", userId, err);
+                    CacheEntry existing = cache.get(userId);
+                    return existing != null ? existing.stats() : PlayerMailStats.EMPTY;
+                });
     }
 
     public void invalidateAndRefresh(UUID userId) {
@@ -122,12 +118,13 @@ public class PlayerMailStatsCache {
             }
             return;
         }
-        executor.runAsync(() -> {
+        dataStore.mails().getPlayerMailStats(userId).whenComplete((stats, err) -> {
             try {
-                Database.PlayerMailStats stats = database.getPlayerMailStats(userId);
-                cache.put(userId, new CacheEntry(stats, clockMillis.getAsLong(), false));
-            } catch (Exception e) {
-                LOGGER.warn("Failed to refresh mail stats cache for {}", userId, e);
+                if (err != null) {
+                    LOGGER.warn("Failed to refresh mail stats cache for {}", userId, err);
+                } else if (stats != null) {
+                    cache.put(userId, new CacheEntry(stats, clockMillis.getAsLong(), false));
+                }
             } finally {
                 inFlight.remove(userId);
                 if (pendingRefresh.remove(userId)) {

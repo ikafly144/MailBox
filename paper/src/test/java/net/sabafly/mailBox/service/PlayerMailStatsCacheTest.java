@@ -1,13 +1,16 @@
 package net.sabafly.mailBox.service;
 
 import net.sabafly.mailBox.configuration.Config;
-import net.sabafly.mailBox.database.Database;
+import net.sabafly.mailbox.api.storage.DataStore;
+import net.sabafly.mailbox.api.storage.MailStore;
+import net.sabafly.mailbox.api.storage.PlayerMailStats;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -19,7 +22,8 @@ import static org.mockito.Mockito.when;
 class PlayerMailStatsCacheTest {
 
     private AsyncExecutor executor;
-    private Database database;
+    private DataStore dataStore;
+    private MailStore mailStore;
     private Config config;
     private AtomicLong fakeClockMs;
     private UUID playerId;
@@ -27,7 +31,9 @@ class PlayerMailStatsCacheTest {
     @BeforeEach
     void setUp() {
         executor = new AsyncExecutor("StatsCacheTest", 2);
-        database = Mockito.mock(Database.class);
+        dataStore = Mockito.mock(DataStore.class);
+        mailStore = Mockito.mock(MailStore.class);
+        when(dataStore.mails()).thenReturn(mailStore);
         config = new Config();
         config.placeholder.cacheTtlSeconds = 10;
         fakeClockMs = new AtomicLong(1_000_000L);
@@ -41,20 +47,25 @@ class PlayerMailStatsCacheTest {
 
     @Test
     void cacheMissReturnsEmptyImmediatelyAndLoadsAsynchronously() throws Exception {
-        var loadedStats = new Database.PlayerMailStats(5, 2, 1L, 0, "Hello", "System");
+        var loadedStats = new PlayerMailStats(5, 2, 1L, 0, "Hello", "System");
         CountDownLatch dbCalled = new CountDownLatch(1);
         CountDownLatch allowReturn = new CountDownLatch(1);
 
-        when(database.getPlayerMailStats(playerId)).thenAnswer(_ -> {
+        when(mailStore.getPlayerMailStats(playerId)).thenAnswer(_ -> executor.supplyAsync(() -> {
             dbCalled.countDown();
-            assertTrue(allowReturn.await(5, TimeUnit.SECONDS));
+            try {
+                assertTrue(allowReturn.await(5, TimeUnit.SECONDS));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                fail(e);
+            }
             return loadedStats;
-        });
+        }));
 
-        var cache = new PlayerMailStatsCache(database, executor, () -> config, fakeClockMs::get, _ -> true);
+        var cache = new PlayerMailStatsCache(dataStore, () -> config, fakeClockMs::get, _ -> true);
 
         // Must return immediately without blocking on DB
-        assertEquals(Database.PlayerMailStats.EMPTY, cache.getOrTriggerRefresh(playerId));
+        assertEquals(PlayerMailStats.EMPTY, cache.getOrTriggerRefresh(playerId));
         assertTrue(dbCalled.await(5, TimeUnit.SECONDS));
 
         allowReturn.countDown();
@@ -64,23 +75,30 @@ class PlayerMailStatsCacheTest {
 
     @Test
     void respectsTtlAndDeduplicatesConcurrentRefreshes() throws Exception {
-        var initial = new Database.PlayerMailStats(1, 1, 0L, 0, "First", "Alice");
-        var refreshed = new Database.PlayerMailStats(2, 2, 1L, 0, "Second", "Bob");
+        var initial = new PlayerMailStats(1, 1, 0L, 0, "First", "Alice");
+        var refreshed = new PlayerMailStats(2, 2, 1L, 0, "Second", "Bob");
         AtomicInteger callCount = new AtomicInteger();
         CountDownLatch refreshStarted = new CountDownLatch(1);
         CountDownLatch allowRefreshFinish = new CountDownLatch(1);
 
-        when(database.getPlayerMailStats(playerId)).thenAnswer(_ -> {
+        when(mailStore.getPlayerMailStats(playerId)).thenAnswer(_ -> {
             int n = callCount.incrementAndGet();
             if (n == 1) {
-                return initial;
+                return CompletableFuture.completedFuture(initial);
             }
-            refreshStarted.countDown();
-            assertTrue(allowRefreshFinish.await(5, TimeUnit.SECONDS));
-            return refreshed;
+            return executor.supplyAsync(() -> {
+                refreshStarted.countDown();
+                try {
+                    assertTrue(allowRefreshFinish.await(5, TimeUnit.SECONDS));
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    fail(e);
+                }
+                return refreshed;
+            });
         });
 
-        var cache = new PlayerMailStatsCache(database, executor, () -> config, fakeClockMs::get, _ -> true);
+        var cache = new PlayerMailStatsCache(dataStore, () -> config, fakeClockMs::get, _ -> true);
         assertEquals(initial, cache.warmUp(playerId).get(5, TimeUnit.SECONDS));
         assertEquals(1, callCount.get());
 
@@ -105,13 +123,14 @@ class PlayerMailStatsCacheTest {
 
     @Test
     void invalidateAndRefreshUpdatesCachedValueAndEvictClearsIt() throws Exception {
-        var v1 = new Database.PlayerMailStats(1, 1, 0L, 0, "One", "Alice");
-        var v2 = new Database.PlayerMailStats(2, 0, 0L, 0, "Two", "Bob");
+        var v1 = new PlayerMailStats(1, 1, 0L, 0, "One", "Alice");
+        var v2 = new PlayerMailStats(2, 0, 0L, 0, "Two", "Bob");
         AtomicInteger calls = new AtomicInteger();
 
-        when(database.getPlayerMailStats(playerId)).thenAnswer(_ -> calls.incrementAndGet() == 1 ? v1 : v2);
+        when(mailStore.getPlayerMailStats(playerId)).thenAnswer(
+                _ -> executor.supplyAsync(() -> calls.incrementAndGet() == 1 ? v1 : v2));
 
-        var cache = new PlayerMailStatsCache(database, executor, () -> config, fakeClockMs::get, _ -> true);
+        var cache = new PlayerMailStatsCache(dataStore, () -> config, fakeClockMs::get, _ -> true);
         assertEquals(v1, cache.warmUp(playerId).get(5, TimeUnit.SECONDS));
 
         cache.invalidateAndRefresh(playerId);
@@ -120,8 +139,8 @@ class PlayerMailStatsCacheTest {
 
         cache.evict(playerId);
         // After eviction, returns EMPTY while scheduling fresh load
-        when(database.getPlayerMailStats(playerId)).thenReturn(v1);
-        assertEquals(Database.PlayerMailStats.EMPTY, cache.getOrTriggerRefresh(playerId));
+        when(mailStore.getPlayerMailStats(playerId)).thenAnswer(_ -> executor.supplyAsync(() -> v1));
+        assertEquals(PlayerMailStats.EMPTY, cache.getOrTriggerRefresh(playerId));
         waitUntil(() -> v1.equals(cache.getOrTriggerRefresh(playerId)));
     }
 

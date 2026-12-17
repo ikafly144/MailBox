@@ -14,19 +14,26 @@ import java.util.regex.Pattern;
 /**
  * Immutable metadata describing a MailBox module.
  *
- * @param id          unique module identifier ({@code [a-z0-9][a-z0-9_-]{0,63}})
- * @param name        human-readable display name
- * @param version     module version string
- * @param mainClass   fully qualified {@link MailBoxModule} implementation class
- *                    name (required for JAR modules; may be empty for
- *                    programmatically registered modules)
- * @param description short summary of the module
- * @param authors     list of module authors
- * @param depends     required module IDs that must be enabled first
- * @param softDepends optional module IDs that should be enabled first if
- *                    present
- * @param platforms   supported platform identifiers (e.g. {@code "paper"},
- *                    {@code "fabric"}); empty means all platforms
+ * @param id              unique module identifier ({@code [a-z0-9][a-z0-9_-]{0,63}})
+ * @param name            human-readable display name
+ * @param version         module version string
+ * @param mainClass       fully qualified {@link MailBoxModule} implementation class
+ *                        name (required for JAR modules; may be empty for
+ *                        programmatically registered modules)
+ * @param description     short summary of the module
+ * @param authors         list of module authors
+ * @param depends         required module IDs that must be enabled first
+ * @param softDepends     optional module IDs that should be enabled first if
+ *                        present
+ * @param platforms       supported platform identifiers (e.g. {@code "paper"},
+ *                        {@code "fabric"}); empty means all platforms
+ * @param storageProvider {@code true} if this module supplies a
+ *                        {@link net.sabafly.mailbox.api.storage.DataStoreProvider}
+ *                        and must be enabled during the early storage bootstrap phase.
+ *                        Storage-provider modules reach {@link ModuleState#ENABLED}
+ *                        via {@link MailBoxModule#onBootstrap(ModuleContext)} and do
+ *                        not receive {@link MailBoxModule#onLoad(ModuleContext)} or
+ *                        {@link MailBoxModule#onEnable(ModuleContext)}.
  */
 public record ModuleDescriptor(
         String id,
@@ -37,9 +44,23 @@ public record ModuleDescriptor(
         List<String> authors,
         List<String> depends,
         List<String> softDepends,
-        Set<String> platforms) {
+        Set<String> platforms,
+        boolean storageProvider) {
 
     public static final Pattern ID_PATTERN = Pattern.compile("[a-z0-9][a-z0-9_-]{0,63}");
+
+    public ModuleDescriptor(
+            String id,
+            String name,
+            String version,
+            String mainClass,
+            String description,
+            List<String> authors,
+            List<String> depends,
+            List<String> softDepends,
+            Set<String> platforms) {
+        this(id, name, version, mainClass, description, authors, depends, softDepends, platforms, false);
+    }
 
     public ModuleDescriptor {
         Objects.requireNonNull(id, "id");
@@ -115,6 +136,7 @@ public record ModuleDescriptor(
         private final List<String> depends = new ArrayList<>();
         private final List<String> softDepends = new ArrayList<>();
         private final Set<String> platforms = new LinkedHashSet<>();
+        private boolean storageProvider = false;
 
         private Builder(String id, String name, String version) {
             this.id = Objects.requireNonNull(id, "id");
@@ -176,10 +198,15 @@ public record ModuleDescriptor(
             return this;
         }
 
+        public Builder storageProvider(boolean storageProvider) {
+            this.storageProvider = storageProvider;
+            return this;
+        }
+
         public ModuleDescriptor build() {
             return new ModuleDescriptor(
                     id, name, version, mainClass, description,
-                    authors, depends, softDepends, platforms);
+                    authors, depends, softDepends, platforms, storageProvider);
         }
     }
 }

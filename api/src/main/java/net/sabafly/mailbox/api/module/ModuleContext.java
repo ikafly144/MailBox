@@ -1,15 +1,17 @@
 package net.sabafly.mailbox.api.module;
 
-import net.sabafly.mailbox.api.MailBoxAPI;
 import net.sabafly.mailbox.api.event.EventBus;
 import org.slf4j.Logger;
 
 import java.nio.file.Path;
 
 /**
- * Runtime context injected into a {@link MailBoxModule}.
+ * Phase-typed runtime context injected into a {@link MailBoxModule}.
+ *
+ * @param <P> lifecycle phase capabilities available in the current callback
+ *            ({@link ModulePhase.Bootstrap} or {@link ModulePhase.Runtime})
  */
-public interface ModuleContext {
+public interface ModuleContext<P extends ModulePhase> {
 
     /**
      * @return descriptor metadata for this module
@@ -17,9 +19,9 @@ public interface ModuleContext {
     ModuleDescriptor descriptor();
 
     /**
-     * @return root MailBox API instance
+     * @return phase-specific capabilities available in this lifecycle stage
      */
-    MailBoxAPI api();
+    P phase();
 
     /**
      * @return module-scoped event bus; subscriptions created through this bus

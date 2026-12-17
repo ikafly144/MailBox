@@ -5,7 +5,9 @@ import net.kyori.adventure.util.TriState;
 import net.sabafly.mailBox.configuration.Config;
 import net.sabafly.mailBox.configuration.Messages;
 import net.sabafly.mailBox.database.ItemCodec;
-import net.sabafly.mailBox.database.impl.H2;
+import net.sabafly.mailBox.module.builtin.storage.h2.H2DataStore;
+import net.sabafly.mailBox.storage.StorageMapper;
+import net.sabafly.mailbox.api.storage.StoredMail;
 import net.sabafly.mailBox.mail.IAttachment;
 import net.sabafly.mailBox.mail.MailImpl;
 import net.sabafly.mailBox.mail.PlayerMailUser;
@@ -55,6 +57,7 @@ import static org.mockito.Mockito.when;
 class MailServiceAdminTest {
 
     private TestH2 database;
+    private StorageMapper mapper;
     private AsyncExecutor executor;
     private Config config;
     private AtomicBoolean vaultEnabled;
@@ -91,9 +94,9 @@ class MailServiceAdminTest {
             }
         };
 
-        database = new TestH2("jdbc:h2:mem:admin_test_" + UUID.randomUUID() + ";mode=MySQL;DB_CLOSE_DELAY=-1",
-                stubCodec);
-        database.setup();
+        mapper = new StorageMapper(stubCodec);
+        database = new TestH2("jdbc:h2:mem:admin_test_" + UUID.randomUUID() + ";mode=MySQL;DB_CLOSE_DELAY=-1");
+        database.initialize().join();
         executor = new AsyncExecutor("Admin-Test-Worker", 2);
         config = new Config();
         vaultEnabled = new AtomicBoolean(true);
@@ -124,6 +127,7 @@ class MailServiceAdminTest {
 
         mailService = new MailServiceImpl(
                 database,
+                mapper,
                 executor,
                 () -> config,
                 vaultEnabled::get,
@@ -131,7 +135,8 @@ class MailServiceAdminTest {
                 (_, task) -> task.run(),
                 Messages::new,
                 economyOps,
-                MailServiceImpl.PayoutAttachmentFactory.vaultDefault());
+                MailServiceImpl.PayoutAttachmentFactory.vaultDefault(),
+                _ -> {});
 
         adminPlayer = createMockPlayer(UUID.randomUUID(), "AdminUser");
         senderPlayer = createMockPlayer(UUID.randomUUID(), "SenderUser");
@@ -145,7 +150,7 @@ class MailServiceAdminTest {
     @AfterEach
     void tearDown() {
         executor.shutdown();
-        database.close();
+        database.closeAsync().join();
     }
 
     private Player createMockPlayer(UUID id, String name) {
@@ -179,9 +184,9 @@ class MailServiceAdminTest {
                         dummyIcon)),
                 false, now);
 
-        database.createMail(withAtt);
-        database.createMail(pendingCod);
-        database.createMail(extraAtt);
+        database.createMail(mapper.toStoredMail(withAtt));
+        database.createMail(mapper.toStoredMail(pendingCod));
+        database.createMail(mapper.toStoredMail(extraAtt));
 
         assertTrue(mailService.adminDelete("CONSOLE", withAtt.id(), true).join());
         assertTrue(mailService.findById(withAtt.id()).join().isEmpty());
@@ -198,8 +203,8 @@ class MailServiceAdminTest {
         LocalDateTime now = LocalDateTime.now();
         MailImpl m1 = new MailImpl(UUID.randomUUID(), senderUser, targetUser, "M1", "b1", List.of(), false, now);
         MailImpl m2 = new MailImpl(UUID.randomUUID(), senderUser, targetUser, "M2", "b2", List.of(), false, now);
-        database.createMail(m1);
-        database.createMail(m2);
+        database.createMail(mapper.toStoredMail(m1));
+        database.createMail(mapper.toStoredMail(m2));
 
         Mail updated = mailService.adminSetRead("CONSOLE", m1.id(), true).join();
         assertTrue(updated.read());
@@ -230,8 +235,8 @@ class MailServiceAdminTest {
                 List.of(att1, att2), false, now);
         MailImpl codMail = new MailImpl(UUID.randomUUID(), senderUser, targetUser, "COD", "b",
                 List.of(codAtt), false, now, 50.0, CodStatus.PENDING, now.plusDays(1), null);
-        database.createMail(normalMail);
-        database.createMail(codMail);
+        database.createMail(mapper.toStoredMail(normalMail));
+        database.createMail(mapper.toStoredMail(codMail));
 
         assertTrue(mailService.adminClaimAttachment(adminPlayer, normalMail.id(), att1.getId()).join());
         assertEquals(1, givenItems.size());
@@ -261,7 +266,7 @@ class MailServiceAdminTest {
 
         MailImpl mail = new MailImpl(UUID.randomUUID(), senderUser, targetUser, "ResetTest", "b",
                 List.of(claimed, expired, toRemove), false, now);
-        database.createMail(mail);
+        database.createMail(mapper.toStoredMail(mail));
 
         // Single reset with new expire duration restores claimability
         Mail afterSingle = mailService.adminResetAttachment(
@@ -294,12 +299,12 @@ class MailServiceAdminTest {
                 List.of(attReturn), false, now, 100.0, CodStatus.PENDING, now.plusDays(1), null);
         MailImpl codVoidMail = new MailImpl(UUID.randomUUID(), senderUser, targetUser, "CodVoid", "b",
                 List.of(attVoid), false, now, 100.0, CodStatus.PENDING, now.plusDays(1), null);
-        database.createMail(codReturnMail);
-        database.createMail(codVoidMail);
+        database.createMail(mapper.toStoredMail(codReturnMail));
+        database.createMail(mapper.toStoredMail(codVoidMail));
 
         Mail cancelledReturn = mailService.adminForceCancelCod("CONSOLE", codReturnMail.id(), true).join();
         assertEquals(CodStatus.REJECTED, cancelledReturn.codStatus());
-        List<MailImpl> senderInbox = database.queryMails(senderUser, MailQuery.defaultQuery());
+        List<StoredMail> senderInbox = database.queryMails(senderUser, MailQuery.defaultQuery());
         assertEquals(1, senderInbox.size());
         assertEquals(MailMetadataKeys.SOURCE_COD_RETURN,
                 senderInbox.getFirst().metadata().getString(MailMetadataKeys.SOURCE).orElseThrow());
@@ -324,7 +329,7 @@ class MailServiceAdminTest {
         MailImpl mail = new MailImpl(UUID.randomUUID(), senderUser, targetUser, "OldSub", "OldContent",
                 List.of(att), false, now, 0.0, CodStatus.NONE, null, null,
                 MailMetadata.of(customKey, "ORD-42"));
-        database.createMail(mail);
+        database.createMail(mapper.toStoredMail(mail));
 
         Mail updated = mailService.adminEditMail("CONSOLE", mail.id(), "NewSub", "NewContent").join();
         assertEquals("NewSub", updated.subject());
@@ -344,8 +349,8 @@ class MailServiceAdminTest {
     void adminSendMailBypassesMailboxCapacityAndSetsAdminSourceMetadata() {
         config.mail.maxMailCount = 1;
         LocalDateTime now = LocalDateTime.now();
-        database.createMail(new MailImpl(UUID.randomUUID(), senderUser, targetUser, "Existing", "b",
-                List.of(), false, now));
+        database.createMail(mapper.toStoredMail(new MailImpl(UUID.randomUUID(), senderUser, targetUser, "Existing", "b",
+                List.of(), false, now)));
 
         Mail sysMail = mailService.adminSendMail(
                 "CONSOLE", SystemMailUser.SYSTEM_USER, targetUser, "SysSub", "SysBody", List.of(), 0.0).join();
@@ -367,7 +372,7 @@ class MailServiceAdminTest {
         MailImpl mail = new MailImpl(UUID.randomUUID(), senderUser, targetUser, "Meta", "Body",
                 List.of(), false, now, 0.0, CodStatus.NONE, null, null,
                 MailMetadata.of(MailMetadataKeys.SOURCE, MailMetadataKeys.SOURCE_PLAYER));
-        database.createMail(mail);
+        database.createMail(mapper.toStoredMail(mail));
 
         Key customKey = Key.key("support", "ticket");
         Mail afterSet = mailService.adminSetMetadata("CONSOLE", mail.id(), customKey, "TKT-99").join();
@@ -382,11 +387,11 @@ class MailServiceAdminTest {
                 () -> mailService.adminRemoveMetadata("CONSOLE", mail.id(), MailMetadataKeys.SOURCE));
     }
 
-    private static final class TestH2 extends H2 {
+    private static final class TestH2 extends H2DataStore {
         private final Map<UUID, MailUser> registered = new ConcurrentHashMap<>();
 
-        private TestH2(String jdbcUrl, ItemCodec itemCodec) {
-            super(jdbcUrl, itemCodec);
+        private TestH2(String jdbcUrl) {
+            super(jdbcUrl, Runnable::run);
         }
 
         private void registerTestUser(MailUser user) {

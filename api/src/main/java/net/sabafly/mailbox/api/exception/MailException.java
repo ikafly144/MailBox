@@ -33,7 +33,8 @@ public class MailException extends RuntimeException {
         COD_DISABLED,
         COD_INVALID_AMOUNT,
         COD_PAYMENT_REQUIRED,
-        COD_STATE_INVALID
+        COD_STATE_INVALID,
+        UNSUPPORTED_OPERATION
     }
 
     private final ErrorCode errorCode;
@@ -123,5 +124,9 @@ public class MailException extends RuntimeException {
 
     public static MailException codStateInvalid(String detail) {
         return new MailException(ErrorCode.COD_STATE_INVALID, "Invalid COD state: " + detail);
+    }
+
+    public static MailException unsupportedOperation(String detail) {
+        return new MailException(ErrorCode.UNSUPPORTED_OPERATION, "Unsupported operation: " + detail);
     }
 }

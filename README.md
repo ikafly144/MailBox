@@ -65,7 +65,9 @@ When upgrading from v1 configurations, `notification.mode` is migrated per chann
 To restore chat notifications after migrating from a `TOAST`-only configuration, set `notification.channels.chat.enabled: true` in `config.yml` and run `/mail reload`.
 
 > [!WARNING]
-> **Database compatibility (one-way migration):** v2 persists attachment types as namespaced keys (e.g. `mailbox:item`) and stores attachment payloads as GZIP-compressed NBT. Existing v1 database rows are read transparently, but newly written v2 rows cannot be read by v1. Back up your database before upgrading.
+> **Database compatibility (one-way migration):** v2 persists attachment types as namespaced keys (e.g. `mailbox:item`) and stores attachment payloads as GZIP-compressed NBT. Existing v1 database rows are read transparently, but newly written v2 rows cannot be read by v1. Back up both your database and `config.yml` before upgrading.
+>
+> **Rolling back MySQL configuration to v1:** On upgrade, v2 moves the legacy `database:` section out of `config.yml` into `modules/mysql-datastore/config.yml`. Older v1 builds do not read module configs and will fall back to a local H2 database if `database:` is missing from `config.yml`. If you downgrade to v1, restore your backed-up `config.yml` (or copy the `database:` connection settings back into `config.yml`) before starting the server.
 
 ## APIs
 

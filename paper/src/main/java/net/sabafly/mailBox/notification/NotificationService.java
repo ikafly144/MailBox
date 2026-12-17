@@ -4,8 +4,8 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.sabafly.mailBox.configuration.Config;
 import net.sabafly.mailBox.configuration.Messages;
-import net.sabafly.mailBox.database.Database;
-import net.sabafly.mailBox.service.AsyncExecutor;
+import net.sabafly.mailbox.api.storage.LoginNotificationSummary;
+import net.sabafly.mailbox.api.storage.NotificationStore;
 import net.sabafly.mailBox.ui.core.ScreenNavigator;
 import org.bukkit.entity.Player;
 import org.jspecify.annotations.NullMarked;
@@ -58,18 +58,17 @@ public class NotificationService {
 
         CompletableFuture<Void> setPreference(UUID playerId, String channelId, boolean enabled);
 
-        static PreferenceStore database(Database database, AsyncExecutor executor) {
-            Objects.requireNonNull(database, "database");
-            Objects.requireNonNull(executor, "executor");
+        static PreferenceStore dataStore(NotificationStore notificationStore) {
+            Objects.requireNonNull(notificationStore, "notificationStore");
             return new PreferenceStore() {
                 @Override
                 public CompletableFuture<Map<String, Boolean>> getPreferences(UUID playerId) {
-                    return executor.supplyAsync(() -> database.getUserNotificationPreferences(playerId));
+                    return notificationStore.getUserNotificationPreferences(playerId);
                 }
 
                 @Override
                 public CompletableFuture<Void> setPreference(UUID playerId, String channelId, boolean enabled) {
-                    return executor.runAsync(() -> database.setUserNotificationPreference(playerId, channelId, enabled));
+                    return notificationStore.setUserNotificationPreference(playerId, channelId, enabled);
                 }
             };
         }
@@ -692,7 +691,7 @@ public class NotificationService {
         dispatch(player, List.of(new MailNotification(NotificationKind.NEW_MAIL, count, false)));
     }
 
-    public void notifyLogin(Player player, Database.LoginNotificationSummary summary, int unreadNotifications) {
+    public void notifyLogin(Player player, LoginNotificationSummary summary, int unreadNotifications) {
         List<MailNotification> notifications = new ArrayList<>(4);
         if (unreadNotifications > 0) {
             notifications.add(new MailNotification(NotificationKind.NEW_MAIL, unreadNotifications, true));

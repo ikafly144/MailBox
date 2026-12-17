@@ -2,7 +2,7 @@ package net.sabafly.mailBox.module.builtin.placeholderapi;
 
 import net.sabafly.mailBox.configuration.Config;
 import net.sabafly.mailBox.configuration.Messages;
-import net.sabafly.mailBox.database.Database;
+import net.sabafly.mailbox.api.storage.PlayerMailStats;
 import net.sabafly.mailBox.service.PlayerMailStatsCache;
 import org.bukkit.OfflinePlayer;
 import org.junit.jupiter.api.BeforeEach;
@@ -53,7 +53,7 @@ class MailBoxPlaceholderExpansionTest {
     @Test
     void getPlaceholdersListsAllSupportedKeysAndEachResolvesNonNull() {
         when(statsCache.getOrTriggerRefresh(playerId)).thenReturn(
-                new Database.PlayerMailStats(2, 1, 1L, 0, "Hello", "System"));
+                new PlayerMailStats(2, 1, 1L, 0, "Hello", "System"));
 
         List<String> placeholders = expansion.getPlaceholders();
         assertEquals(14, placeholders.size());
@@ -70,7 +70,7 @@ class MailBoxPlaceholderExpansionTest {
     void resolvesAllPlaceholdersWithPopulatedInbox() {
         config.mail.maxMailCount = 100;
         when(statsCache.getOrTriggerRefresh(playerId)).thenReturn(
-                new Database.PlayerMailStats(12, 3, 5L, 1, "<gold>Welcome <bold>Event</bold></gold>", "AdminBot"));
+                new PlayerMailStats(12, 3, 5L, 1, "<gold>Welcome <bold>Event</bold></gold>", "AdminBot"));
 
         assertEquals("3", expansion.onRequest(player, "unread"));
         assertEquals("3", expansion.onRequest(player, "UNREAD"));
@@ -91,7 +91,7 @@ class MailBoxPlaceholderExpansionTest {
 
     @Test
     void resolvesEmptyInboxUnlimitedCapacityAndFullInbox() {
-        when(statsCache.getOrTriggerRefresh(playerId)).thenReturn(Database.PlayerMailStats.EMPTY);
+        when(statsCache.getOrTriggerRefresh(playerId)).thenReturn(PlayerMailStats.EMPTY);
         config.mail.maxMailCount = 0;
         config.placeholder.unlimitedSymbol = "∞";
 
@@ -111,7 +111,7 @@ class MailBoxPlaceholderExpansionTest {
         // Blank subject falls back to emptySubject plain text, full inbox sets is_full=true & remaining=0
         config.mail.maxMailCount = 5;
         when(statsCache.getOrTriggerRefresh(playerId)).thenReturn(
-                new Database.PlayerMailStats(6, 0, 0L, 0, "   ", "System"));
+                new PlayerMailStats(6, 0, 0L, 0, "   ", "System"));
         assertEquals("true", expansion.onRequest(player, "is_full"));
         assertEquals("0", expansion.onRequest(player, "remaining"));
         assertEquals("(No Subject)", expansion.onRequest(player, "latest_subject"));

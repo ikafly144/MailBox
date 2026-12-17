@@ -7,13 +7,14 @@ import net.sabafly.mailBox.commands.MailCommands;
 import net.sabafly.mailBox.configuration.Config;
 import net.sabafly.mailBox.configuration.ConfigLoader;
 import net.sabafly.mailBox.configuration.Messages;
-import net.sabafly.mailBox.database.Database;
 import net.sabafly.mailBox.listener.PlayerListener;
 import net.sabafly.mailBox.mail.SystemMailUser;
 import net.sabafly.mailBox.module.ModuleManagerImpl;
 import net.sabafly.mailBox.module.builtin.attachments.BuiltinAttachmentsModule;
 import net.sabafly.mailBox.module.builtin.packetevents.PacketEventsModule;
 import net.sabafly.mailBox.module.builtin.placeholderapi.PlaceholderApiModule;
+import net.sabafly.mailBox.module.builtin.storage.h2.H2DataStoreModule;
+import net.sabafly.mailBox.module.builtin.storage.mysql.MySqlDataStoreModule;
 import net.sabafly.mailBox.module.builtin.vault.VaultModule;
 import net.sabafly.mailBox.module.extension.ModuleExtensions;
 import net.sabafly.mailBox.notification.ChatNotificationChannel;
@@ -26,10 +27,13 @@ import net.sabafly.mailBox.service.MailServiceImpl;
 import net.sabafly.mailBox.service.PlayerMailStatsCache;
 import net.sabafly.mailBox.service.TemplateServiceImpl;
 import net.sabafly.mailBox.service.UserServiceImpl;
+import net.sabafly.mailBox.storage.StorageFutures;
 import net.sabafly.mailBox.ui.core.UiManager;
 import net.sabafly.mailbox.api.MailBoxAPI;
 import net.sabafly.mailbox.api.MailBoxProvider;
 import net.sabafly.mailbox.api.model.SystemUser;
+import net.sabafly.mailbox.api.storage.DataStore;
+import net.sabafly.mailbox.api.storage.DataStoreProvider;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.ServicePriority;
@@ -61,8 +65,9 @@ public final class MailBox extends JavaPlugin {
 
     private final ConfigLoader config;
     private final ModuleExtensions extensions = new ModuleExtensions();
-    private @Nullable Database database;
+    private @Nullable DataStore dataStore;
     private @Nullable AsyncExecutor asyncExecutor;
+    private @Nullable AsyncExecutor storageExecutor;
     private @Nullable UiManager uiManager;
     private @Nullable MailBoxAPI api;
     private @Nullable ModuleManagerImpl moduleManager;
@@ -90,28 +95,79 @@ public final class MailBox extends JavaPlugin {
         logger = getSLF4JLogger();
 
         this.asyncExecutor = new AsyncExecutor("MailBox-Worker", 4);
-        this.database = config.config().database.loadDatabase();
-        this.database.setup();
+        this.storageExecutor = new AsyncExecutor("MailBox-Storage", 4);
 
-        this.statsCache = new PlayerMailStatsCache(this.database, this.asyncExecutor, MailBox::config);
+        var eventBus = new EventBusImpl();
+        this.moduleManager = new ModuleManagerImpl(
+                getDataPath().resolve("modules"),
+                getDataPath().resolve("modules.yml"),
+                "paper",
+                () -> Objects.requireNonNull(this.api, "MailBoxAPI is not initialized"),
+                eventBus,
+                getClass().getClassLoader());
+
+        // Reserve Stage 2 built-in IDs before Stage 1 JAR discovery so external JARs cannot claim them.
+        this.moduleManager.reserveBuiltinIds(List.of(
+                BuiltinAttachmentsModule.ID,
+                VaultModule.ID,
+                PlaceholderApiModule.ID,
+                PacketEventsModule.ID));
+
+        // Stage 1: register and enable storage-provider modules so DataStoreProviders are available.
+        registerBuiltinStorageModules(this.moduleManager);
+        this.moduleManager.loadAndEnableStorageModules();
+
+        String providerId = config.config().storage.provider;
+        Optional<DataStoreProvider> providerOpt = this.moduleManager.acquireDataStoreProvider(providerId);
+        if (providerOpt.isEmpty()) {
+            logger().error(
+                    "Configured storage.provider '{}' was not found. Available providers: {}. Disabling MailBox.",
+                    providerId,
+                    this.moduleManager.dataStoreProviders().stream().map(DataStoreProvider::id).toList());
+            getServer().getPluginManager().disablePlugin(this);
+            return;
+        }
+
+        DataStore store = null;
+        boolean storeInitialized = false;
+        try {
+            store = providerOpt.get().create();
+            StorageFutures.await(store.initialize());
+            this.dataStore = store;
+            storeInitialized = true;
+        } catch (Exception e) {
+            logger().error("Failed to initialize DataStore provider '{}'. Disabling MailBox.", providerId, e);
+        } finally {
+            if (!storeInitialized) {
+                if (store != null) {
+                    closeStoreQuietly(store, providerId);
+                }
+                this.moduleManager.clearActiveDataStoreProvider();
+            }
+        }
+        if (!storeInitialized) {
+            getServer().getPluginManager().disablePlugin(this);
+            return;
+        }
+
+        this.statsCache = new PlayerMailStatsCache(this.dataStore, MailBox::config);
         this.extensions.registerNotificationChannel(new ChatNotificationChannel(MailBox::messages));
         this.notificationService = new NotificationService(
                 MailBox::config,
                 MailBox::messages,
                 this.extensions::notificationChannels,
-                NotificationService.PreferenceStore.database(this.database, this.asyncExecutor));
+                NotificationService.PreferenceStore.dataStore(this.dataStore.notifications()));
 
-        var eventBus = new EventBusImpl();
-        var userService = new UserServiceImpl(this.database, this.asyncExecutor);
+        var userService = new UserServiceImpl(this.dataStore, this.asyncExecutor);
         var mailService = new MailServiceImpl(
-                this.database,
+                this.dataStore,
                 this.asyncExecutor,
                 MailBox::config,
                 this.extensions::hasAvailableEconomy,
                 eventBus,
                 this.statsCache::invalidateAndRefresh);
         var templateService = new TemplateServiceImpl(
-                this.database,
+                this.dataStore,
                 this.asyncExecutor,
                 mailService,
                 MailBox::config,
@@ -120,22 +176,13 @@ public final class MailBox extends JavaPlugin {
         this.uiManager = new UiManager(this, userService, mailService, templateService);
         this.uiManager.register();
 
-        this.moduleManager = new ModuleManagerImpl(
-                getDataPath().resolve("modules"),
-                getDataPath().resolve("modules.yml"),
-                "paper",
-                () -> Objects.requireNonNull(this.api, "MailBoxAPI is not initialized"),
-                eventBus,
-                getClass().getClassLoader());
-        registerBuiltinModules(this.moduleManager);
-
         this.api = new MailBoxApiImpl(
                 userService, mailService, templateService, this.uiManager, eventBus, this.moduleManager);
         MailBoxProvider.register(this.api);
         getServer().getServicesManager().register(MailBoxAPI.class, this.api, this, ServicePriority.Normal);
 
         this.scheduleManager = new ScheduleManager(
-                this, mailService, this.notificationService, this.statsCache::invalidateAndRefresh);
+                this, this.dataStore, mailService, this.notificationService, this.statsCache::invalidateAndRefresh);
         this.scheduleManager.start();
 
         new PlayerListener(this.scheduleManager, this.statsCache, templateService).register(this);
@@ -150,8 +197,22 @@ public final class MailBox extends JavaPlugin {
             logger().warn("===============================");
         }
 
-        this.moduleManager.loadAndEnableAll();
+        // Stage 2: register and enable remaining built-in and external modules.
+        registerBuiltinModules(this.moduleManager);
+        this.moduleManager.loadAndEnableRemainingModules();
         Bukkit.getAsyncScheduler().runAtFixedRate(this, _ -> updateCheck(), 1, 6L * 60 * 60, TimeUnit.SECONDS);
+    }
+
+    private void registerBuiltinStorageModules(ModuleManagerImpl manager) {
+        String pluginVersion = getPluginMeta().getVersion();
+        List<String> pluginAuthors = getPluginMeta().getAuthors();
+        AsyncExecutor io = Objects.requireNonNull(this.storageExecutor, "storageExecutor is not initialized");
+        manager.registerBuiltin(
+                H2DataStoreModule.descriptor(pluginVersion, pluginAuthors),
+                new H2DataStoreModule(this.config, io));
+        manager.registerBuiltin(
+                MySqlDataStoreModule.descriptor(pluginVersion, pluginAuthors),
+                new MySqlDataStoreModule(this.config, io));
     }
 
     private void registerBuiltinModules(ModuleManagerImpl manager) {
@@ -177,8 +238,7 @@ public final class MailBox extends JavaPlugin {
             scheduleManager.stop();
         }
         if (moduleManager != null) {
-            moduleManager.shutdown();
-            moduleManager = null;
+            moduleManager.shutdownNonStorageModules();
         }
         if (statsCache != null) {
             statsCache.clear();
@@ -192,11 +252,40 @@ public final class MailBox extends JavaPlugin {
         }
         if (asyncExecutor != null) {
             asyncExecutor.shutdown();
+            asyncExecutor = null;
         }
-        if (database != null) {
-            database.close();
+        try {
+            if (dataStore != null) {
+                DataStore toClose = dataStore;
+                dataStore = null;
+                try {
+                    StorageFutures.await(toClose.closeAsync());
+                } catch (Exception e) {
+                    logger().warn("Failed to close DataStore cleanly", e);
+                }
+            }
+        } finally {
+            if (storageExecutor != null) {
+                storageExecutor.shutdown();
+                storageExecutor = null;
+            }
+            if (moduleManager != null) {
+                moduleManager.shutdown();
+                moduleManager = null;
+            }
+            instance = null;
         }
-        instance = null;
+    }
+
+    private static void closeStoreQuietly(@Nullable DataStore store, String providerId) {
+        if (store == null) {
+            return;
+        }
+        try {
+            StorageFutures.await(store.closeAsync());
+        } catch (Throwable closeError) {
+            logger().warn("Failed to close partially initialized DataStore '{}'", providerId, closeError);
+        }
     }
 
     public static MailBox getInstance() {
@@ -207,8 +296,12 @@ public final class MailBox extends JavaPlugin {
     }
 
     public SystemUser getSystemUser() {
-        SystemUser existing = database().getUser(SystemMailUser.SYSTEM_UUID);
-        return existing != null ? existing : database().getOrCreateUser(SystemMailUser.SYSTEM_USER);
+        DataStore store = dataStore();
+        var existing = StorageFutures.await(store.users().getUser(SystemMailUser.SYSTEM_UUID)).orElse(null);
+        if (existing instanceof SystemUser systemUser) {
+            return systemUser;
+        }
+        return StorageFutures.await(store.users().getOrCreateUser(SystemMailUser.SYSTEM_USER));
     }
 
     public static Optional<Config> tryConfig() {
@@ -238,8 +331,8 @@ public final class MailBox extends JavaPlugin {
         return getInstance().config.localeManager().messages();
     }
 
-    public static Database database() {
-        return Objects.requireNonNull(getInstance().database, "database is not initialized");
+    public static DataStore dataStore() {
+        return Objects.requireNonNull(getInstance().dataStore, "dataStore is not initialized");
     }
 
     public static MailBoxAPI api() {

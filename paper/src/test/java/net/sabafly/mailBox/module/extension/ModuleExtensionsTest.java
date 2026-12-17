@@ -4,7 +4,7 @@ import net.sabafly.mailBox.mail.attachments.CurrencyAttachment;
 import net.kyori.adventure.text.Component;
 import net.sabafly.mailBox.notification.MailNotification;
 import net.sabafly.mailBox.notification.NotificationChannel;
-import net.sabafly.mailBox.database.impl.Base;
+import net.sabafly.mailBox.module.builtin.storage.jdbc.JdbcDataStore;
 import net.sabafly.mailbox.api.attachment.AttachmentType;
 import net.sabafly.mailbox.api.attachment.CurrencyId;
 import org.bukkit.OfflinePlayer;
@@ -248,9 +248,9 @@ class ModuleExtensionsTest {
 
     @Test
     void parseAttachmentTypeMapsLegacyVaultValueToCurrency() {
-        assertEquals(AttachmentType.CURRENCY, Base.parseAttachmentType("VAULT_VALUE"));
-        assertEquals(AttachmentType.CURRENCY, Base.parseAttachmentType("CURRENCY"));
-        assertEquals(AttachmentType.ITEM, Base.parseAttachmentType("ITEM"));
+        assertEquals(AttachmentType.CURRENCY, JdbcDataStore.parseAttachmentType("VAULT_VALUE"));
+        assertEquals(AttachmentType.CURRENCY, JdbcDataStore.parseAttachmentType("CURRENCY"));
+        assertEquals(AttachmentType.ITEM, JdbcDataStore.parseAttachmentType("ITEM"));
     }
 
 

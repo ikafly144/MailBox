@@ -1,17 +1,29 @@
-package net.sabafly.mailBox.database.impl;
+package net.sabafly.mailBox.module.builtin.storage.jdbc;
 
 import com.zaxxer.hikari.HikariConfig;
 import net.kyori.adventure.key.Key;
 import net.kyori.adventure.util.TriState;
-import net.sabafly.mailBox.configuration.Config;
-import net.sabafly.mailBox.database.Database;
 import net.sabafly.mailBox.database.ItemCodec;
 import net.sabafly.mailBox.database.UserConverter;
-import net.sabafly.mailBox.mail.IAttachment;
-import net.sabafly.mailBox.mail.MailImpl;
-import net.sabafly.mailBox.mail.MailTemplateImpl;
+import net.sabafly.mailbox.api.storage.AnnouncementStore;
+import net.sabafly.mailbox.api.storage.AttachmentStore;
+import net.sabafly.mailbox.api.storage.DataStore;
+import net.sabafly.mailbox.api.storage.DataStoreCapabilities;
+import net.sabafly.mailbox.api.storage.LoginNotificationSummary;
+import net.sabafly.mailbox.api.storage.MailStore;
+import net.sabafly.mailbox.api.storage.NotificationStore;
+import net.sabafly.mailbox.api.storage.PlayerMailStats;
+import net.sabafly.mailbox.api.storage.StoredAttachment;
+import net.sabafly.mailbox.api.storage.StoredMail;
+import net.sabafly.mailbox.api.storage.StoredMailTemplate;
+import net.sabafly.mailbox.api.storage.StoredTemplateAnnouncement;
+import net.sabafly.mailbox.api.storage.TemplateStore;
+import net.sabafly.mailbox.api.storage.UserStore;
+import net.sabafly.mailbox.api.storage.UserTemplateEntry;
+import net.sabafly.mailbox.api.storage.UserTemplateKey;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 import net.sabafly.mailBox.mail.SystemMailUser;
-import net.sabafly.mailBox.mail.TemplateAnnouncementImpl;
 import net.sabafly.mailbox.api.attachment.AttachmentType;
 import net.sabafly.mailbox.api.exception.MailException;
 import net.sabafly.mailbox.api.model.CodStatus;
@@ -23,8 +35,6 @@ import net.sabafly.mailbox.api.query.MailSort;
 import net.sabafly.mailbox.api.query.MetadataFilter;
 import net.sabafly.mailbox.api.query.ReadFilter;
 import org.apache.commons.dbutils.QueryRunner;
-import org.apache.commons.lang3.tuple.Pair;
-import org.bukkit.inventory.ItemStack;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -61,13 +71,19 @@ import java.util.TreeSet;
 import java.util.UUID;
 
 @NullMarked
-public abstract class Base implements Database {
+public abstract class JdbcDataStore implements DataStore {
 
-    private static final Logger LOGGER = LoggerFactory.getLogger(Base.class);
+    private static final Logger LOGGER = LoggerFactory.getLogger(JdbcDataStore.class);
     private static final int IN_CLAUSE_CHUNK_SIZE = 500;
     private static final int USER_TEMPLATE_CHUNK_SIZE = 250;
 
-    private final ItemCodec itemCodec;
+    private final Executor ioExecutor;
+    private final UserStore userStore = new JdbcUserStore();
+    private final MailStore mailStore = new JdbcMailStore();
+    private final AttachmentStore attachmentStore = new JdbcAttachmentStore();
+    private final NotificationStore notificationStore = new JdbcNotificationStore();
+    private final TemplateStore templateStore = new JdbcTemplateStore();
+    private final AnnouncementStore announcementStore = new JdbcAnnouncementStore();
     private final QueryRunner runner = new QueryRunner();
 
     private static final String CREATE_TABLE_USERS = """
@@ -229,33 +245,77 @@ public abstract class Base implements Database {
             )
             """;
 
-    protected Base() {
-        this(ItemCodec.BUKKIT);
+    protected JdbcDataStore(Executor ioExecutor) {
+        this.ioExecutor = Objects.requireNonNull(ioExecutor, "ioExecutor");
     }
 
-    protected Base(ItemCodec itemCodec) {
-        this.itemCodec = Objects.requireNonNull(itemCodec, "itemCodec");
+    protected static void applyPoolConfig(HikariConfig config, JdbcPoolConfig pool) {
+        pool.applyTo(config);
     }
 
-    protected static void applyPoolConfig(HikariConfig config, Config.DatabaseConfig.PoolConfig pool) {
-        int maxPoolSize = Math.max(1, pool.maximumPoolSize);
-        int minIdle = Math.max(1, Math.min(pool.minimumIdle, maxPoolSize));
-        config.setMaximumPoolSize(maxPoolSize);
-        config.setMinimumIdle(minIdle);
-        config.setConnectionTimeout(Math.max(250L, pool.connectionTimeoutMs));
-        config.setMaxLifetime(Math.max(30_000L, pool.maxLifetimeMs));
-        if (pool.keepaliveTimeMs > 0) {
-            config.setKeepaliveTime(pool.keepaliveTimeMs);
-        }
-        if (pool.leakDetectionThresholdMs > 0) {
-            config.setLeakDetectionThreshold(pool.leakDetectionThresholdMs);
-        }
+    protected <T> CompletableFuture<T> supplyAsync(java.util.function.Supplier<T> supplier) {
+        return CompletableFuture.supplyAsync(supplier, ioExecutor);
     }
+
+    protected CompletableFuture<Void> runAsync(Runnable runnable) {
+        return CompletableFuture.runAsync(runnable, ioExecutor);
+    }
+
+    @Override
+    public DataStoreCapabilities capabilities() {
+        return DataStoreCapabilities.fullLocal();
+    }
+
+    @Override
+    public CompletableFuture<Void> initialize() {
+        return runAsync(this::setupSync);
+    }
+
+    @Override
+    public CompletableFuture<Void> reload() {
+        return runAsync(this::reloadSync);
+    }
+
+    @Override
+    public CompletableFuture<Void> closeAsync() {
+        return runAsync(this::closeSync);
+    }
+
+    @Override
+    public UserStore users() {
+        return userStore;
+    }
+
+    @Override
+    public MailStore mails() {
+        return mailStore;
+    }
+
+    @Override
+    public AttachmentStore attachments() {
+        return attachmentStore;
+    }
+
+    @Override
+    public NotificationStore notifications() {
+        return notificationStore;
+    }
+
+    @Override
+    public Optional<TemplateStore> templates() {
+        return Optional.of(templateStore);
+    }
+
+    @Override
+    public Optional<AnnouncementStore> announcements() {
+        return Optional.of(announcementStore);
+    }
+
+    protected abstract void closeSync();
 
     public abstract Connection getConnection();
 
-    @Override
-    public void setup() {
+    protected void setupSync() {
         try (Connection conn = getConnection()) {
             runner.execute(conn, CREATE_TABLE_USERS);
             runner.execute(conn, CREATE_TABLE_MAILS);
@@ -275,12 +335,11 @@ public abstract class Base implements Database {
             LOGGER.error("Failed to create database tables", e);
             throw MailException.databaseError("Failed to create database tables", e);
         }
-        reload();
+        reloadSync();
     }
 
     @SuppressWarnings("PrimitiveArrayArgumentToVarargsMethod")
-    @Override
-    public void reload() {
+    protected void reloadSync() {
         try (Connection conn = getConnection()) {
             String catalog = conn.getCatalog();
             String schema = conn.getSchema();
@@ -314,7 +373,7 @@ public abstract class Base implements Database {
             dropColumnIfExists(conn, existingColumns, "mailbox_mail_attachments", "item_type");
             if (hasNullPreviewItems(conn, "mailbox_mail_attachments")) {
                 runner.execute(conn, "UPDATE mailbox_mail_attachments SET preview_item = ? WHERE preview_item IS NULL",
-                        itemCodec.fallbackPreviewBytes());
+                        ItemCodec.BUKKIT.fallbackPreviewBytes());
             }
 
             addColumnIfMissing(conn, existingColumns, "mailbox_template_attachments", "preview_item",
@@ -323,7 +382,7 @@ public abstract class Base implements Database {
             if (hasNullPreviewItems(conn, "mailbox_template_attachments")) {
                 runner.execute(conn,
                         "UPDATE mailbox_template_attachments SET preview_item = ? WHERE preview_item IS NULL",
-                        itemCodec.fallbackPreviewBytes());
+                        ItemCodec.BUKKIT.fallbackPreviewBytes());
             }
 
             addColumnIfMissing(conn, existingColumns, "mailbox_users", "user_data", "LONGBLOB DEFAULT NULL");
@@ -451,7 +510,6 @@ public abstract class Base implements Database {
         }
     }
 
-    @Override
     public boolean isUserExists(UUID uuid) {
         try (Connection conn = getConnection()) {
             return Boolean.TRUE.equals(runner.query(conn,
@@ -468,7 +526,6 @@ public abstract class Base implements Database {
         return uuid == null ? SystemMailUser.SYSTEM_UUID : uuid;
     }
 
-    @Override
     public boolean createUser(MailUser user) {
         String userIdStr = user.id().toString();
         try (Connection conn = getConnection()) {
@@ -504,7 +561,6 @@ public abstract class Base implements Database {
         return UserConverter.readUser(uuid, reader, key);
     }
 
-    @Override
     public <U extends MailUser> U getOrCreateUser(U user) {
         try (Connection conn = getConnection()) {
             return getOrCreateUser(conn, user);
@@ -539,7 +595,6 @@ public abstract class Base implements Database {
         return user;
     }
 
-    @Override
     public @Nullable <U extends MailUser> U getUser(@Nullable UUID uuid) {
         try (Connection conn = getConnection()) {
             return runner.query(conn, "SELECT * FROM mailbox_users WHERE uuid = ?", rs -> {
@@ -554,7 +609,6 @@ public abstract class Base implements Database {
         }
     }
 
-    @Override
     public @Nullable <U extends MailUser> U getUserByAddress(Key address) {
         try (Connection conn = getConnection()) {
             return runner.query(conn, "SELECT * FROM mailbox_users WHERE address = ?", rs -> {
@@ -569,7 +623,6 @@ public abstract class Base implements Database {
         }
     }
 
-    @Override
     public List<MailUser> getAllUsers() {
         try (Connection conn = getConnection()) {
             return runner.query(conn, "SELECT * FROM mailbox_users", rs -> {
@@ -588,7 +641,6 @@ public abstract class Base implements Database {
         }
     }
 
-    @Override
     public Map<UUID, MailUser> getUsersByIds(Collection<UUID> ids) {
         if (ids.isEmpty()) {
             return Map.of();
@@ -626,7 +678,6 @@ public abstract class Base implements Database {
     }
 
     @SuppressWarnings("PatternValidation")
-    @Override
     public List<Key> getAllUserAddresses() {
         try (Connection conn = getConnection()) {
             return runner.query(conn, "SELECT address FROM mailbox_users WHERE address IS NOT NULL", rs -> {
@@ -652,8 +703,7 @@ public abstract class Base implements Database {
         return UUID.fromString(raw);
     }
 
-    @Override
-    public SortedSet<MailImpl> getMails(MailUser user, TriState read, int limit, int offset) {
+    protected List<StoredMail> getMailsSync(MailUser user, TriState read, int limit, int offset) {
         try (Connection conn = getConnection()) {
             String sql = read != TriState.NOT_SET
                     ? "SELECT * FROM mailbox_mails WHERE receiver = ? AND is_read = ? ORDER BY sentTime DESC LIMIT ? OFFSET ?"
@@ -662,8 +712,8 @@ public abstract class Base implements Database {
                     ? new Object[] { user.id().toString(), read.toBoolean(), limit, offset }
                     : new Object[] { user.id().toString(), limit, offset };
 
-            List<MailImpl> loaded = loadMails(conn, sql, user, params);
-            return new TreeSet<>(loaded);
+            List<StoredMail> loaded = loadMails(conn, sql, user, params);
+            return loaded;
         } catch (SQLException e) {
             LOGGER.error("Failed to get mails for user: {}", user.id(), e);
             throw MailException.databaseError("Failed to get mails", e);
@@ -678,8 +728,7 @@ public abstract class Base implements Database {
         };
     }
 
-    @Override
-    public List<MailImpl> queryMails(MailUser owner, MailQuery query) {
+    public List<StoredMail> queryMails(MailUser owner, MailQuery query) {
         SqlCriteria criteria = buildInboxCriteria(owner, query);
         String orderBy = orderByClause(query.sort());
         String sql = "SELECT m.* FROM mailbox_mails m "
@@ -699,7 +748,6 @@ public abstract class Base implements Database {
         }
     }
 
-    @Override
     public long countMails(MailUser owner, MailQuery query) {
         SqlCriteria criteria = buildInboxCriteria(owner, query);
         String sql = "SELECT COUNT(*) FROM mailbox_mails m "
@@ -822,20 +870,19 @@ public abstract class Base implements Database {
             @Nullable LocalDateTime codPaidAt) {
     }
 
-    private List<MailImpl> loadMails(
+    private List<StoredMail> loadMails(
             Connection conn,
             String sql,
             @Nullable MailUser knownReceiver,
             Object... params) throws SQLException {
-        List<MailImpl> loaded = runner.query(conn, sql, rs -> readMailRows(conn, rs, knownReceiver), params);
+        List<StoredMail> loaded = runner.query(conn, sql, rs -> readMailRows(conn, rs, knownReceiver), params);
         if (loaded == null || loaded.isEmpty()) {
             return List.of();
         }
-        attachBatch(conn, loaded);
-        return loaded;
+        return attachBatch(conn, loaded);
     }
 
-    private List<MailImpl> readMailRows(Connection conn, ResultSet rs, @Nullable MailUser knownReceiver)
+    private List<StoredMail> readMailRows(Connection conn, ResultSet rs, @Nullable MailUser knownReceiver)
             throws SQLException {
         List<RawMailRow> rawRows = new ArrayList<>();
         Set<UUID> missingUserIds = new LinkedHashSet<>();
@@ -880,33 +927,46 @@ public abstract class Base implements Database {
             userCache.putAll(loadUsersByIds(conn, missingUserIds));
         }
 
-        List<MailImpl> mails = new ArrayList<>(rawRows.size());
+        List<StoredMail> mails = new ArrayList<>(rawRows.size());
         for (RawMailRow row : rawRows) {
             MailUser sender = userCache.getOrDefault(row.senderId(), SystemMailUser.SYSTEM_USER);
             MailUser receiver = userCache.getOrDefault(row.receiverId(), SystemMailUser.SYSTEM_USER);
-            mails.add(new MailImpl(row.id(), sender, receiver, row.title(), row.content(), List.of(),
+            mails.add(new StoredMail(row.id(), sender, receiver, row.title(), row.content(), List.of(),
                     row.isRead(), row.sentTime(), row.codPrice(), row.codStatus(),
-                    row.codExpiresAt(), row.codPaidAt()));
+                    row.codExpiresAt(), row.codPaidAt(), MailMetadata.empty()));
         }
         return mails;
     }
 
-    private void attachBatch(Connection conn, List<MailImpl> mails) throws SQLException {
+    private List<StoredMail> attachBatch(Connection conn, List<StoredMail> mails) throws SQLException {
         if (mails.isEmpty()) {
-            return;
+            return mails;
         }
-        List<UUID> ids = mails.stream().map(MailImpl::id).toList();
-        Map<UUID, List<IAttachment<?, ?>>> batch = loadAttachmentsBatch(
+        List<UUID> ids = mails.stream().map(StoredMail::id).toList();
+        Map<UUID, List<StoredAttachment>> batch = loadAttachmentsBatch(
                 conn, "mailbox_mail_attachments", "mail_id", ids, true);
         Map<UUID, MailMetadata> metadataBatch = loadMetadataBatch(
                 conn, "mailbox_mail_metadata", "mail_id", ids);
-        for (MailImpl mail : mails) {
-            mail.setAttachments(batch.getOrDefault(mail.id(), List.of()));
-            mail.setMetadata(metadataBatch.getOrDefault(mail.id(), MailMetadata.empty()));
+        List<StoredMail> enriched = new ArrayList<>(mails.size());
+        for (StoredMail mail : mails) {
+            enriched.add(new StoredMail(
+                    mail.id(),
+                    mail.sender(),
+                    mail.receiver(),
+                    mail.subject(),
+                    mail.content(),
+                    batch.getOrDefault(mail.id(), List.of()),
+                    mail.read(),
+                    mail.sentAt(),
+                    mail.codPrice(),
+                    mail.codStatus(),
+                    mail.codExpiresAt(),
+                    mail.codPaidAt(),
+                    metadataBatch.getOrDefault(mail.id(), MailMetadata.empty())));
         }
+        return enriched;
     }
 
-    @Override
     public int countMails(MailUser user, TriState read) {
         try (Connection conn = getConnection()) {
             if (read != TriState.NOT_SET) {
@@ -925,10 +985,9 @@ public abstract class Base implements Database {
         }
     }
 
-    @Override
-    public Optional<MailImpl> getMail(UUID id) {
+    public Optional<StoredMail> getMail(UUID id) {
         try (Connection conn = getConnection()) {
-            List<MailImpl> rows = loadMails(conn, "SELECT * FROM mailbox_mails WHERE id = ?", null, id.toString());
+            List<StoredMail> rows = loadMails(conn, "SELECT * FROM mailbox_mails WHERE id = ?", null, id.toString());
             if (rows.isEmpty()) {
                 return Optional.empty();
             }
@@ -939,8 +998,7 @@ public abstract class Base implements Database {
         }
     }
 
-    @Override
-    public List<MailImpl> getMailsByIds(Collection<UUID> ids) {
+    public List<StoredMail> getMailsByIds(Collection<UUID> ids) {
         if (ids.isEmpty()) {
             return List.of();
         }
@@ -952,12 +1010,12 @@ public abstract class Base implements Database {
         }
     }
 
-    private List<MailImpl> getMailsByIds(Connection conn, Collection<UUID> ids) throws SQLException {
+    private List<StoredMail> getMailsByIds(Connection conn, Collection<UUID> ids) throws SQLException {
         if (ids.isEmpty()) {
             return List.of();
         }
         List<UUID> uniqueIds = ids.stream().distinct().toList();
-        List<MailImpl> allMails = new ArrayList<>(uniqueIds.size());
+        List<StoredMail> allMails = new ArrayList<>(uniqueIds.size());
         for (List<UUID> chunk : partition(uniqueIds, IN_CLAUSE_CHUNK_SIZE)) {
             Object[] params = chunk.stream().map(UUID::toString).toArray();
             allMails.addAll(loadMails(
@@ -969,8 +1027,7 @@ public abstract class Base implements Database {
         return allMails;
     }
 
-    @Override
-    public void createMail(MailImpl mail) {
+    public void createMail(StoredMail mail) {
         try {
             runInTransaction(conn -> createMailInTx(conn, mail));
         } catch (SQLException e) {
@@ -979,32 +1036,31 @@ public abstract class Base implements Database {
         }
     }
 
-    private void createMailInTx(Connection conn, MailImpl mail) throws SQLException {
+    private void createMailInTx(Connection conn, StoredMail mail) throws SQLException {
         runner.execute(conn,
                 "INSERT INTO mailbox_mails (id, sender, receiver, title, content, is_read, sentTime, cod_price, cod_status, cod_expires_at, cod_paid_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                mail.id().toString(), mail.senderIdString(), mail.receiver().id().toString(),
-                mail.subject(), mail.content(), mail.read(), Timestamp.valueOf(mail.sentTime()),
+                mail.id().toString(), mail.sender().id().toString(), mail.receiver().id().toString(),
+                mail.subject(), mail.content(), mail.read(), Timestamp.valueOf(mail.sentAt()),
                 mail.codPrice(), mail.codStatus().name(),
-                Optional.ofNullable(mail.codExpiresTime()).map(Timestamp::valueOf).orElse(null),
-                Optional.ofNullable(mail.codPaidTime()).map(Timestamp::valueOf).orElse(null));
+                Optional.ofNullable(mail.codExpiresAt()).map(Timestamp::valueOf).orElse(null),
+                Optional.ofNullable(mail.codPaidAt()).map(Timestamp::valueOf).orElse(null));
         insertMetadataRows(conn, "mailbox_mail_metadata", "mail_id", mail.id(), mail.metadata());
-        insertMailAttachmentsBatch(conn, mail, mail.attachmentsInternal());
+        insertMailAttachmentsBatch(conn, mail, mail.attachments());
         createUserNotification(conn, mail.receiver(), mail);
     }
 
-    @Override
-    public void updateMail(MailImpl mail) {
+    public void updateMail(StoredMail mail) {
         try {
             runInTransaction(conn -> {
                 runner.execute(conn,
                         "UPDATE mailbox_mails SET sender = ?, receiver = ?, title = ?, content = ?, is_read = ?, sentTime = ?, cod_price = ?, cod_status = ?, cod_expires_at = ?, cod_paid_at = ? WHERE id = ?",
-                        mail.senderIdString(), mail.receiver().id().toString(), mail.subject(), mail.content(),
-                        mail.read(), Timestamp.valueOf(mail.sentTime()),
+                        mail.sender().id().toString(), mail.receiver().id().toString(), mail.subject(), mail.content(),
+                        mail.read(), Timestamp.valueOf(mail.sentAt()),
                         mail.codPrice(), mail.codStatus().name(),
-                        Optional.ofNullable(mail.codExpiresTime()).map(Timestamp::valueOf).orElse(null),
-                        Optional.ofNullable(mail.codPaidTime()).map(Timestamp::valueOf).orElse(null),
+                        Optional.ofNullable(mail.codExpiresAt()).map(Timestamp::valueOf).orElse(null),
+                        Optional.ofNullable(mail.codPaidAt()).map(Timestamp::valueOf).orElse(null),
                         mail.id().toString());
-                updateMailAttachmentsBatch(conn, mail.attachmentsInternal());
+                updateMailAttachmentsBatch(conn, mail.id(), mail.attachments());
             });
         } catch (SQLException e) {
             LOGGER.error("Failed to update mail: {}", mail.id(), e);
@@ -1012,7 +1068,6 @@ public abstract class Base implements Database {
         }
     }
 
-    @Override
     public int markMailsRead(Collection<UUID> ids, boolean read) {
         if (ids.isEmpty()) {
             return 0;
@@ -1048,12 +1103,10 @@ public abstract class Base implements Database {
                 params);
     }
 
-    @Override
-    public void deleteMail(MailImpl mail) {
-        deleteMails(List.of(mail.id()));
+    public void deleteMail(UUID mailId) {
+        deleteMails(List.of(mailId));
     }
 
-    @Override
     public int deleteMails(Collection<UUID> ids) {
         if (ids.isEmpty()) {
             return 0;
@@ -1082,8 +1135,7 @@ public abstract class Base implements Database {
         }
     }
 
-    @Override
-    public void createMailTemplate(MailTemplateImpl template) {
+    public void createMailTemplate(StoredMailTemplate template) {
         try {
             runInTransaction(conn -> {
                 runner.execute(conn,
@@ -1092,12 +1144,12 @@ public abstract class Base implements Database {
                         template.sender().id().toString(),
                         Optional.ofNullable(template.startTime()).map(Timestamp::valueOf).orElse(null),
                         Optional.ofNullable(template.endTime()).map(Timestamp::valueOf).orElse(null),
-                        template.intervalSeconds(),
+                        Optional.ofNullable(template.interval()).map(Duration::getSeconds).orElse(0L),
                         template.permission(),
                         template.codPrice());
                 insertMetadataRows(conn, "mailbox_template_metadata", "template_id", template.id(),
                         template.metadata());
-                insertTemplateAttachmentsBatch(conn, template, template.attachmentsInternal());
+                insertTemplateAttachmentsBatch(conn, template, template.attachments());
             });
         } catch (SQLException e) {
             LOGGER.error("Failed to create mail template: {}", template.id(), e);
@@ -1105,8 +1157,7 @@ public abstract class Base implements Database {
         }
     }
 
-    @Override
-    public void updateMailTemplate(MailTemplateImpl template) {
+    public void updateMailTemplate(StoredMailTemplate template) {
         try {
             runInTransaction(conn -> {
                 Set<String> existingAttachmentIds = runner.query(conn,
@@ -1132,16 +1183,16 @@ public abstract class Base implements Database {
                         template.sender().id().toString(),
                         Optional.ofNullable(template.startTime()).map(Timestamp::valueOf).orElse(null),
                         Optional.ofNullable(template.endTime()).map(Timestamp::valueOf).orElse(null),
-                        template.intervalSeconds(),
+                        Optional.ofNullable(template.interval()).map(Duration::getSeconds).orElse(0L),
                         template.permission(),
                         template.codPrice(),
                         template.id().toString());
 
-                List<IAttachment<?, ?>> toUpdate = new ArrayList<>();
-                List<IAttachment<?, ?>> toInsert = new ArrayList<>();
+                List<StoredAttachment> toUpdate = new ArrayList<>();
+                List<StoredAttachment> toInsert = new ArrayList<>();
                 Set<String> retainedIds = new HashSet<>();
-                for (IAttachment<?, ?> attachment : template.attachmentsInternal()) {
-                    String attId = attachment.getId().toString();
+                for (StoredAttachment attachment : template.attachments()) {
+                    String attId = attachment.id().toString();
                     retainedIds.add(attId);
                     if (existingAttachmentIds.contains(attId)) {
                         toUpdate.add(attachment);
@@ -1150,7 +1201,7 @@ public abstract class Base implements Database {
                     }
                 }
                 if (!toUpdate.isEmpty()) {
-                    updateTemplateAttachmentsBatch(conn, toUpdate);
+                    updateTemplateAttachmentsBatch(conn, template.id(), toUpdate);
                 }
                 if (!toInsert.isEmpty()) {
                     insertTemplateAttachmentsBatch(conn, template, toInsert);
@@ -1189,21 +1240,20 @@ public abstract class Base implements Database {
             double codPrice) {
     }
 
-    private List<MailTemplateImpl> loadTemplates(
+    private List<StoredMailTemplate> loadTemplates(
             Connection conn,
             String sql,
             @Nullable MailUser knownSender,
             Object... params) throws SQLException {
-        List<MailTemplateImpl> templates = runner.query(conn, sql, rs -> readTemplateRows(conn, rs, knownSender),
+        List<StoredMailTemplate> templates = runner.query(conn, sql, rs -> readTemplateRows(conn, rs, knownSender),
                 params);
         if (templates == null || templates.isEmpty()) {
             return List.of();
         }
-        attachTemplateBatch(conn, templates);
-        return templates;
+        return attachTemplateBatch(conn, templates);
     }
 
-    private List<MailTemplateImpl> readTemplateRows(
+    private List<StoredMailTemplate> readTemplateRows(
             Connection conn,
             ResultSet rs,
             @Nullable MailUser knownSender) throws SQLException {
@@ -1249,56 +1299,68 @@ public abstract class Base implements Database {
             userCache.putAll(loadUsersByIds(conn, missingUserIds));
         }
 
-        List<MailTemplateImpl> templates = new ArrayList<>(rawRows.size());
+        List<StoredMailTemplate> templates = new ArrayList<>(rawRows.size());
         for (RawTemplateRow row : rawRows) {
             MailUser sender = userCache.getOrDefault(row.senderId(), SystemMailUser.SYSTEM_USER);
-            templates.add(new MailTemplateImpl(row.id(), row.title(), row.content(), List.of(),
+            templates.add(new StoredMailTemplate(row.id(), row.title(), row.content(), List.of(),
                     row.autoSend(), sender, row.startTime(), row.endTime(), row.interval(),
-                    row.permission(), row.codPrice()));
+                    row.permission(), row.codPrice(), MailMetadata.empty()));
         }
         return templates;
     }
 
-    private void attachTemplateBatch(Connection conn, List<MailTemplateImpl> templates) throws SQLException {
+    private List<StoredMailTemplate> attachTemplateBatch(Connection conn, List<StoredMailTemplate> templates) throws SQLException {
         if (templates.isEmpty()) {
-            return;
+            return templates;
         }
-        List<UUID> ids = templates.stream().map(MailTemplateImpl::id).toList();
-        Map<UUID, List<IAttachment<?, ?>>> attachmentsBatch = loadAttachmentsBatch(
+        List<UUID> ids = templates.stream().map(StoredMailTemplate::id).toList();
+        Map<UUID, List<StoredAttachment>> attachmentsBatch = loadAttachmentsBatch(
                 conn, "mailbox_template_attachments", "template_id", ids, false);
         Map<UUID, MailMetadata> metadataBatch = loadMetadataBatch(
                 conn, "mailbox_template_metadata", "template_id", ids);
-        for (MailTemplateImpl template : templates) {
-            template.setAttachments(attachmentsBatch.getOrDefault(template.id(), List.of()));
-            template.setMetadata(metadataBatch.getOrDefault(template.id(), MailMetadata.empty()));
+        List<StoredMailTemplate> enriched = new ArrayList<>(templates.size());
+        for (StoredMailTemplate template : templates) {
+            enriched.add(new StoredMailTemplate(
+                    template.id(),
+                    template.subject(),
+                    template.content(),
+                    attachmentsBatch.getOrDefault(template.id(), List.of()),
+                    template.autoSend(),
+                    template.sender(),
+                    template.startTime(),
+                    template.endTime(),
+                    template.interval(),
+                    template.permission(),
+                    template.codPrice(),
+                    metadataBatch.getOrDefault(template.id(), MailMetadata.empty())));
         }
+        return enriched;
     }
 
-    private Map<UUID, MailTemplateImpl> getMailTemplatesByIds(Connection conn, Collection<UUID> ids)
+    private Map<UUID, StoredMailTemplate> getMailTemplatesByIds(Connection conn, Collection<UUID> ids)
             throws SQLException {
         if (ids.isEmpty()) {
             return Map.of();
         }
         List<UUID> uniqueIds = ids.stream().distinct().toList();
-        Map<UUID, MailTemplateImpl> result = new LinkedHashMap<>(uniqueIds.size());
+        Map<UUID, StoredMailTemplate> result = new LinkedHashMap<>(uniqueIds.size());
         for (List<UUID> chunk : partition(uniqueIds, IN_CLAUSE_CHUNK_SIZE)) {
             Object[] params = chunk.stream().map(UUID::toString).toArray();
-            List<MailTemplateImpl> loaded = loadTemplates(
+            List<StoredMailTemplate> loaded = loadTemplates(
                     conn,
                     "SELECT * FROM mailbox_templates WHERE id IN (" + placeholders(chunk.size()) + ")",
                     null,
                     params);
-            for (MailTemplateImpl template : loaded) {
+            for (StoredMailTemplate template : loaded) {
                 result.put(template.id(), template);
             }
         }
         return result;
     }
 
-    @Override
-    public Optional<MailTemplateImpl> getMailTemplate(UUID id) {
+    public Optional<StoredMailTemplate> getMailTemplate(UUID id) {
         try (Connection conn = getConnection()) {
-            List<MailTemplateImpl> templates = loadTemplates(
+            List<StoredMailTemplate> templates = loadTemplates(
                     conn, "SELECT * FROM mailbox_templates WHERE id = ?", null, id.toString());
             if (templates.isEmpty()) {
                 return Optional.empty();
@@ -1310,8 +1372,7 @@ public abstract class Base implements Database {
         }
     }
 
-    @Override
-    public List<MailTemplateImpl> getMailTemplates(int page, int pageSize) {
+    public List<StoredMailTemplate> getMailTemplates(int page, int pageSize) {
         try (Connection conn = getConnection()) {
             return loadTemplates(
                     conn,
@@ -1324,7 +1385,6 @@ public abstract class Base implements Database {
         }
     }
 
-    @Override
     public int countMailTemplates() {
         try (Connection conn = getConnection()) {
             Integer count = runner.query(conn, "SELECT COUNT(*) FROM mailbox_templates",
@@ -1336,8 +1396,7 @@ public abstract class Base implements Database {
         }
     }
 
-    @Override
-    public List<MailTemplateImpl> getMailTemplatesBySender(MailUser sender, int page, int pageSize) {
+    public List<StoredMailTemplate> getMailTemplatesBySender(MailUser sender, int page, int pageSize) {
         try (Connection conn = getConnection()) {
             return loadTemplates(
                     conn,
@@ -1350,7 +1409,6 @@ public abstract class Base implements Database {
         }
     }
 
-    @Override
     public int countMailTemplatesBySender(MailUser sender) {
         try (Connection conn = getConnection()) {
             Integer count = runner.query(conn, "SELECT COUNT(*) FROM mailbox_templates WHERE sender = ?",
@@ -1362,8 +1420,7 @@ public abstract class Base implements Database {
         }
     }
 
-    @Override
-    public List<MailTemplateImpl> getAllMailTemplates() {
+    public List<StoredMailTemplate> getAllMailTemplates() {
         try (Connection conn = getConnection()) {
             return loadTemplates(conn, "SELECT * FROM mailbox_templates", null);
         } catch (SQLException e) {
@@ -1372,7 +1429,6 @@ public abstract class Base implements Database {
         }
     }
 
-    @Override
     public List<String> getAllTemplateSubjects() {
         try (Connection conn = getConnection()) {
             return runner.query(conn, "SELECT title FROM mailbox_templates ORDER BY id", rs -> {
@@ -1391,18 +1447,17 @@ public abstract class Base implements Database {
         }
     }
 
-    @Override
-    public Optional<MailTemplateImpl> getMailTemplateBySubject(String subject, boolean ignoreCase) {
+    public Optional<StoredMailTemplate> getMailTemplateBySubject(String subject, boolean ignoreCase) {
         try (Connection conn = getConnection()) {
             if (ignoreCase) {
-                List<MailTemplateImpl> templates = loadTemplates(
+                List<StoredMailTemplate> templates = loadTemplates(
                         conn,
                         "SELECT * FROM mailbox_templates WHERE LOWER(title) = LOWER(?) ORDER BY id LIMIT 1",
                         null,
                         subject);
                 return templates.isEmpty() ? Optional.empty() : Optional.of(templates.getFirst());
             }
-            List<MailTemplateImpl> templates = loadTemplates(
+            List<StoredMailTemplate> templates = loadTemplates(
                     conn,
                     "SELECT * FROM mailbox_templates WHERE title = ? ORDER BY id",
                     null,
@@ -1416,7 +1471,6 @@ public abstract class Base implements Database {
         }
     }
 
-    @Override
     public boolean existsMailTemplateBySubject(String subject) {
         try (Connection conn = getConnection()) {
             return Boolean.TRUE.equals(runner.query(conn,
@@ -1436,8 +1490,7 @@ public abstract class Base implements Database {
         }
     }
 
-    @Override
-    public List<MailTemplateImpl> getActiveAutoSendTemplates(LocalDateTime now) {
+    public List<StoredMailTemplate> getActiveAutoSendTemplates(LocalDateTime now) {
         Timestamp nowTs = Timestamp.valueOf(now);
         try (Connection conn = getConnection()) {
             return loadTemplates(
@@ -1451,9 +1504,8 @@ public abstract class Base implements Database {
         }
     }
 
-    @Override
-    public void deleteMailTemplate(MailTemplateImpl template) {
-        String templateIdStr = template.id().toString();
+    public void deleteMailTemplate(UUID templateId) {
+        String templateIdStr = templateId.toString();
         try {
             runInTransaction(conn -> {
                 runner.execute(conn, "UPDATE mailbox_template_announcements SET template_id = NULL WHERE template_id = ?",
@@ -1463,7 +1515,7 @@ public abstract class Base implements Database {
                 runner.execute(conn, "DELETE FROM mailbox_templates WHERE id = ?", templateIdStr);
             });
         } catch (SQLException e) {
-            LOGGER.error("Failed to delete mail template: {}", template.id(), e);
+            LOGGER.error("Failed to delete mail template: {}", templateId, e);
             throw MailException.databaseError("Failed to delete mail template", e);
         }
     }
@@ -1472,12 +1524,12 @@ public abstract class Base implements Database {
         return AttachmentType.parse(raw);
     }
 
-    private IAttachment<?, ?> deserializeAttachmentRow(ResultSet rs, boolean includeReceiveTime) throws SQLException {
+    private StoredAttachment deserializeAttachmentRow(ResultSet rs, boolean includeReceiveTime) throws SQLException {
         UUID id = UUID.fromString(rs.getString("id"));
         AttachmentType type = parseAttachmentType(rs.getString("type"));
         String name = rs.getString("name");
         boolean received = rs.getBoolean("received");
-        ItemStack previewItem = itemCodec.deserialize(rs.getBytes("preview_item"));
+        byte[] previewBytes = rs.getBytes("preview_item");
         byte[] data = rs.getBytes("data");
         @Nullable
         LocalDateTime receivedTime = includeReceiveTime
@@ -1488,59 +1540,59 @@ public abstract class Base implements Database {
         long expireSec = rs.getLong("expire_duration");
         @Nullable
         Duration expireDuration = (!rs.wasNull() && expireSec > 0) ? Duration.ofSeconds(expireSec) : null;
-        return IAttachment.deserialize(type, id, name, received, data, previewItem, receivedTime, expireDuration,
-                itemCodec);
+        return StoredAttachment.fromRawBytes(id, type, name, previewBytes, data, received, receivedTime, expireDuration);
     }
 
-    private Object[] mailAttachmentInsertParams(MailImpl mail, IAttachment<?, ?> attachment) {
+    private Object[] mailAttachmentInsertParams(UUID mailId, StoredAttachment attachment) {
         return new Object[] {
-                attachment.getId().toString(),
-                mail.id().toString(),
-                attachment.getType().asString(),
-                attachment.getPlainName(),
-                attachment.opened(),
-                itemCodec.serialize(attachment.getPreviewItem()),
-                attachment.serialize(itemCodec),
-                Optional.ofNullable(attachment.getReceivedTime()).map(Timestamp::valueOf).orElse(null),
+                attachment.id().toString(),
+                mailId.toString(),
+                attachment.type().asString(),
+                attachment.displayName(),
+                attachment.received(),
+                attachment.previewItemBytes(),
+                attachment.toBlobBytes(),
+                Optional.ofNullable(attachment.receiveTime()).map(Timestamp::valueOf).orElse(null),
                 Optional.ofNullable(attachment.expireDuration()).map(Duration::getSeconds).orElse(0L)
         };
     }
 
-    private Object[] attachmentUpdateParams(IAttachment<?, ?> attachment) {
+    private Object[] attachmentUpdateParams(UUID parentId, StoredAttachment attachment) {
         return new Object[] {
-                attachment.getType().asString(),
-                attachment.getPlainName(),
-                attachment.opened(),
-                itemCodec.serialize(attachment.getPreviewItem()),
-                attachment.serialize(itemCodec),
+                attachment.type().asString(),
+                attachment.displayName(),
+                attachment.received(),
+                attachment.previewItemBytes(),
+                attachment.toBlobBytes(),
                 Optional.ofNullable(attachment.expireDuration()).map(Duration::getSeconds).orElse(0L),
-                attachment.getId().toString()
+                attachment.id().toString(),
+                parentId.toString()
         };
     }
 
-    private Object[] templateAttachmentInsertParams(MailTemplateImpl template, IAttachment<?, ?> attachment) {
+    private Object[] templateAttachmentInsertParams(UUID templateId, StoredAttachment attachment) {
         return new Object[] {
-                attachment.getId().toString(),
-                template.id().toString(),
-                attachment.getType().asString(),
-                attachment.getPlainName(),
-                attachment.opened(),
-                itemCodec.serialize(attachment.getPreviewItem()),
-                attachment.serialize(itemCodec),
+                attachment.id().toString(),
+                templateId.toString(),
+                attachment.type().asString(),
+                attachment.displayName(),
+                attachment.received(),
+                attachment.previewItemBytes(),
+                attachment.toBlobBytes(),
                 Optional.ofNullable(attachment.expireDuration()).map(Duration::getSeconds).orElse(0L)
         };
     }
 
     private void insertMailAttachmentsBatch(
             Connection conn,
-            MailImpl mail,
-            List<IAttachment<?, ?>> attachments) throws SQLException {
+            StoredMail mail,
+            List<StoredAttachment> attachments) throws SQLException {
         if (attachments.isEmpty()) {
             return;
         }
         Object[][] params = new Object[attachments.size()][];
         for (int i = 0; i < attachments.size(); i++) {
-            params[i] = mailAttachmentInsertParams(mail, attachments.get(i));
+            params[i] = mailAttachmentInsertParams(mail.id(), attachments.get(i));
         }
         runner.batch(conn,
                 "INSERT INTO mailbox_mail_attachments (id, mail_id, type, name, received, preview_item, data, receive_time, expire_duration) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -1549,29 +1601,30 @@ public abstract class Base implements Database {
 
     private void updateMailAttachmentsBatch(
             Connection conn,
-            List<IAttachment<?, ?>> attachments) throws SQLException {
+            UUID mailId,
+            List<StoredAttachment> attachments) throws SQLException {
         if (attachments.isEmpty()) {
             return;
         }
         Object[][] params = new Object[attachments.size()][];
         for (int i = 0; i < attachments.size(); i++) {
-            params[i] = attachmentUpdateParams(attachments.get(i));
+            params[i] = attachmentUpdateParams(mailId, attachments.get(i));
         }
         runner.batch(conn,
-                "UPDATE mailbox_mail_attachments SET type = ?, name = ?, received = ?, preview_item = ?, data = ?, expire_duration = ? WHERE id = ?",
+                "UPDATE mailbox_mail_attachments SET type = ?, name = ?, received = ?, preview_item = ?, data = ?, expire_duration = ? WHERE id = ? AND mail_id = ?",
                 params);
     }
 
     private void insertTemplateAttachmentsBatch(
             Connection conn,
-            MailTemplateImpl template,
-            List<IAttachment<?, ?>> attachments) throws SQLException {
+            StoredMailTemplate template,
+            List<StoredAttachment> attachments) throws SQLException {
         if (attachments.isEmpty()) {
             return;
         }
         Object[][] params = new Object[attachments.size()][];
         for (int i = 0; i < attachments.size(); i++) {
-            params[i] = templateAttachmentInsertParams(template, attachments.get(i));
+            params[i] = templateAttachmentInsertParams(template.id(), attachments.get(i));
         }
         runner.batch(conn,
                 "INSERT INTO mailbox_template_attachments (id, template_id, type, name, received, preview_item, data, expire_duration) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -1580,64 +1633,61 @@ public abstract class Base implements Database {
 
     private void updateTemplateAttachmentsBatch(
             Connection conn,
-            List<IAttachment<?, ?>> attachments) throws SQLException {
+            UUID templateId,
+            List<StoredAttachment> attachments) throws SQLException {
         if (attachments.isEmpty()) {
             return;
         }
         Object[][] params = new Object[attachments.size()][];
         for (int i = 0; i < attachments.size(); i++) {
-            params[i] = attachmentUpdateParams(attachments.get(i));
+            params[i] = attachmentUpdateParams(templateId, attachments.get(i));
         }
         runner.batch(conn,
-                "UPDATE mailbox_template_attachments SET type = ?, name = ?, received = ?, preview_item = ?, data = ?, expire_duration = ? WHERE id = ?",
+                "UPDATE mailbox_template_attachments SET type = ?, name = ?, received = ?, preview_item = ?, data = ?, expire_duration = ? WHERE id = ? AND template_id = ?",
                 params);
     }
 
-    @Override
-    public void createMailAttachment(MailImpl mail, IAttachment<?, ?> attachment) {
+    public void createMailAttachment(UUID mailId, StoredAttachment attachment) {
         try (Connection conn = getConnection()) {
             runner.execute(conn,
                     "INSERT INTO mailbox_mail_attachments (id, mail_id, type, name, received, preview_item, data, receive_time, expire_duration) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    mailAttachmentInsertParams(mail, attachment));
+                    mailAttachmentInsertParams(mailId, attachment));
         } catch (SQLException e) {
-            LOGGER.error("Failed to create mail attachment: {}", attachment.getId(), e);
+            LOGGER.error("Failed to create mail attachment: {}", attachment.id(), e);
             throw MailException.databaseError("Failed to create mail attachment", e);
         }
     }
 
-    @Override
-    public void deleteMailAttachment(MailImpl mail, IAttachment<?, ?> attachment) {
+    public void deleteMailAttachment(UUID mailId, UUID attachmentId) {
         try (Connection conn = getConnection()) {
-            runner.execute(conn, "DELETE FROM mailbox_mail_attachments WHERE id = ?", attachment.getId().toString());
+            runner.execute(conn, "DELETE FROM mailbox_mail_attachments WHERE id = ? AND mail_id = ?",
+                    attachmentId.toString(), mailId.toString());
         } catch (SQLException e) {
-            LOGGER.error("Failed to delete mail attachment: {}", attachment.getId(), e);
+            LOGGER.error("Failed to delete mail attachment: {}", attachmentId, e);
             throw MailException.databaseError("Failed to delete mail attachment", e);
         }
     }
 
-    @Override
-    public void deleteAllMailAttachments(MailImpl mail) {
+    public void deleteAllMailAttachments(UUID mailId) {
         try (Connection conn = getConnection()) {
-            runner.execute(conn, "DELETE FROM mailbox_mail_attachments WHERE mail_id = ?", mail.id().toString());
+            runner.execute(conn, "DELETE FROM mailbox_mail_attachments WHERE mail_id = ?", mailId.toString());
         } catch (SQLException e) {
-            LOGGER.error("Failed to delete attachments for mail: {}", mail.id(), e);
+            LOGGER.error("Failed to delete attachments for mail: {}", mailId, e);
             throw MailException.databaseError("Failed to delete mail attachments", e);
         }
     }
 
-    @Override
-    public void updateMailAttachment(MailImpl mail, IAttachment<?, ?> attachment) {
+    public void updateMailAttachment(UUID mailId, StoredAttachment attachment) {
         try (Connection conn = getConnection()) {
             runner.execute(conn,
-                    "UPDATE mailbox_mail_attachments SET type = ?, name = ?, received = ?, preview_item = ?, data = ?, expire_duration = ? WHERE id = ?",
-                    attachmentUpdateParams(attachment));
+                    "UPDATE mailbox_mail_attachments SET type = ?, name = ?, received = ?, preview_item = ?, data = ?, expire_duration = ? WHERE id = ? AND mail_id = ?",
+                    attachmentUpdateParams(mailId, attachment));
         } catch (SQLException e) {
-            LOGGER.error("Failed to update mail attachment: {}", attachment.getId(), e);
+            LOGGER.error("Failed to update mail attachment: {}", attachment.id(), e);
             throw MailException.databaseError("Failed to update mail attachment", e);
         }
     }
 
-    @Override
     public void setMailAttachmentOpened(UUID attachmentId, boolean opened) {
         try (Connection conn = getConnection()) {
             runner.execute(conn,
@@ -1650,24 +1700,22 @@ public abstract class Base implements Database {
         }
     }
 
-    @Override
-    public List<IAttachment<?, ?>> getMailAttachments(MailImpl mail) {
+    public List<StoredAttachment> getMailAttachments(UUID mailId) {
         try (Connection conn = getConnection()) {
             return runner.query(conn, "SELECT * FROM mailbox_mail_attachments WHERE mail_id = ?", rs -> {
-                List<IAttachment<?, ?>> attachments = new ArrayList<>();
+                List<StoredAttachment> attachments = new ArrayList<>();
                 while (rs.next()) {
                     attachments.add(deserializeAttachmentRow(rs, true));
                 }
                 return attachments;
-            }, mail.id().toString());
+            }, mailId.toString());
         } catch (SQLException e) {
-            LOGGER.error("Failed to get mail attachments for mail: {}", mail.id(), e);
+            LOGGER.error("Failed to get mail attachments for mail: {}", mailId, e);
             throw MailException.databaseError("Failed to get mail attachments", e);
         }
     }
 
-    @Override
-    public Map<UUID, List<IAttachment<?, ?>>> getMailAttachmentsBatch(Collection<UUID> mailIds) {
+    public Map<UUID, List<StoredAttachment>> getMailAttachmentsBatch(Collection<UUID> mailIds) {
         if (mailIds.isEmpty()) {
             return Map.of();
         }
@@ -1679,7 +1727,7 @@ public abstract class Base implements Database {
         }
     }
 
-    private Map<UUID, List<IAttachment<?, ?>>> loadAttachmentsBatch(
+    private Map<UUID, List<StoredAttachment>> loadAttachmentsBatch(
             Connection conn,
             String tableName,
             String idColumn,
@@ -1689,7 +1737,7 @@ public abstract class Base implements Database {
             return Map.of();
         }
         List<UUID> uniqueIds = ownerIds.stream().distinct().toList();
-        Map<UUID, List<IAttachment<?, ?>>> map = new LinkedHashMap<>();
+        Map<UUID, List<StoredAttachment>> map = new LinkedHashMap<>();
         for (List<UUID> chunk : partition(uniqueIds, IN_CLAUSE_CHUNK_SIZE)) {
             Object[] params = chunk.stream().map(UUID::toString).toArray();
             runner.query(conn,
@@ -1707,8 +1755,7 @@ public abstract class Base implements Database {
         return map;
     }
 
-    @Override
-    public Optional<IAttachment<?, ?>> getMailAttachment(UUID id) {
+    public Optional<StoredAttachment> getMailAttachment(UUID id) {
         try (Connection conn = getConnection()) {
             return Optional.ofNullable(runner.query(conn, "SELECT * FROM mailbox_mail_attachments WHERE id = ?", rs -> {
                 if (rs.next()) {
@@ -1722,80 +1769,83 @@ public abstract class Base implements Database {
         }
     }
 
-    @Override
-    public void createTemplateAttachment(MailTemplateImpl template, IAttachment<?, ?> attachment) {
+    public void createTemplateAttachment(UUID templateId, StoredAttachment attachment) {
         try (Connection conn = getConnection()) {
-            createTemplateAttachment(conn, template, attachment);
+            createTemplateAttachment(conn, templateId, attachment);
         } catch (SQLException e) {
-            LOGGER.error("Failed to create template attachment: {}", attachment.getId(), e);
+            LOGGER.error("Failed to create template attachment: {}", attachment.id(), e);
             throw MailException.databaseError("Failed to create template attachment", e);
         }
     }
 
     private void createTemplateAttachment(
             Connection conn,
-            MailTemplateImpl template,
-            IAttachment<?, ?> attachment) throws SQLException {
+            UUID templateId,
+            StoredAttachment attachment) throws SQLException {
         runner.execute(conn,
                 "INSERT INTO mailbox_template_attachments (id, template_id, type, name, received, preview_item, data, expire_duration) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                templateAttachmentInsertParams(template, attachment));
+                templateAttachmentInsertParams(templateId, attachment));
     }
 
-    @Override
-    public void deleteTemplateAttachment(MailTemplateImpl template, IAttachment<?, ?> attachment) {
+    public void deleteTemplateAttachment(UUID templateId, UUID attachmentId) {
         try (Connection conn = getConnection()) {
-            runner.execute(conn, "DELETE FROM mailbox_template_attachments WHERE id = ?",
-                    attachment.getId().toString());
+            runner.execute(conn, "DELETE FROM mailbox_template_attachments WHERE id = ? AND template_id = ?",
+                    attachmentId.toString(), templateId.toString());
         } catch (SQLException e) {
-            LOGGER.error("Failed to delete template attachment: {}", attachment.getId(), e);
+            LOGGER.error("Failed to delete template attachment: {}", attachmentId, e);
             throw MailException.databaseError("Failed to delete template attachment", e);
         }
     }
 
-    @Override
-    public void deleteAllTemplateAttachments(MailTemplateImpl template) {
+    public void deleteAllTemplateAttachments(UUID templateId) {
         try (Connection conn = getConnection()) {
             runner.execute(conn, "DELETE FROM mailbox_template_attachments WHERE template_id = ?",
-                    template.id().toString());
+                    templateId.toString());
         } catch (SQLException e) {
-            LOGGER.error("Failed to delete template attachments for template: {}", template.id(), e);
+            LOGGER.error("Failed to delete template attachments for template: {}", templateId, e);
             throw MailException.databaseError("Failed to delete template attachments", e);
         }
     }
 
-    @Override
-    public void updateTemplateAttachment(MailTemplateImpl template, IAttachment<?, ?> attachment) {
+    public void updateTemplateAttachment(UUID templateId, StoredAttachment attachment) {
         try (Connection conn = getConnection()) {
             int row = runner.execute(conn,
-                    "UPDATE mailbox_template_attachments SET type = ?, name = ?, received = ?, preview_item = ?, data = ?, expire_duration = ? WHERE id = ?",
-                    attachmentUpdateParams(attachment));
+                    "UPDATE mailbox_template_attachments SET type = ?, name = ?, received = ?, preview_item = ?, data = ?, expire_duration = ? WHERE id = ? AND template_id = ?",
+                    attachmentUpdateParams(templateId, attachment));
             if (row == 0) {
-                createTemplateAttachment(conn, template, attachment);
+                String existingOwner = runner.query(conn,
+                        "SELECT template_id FROM mailbox_template_attachments WHERE id = ?",
+                        rs -> rs.next() ? rs.getString("template_id") : null,
+                        attachment.id().toString());
+                if (existingOwner != null && !existingOwner.equals(templateId.toString())) {
+                    throw new IllegalArgumentException(
+                            "Template attachment " + attachment.id() + " belongs to template " + existingOwner
+                                    + ", not " + templateId);
+                }
+                createTemplateAttachment(conn, templateId, attachment);
             }
         } catch (SQLException e) {
-            LOGGER.error("Failed to update template attachment: {}", attachment.getId(), e);
+            LOGGER.error("Failed to update template attachment: {}", attachment.id(), e);
             throw MailException.databaseError("Failed to update template attachment", e);
         }
     }
 
-    @Override
-    public List<IAttachment<?, ?>> getTemplateAttachments(MailTemplateImpl template) {
+    public List<StoredAttachment> getTemplateAttachments(UUID templateId) {
         try (Connection conn = getConnection()) {
             return runner.query(conn, "SELECT * FROM mailbox_template_attachments WHERE template_id = ?", rs -> {
-                List<IAttachment<?, ?>> attachments = new ArrayList<>();
+                List<StoredAttachment> attachments = new ArrayList<>();
                 while (rs.next()) {
                     attachments.add(deserializeAttachmentRow(rs, false));
                 }
                 return attachments;
-            }, template.id().toString());
+            }, templateId.toString());
         } catch (SQLException e) {
-            LOGGER.error("Failed to get template attachments for template: {}", template.id(), e);
+            LOGGER.error("Failed to get template attachments for template: {}", templateId, e);
             throw MailException.databaseError("Failed to get template attachments", e);
         }
     }
 
-    @Override
-    public Optional<IAttachment<?, ?>> getTemplateAttachment(UUID id) {
+    public Optional<StoredAttachment> getTemplateAttachment(UUID id) {
         try (Connection conn = getConnection()) {
             return Optional
                     .ofNullable(runner.query(conn, "SELECT * FROM mailbox_template_attachments WHERE id = ?", rs -> {
@@ -1810,21 +1860,19 @@ public abstract class Base implements Database {
         }
     }
 
-    @Override
-    public boolean hasUserTemplate(MailUser user, MailTemplateImpl template, int interval) {
+    public boolean hasUserTemplate(MailUser user, UUID templateId, int interval) {
         try (Connection conn = getConnection()) {
             return Boolean.TRUE.equals(runner.query(conn,
                     "SELECT 1 FROM mailbox_user_templates WHERE user_id = ? AND template_id = ? AND interval_count = ? LIMIT 1",
                     ResultSet::next,
-                    user.id().toString(), template.id().toString(), interval));
+                    user.id().toString(), templateId.toString(), interval));
         } catch (SQLException e) {
             LOGGER.error("Failed to check user template", e);
             throw MailException.databaseError("Failed to check user template", e);
         }
     }
 
-    @Override
-    public Optional<LocalDateTime> getUserTemplateTime(MailUser user, MailTemplateImpl template, int interval) {
+    public Optional<LocalDateTime> getUserTemplateTime(MailUser user, UUID templateId, int interval) {
         try (Connection conn = getConnection()) {
             return Optional.ofNullable(runner.query(conn,
                     "SELECT received_time FROM mailbox_user_templates WHERE user_id = ? AND template_id = ? AND interval_count = ?",
@@ -1834,14 +1882,13 @@ public abstract class Base implements Database {
                             return LocalDateTime.ofInstant(receivedTime.toInstant(), ZoneId.systemDefault());
                         }
                         return null;
-                    }, user.id().toString(), template.id().toString(), interval));
+                    }, user.id().toString(), templateId.toString(), interval));
         } catch (SQLException e) {
             LOGGER.error("Failed to get user template time", e);
             throw MailException.databaseError("Failed to get user template time", e);
         }
     }
 
-    @Override
     public Map<UserTemplateKey, LocalDateTime> getUserTemplateTimesBatch(
             Collection<UUID> userIds,
             Collection<UUID> templateIds) {
@@ -1891,32 +1938,34 @@ public abstract class Base implements Database {
         }
     }
 
-    @Override
-    public List<Pair<MailTemplateImpl, Integer>> getUserTemplates(MailUser user, int page) {
+    private record TemplateIntervalRow(UUID templateId, int interval) {
+    }
+
+    public List<UserTemplateEntry> getUserTemplates(MailUser user, int page) {
         try (Connection conn = getConnection()) {
-            List<Pair<UUID, Integer>> rows = runner.query(conn,
+            List<TemplateIntervalRow> rows = runner.query(conn,
                     "SELECT template_id, interval_count FROM mailbox_user_templates WHERE user_id = ? ORDER BY received_time DESC LIMIT ? OFFSET ?",
                     rs -> {
-                        List<Pair<UUID, Integer>> list = new ArrayList<>();
+                        List<TemplateIntervalRow> list = new ArrayList<>();
                         while (rs.next()) {
                             UUID templateId = UUID.fromString(rs.getString("template_id"));
                             int interval = rs.getInt("interval_count");
-                            list.add(Pair.of(templateId, interval));
+                            list.add(new TemplateIntervalRow(templateId, interval));
                         }
                         return list;
-                    }, user.id().toString(), PAGE_SIZE, (page - 1) * PAGE_SIZE);
+                    }, user.id().toString(), DEFAULT_PAGE_SIZE, (page - 1) * DEFAULT_PAGE_SIZE);
             if (rows == null || rows.isEmpty()) {
                 return List.of();
             }
-            List<UUID> templateIds = rows.stream().map(Pair::getLeft).distinct().toList();
-            Map<UUID, MailTemplateImpl> templatesById = getMailTemplatesByIds(conn, templateIds);
-            List<Pair<MailTemplateImpl, Integer>> result = new ArrayList<>(rows.size());
-            for (Pair<UUID, Integer> row : rows) {
-                MailTemplateImpl template = templatesById.get(row.getLeft());
+            List<UUID> templateIds = rows.stream().map(TemplateIntervalRow::templateId).distinct().toList();
+            Map<UUID, StoredMailTemplate> templatesById = getMailTemplatesByIds(conn, templateIds);
+            List<UserTemplateEntry> result = new ArrayList<>(rows.size());
+            for (TemplateIntervalRow row : rows) {
+                StoredMailTemplate template = templatesById.get(row.templateId());
                 if (template == null) {
-                    throw new NoSuchElementException("Template not found: " + row.getLeft());
+                    throw new NoSuchElementException("Template not found: " + row.templateId());
                 }
-                result.add(Pair.of(template, row.getRight()));
+                result.add(new UserTemplateEntry(template, row.interval()));
             }
             return result;
         } catch (SQLException e) {
@@ -1925,8 +1974,7 @@ public abstract class Base implements Database {
         }
     }
 
-    @Override
-    public List<MailUser> getUserTemplatesByTemplate(MailTemplateImpl template, int interval, int page) {
+    public List<MailUser> getUserTemplatesByTemplate(UUID templateId, int interval, int page) {
         try (Connection conn = getConnection()) {
             List<UUID> userIds = runner.query(conn,
                     "SELECT user_id FROM mailbox_user_templates WHERE template_id = ? AND interval_count = ? ORDER BY received_time DESC LIMIT ? OFFSET ?",
@@ -1936,7 +1984,7 @@ public abstract class Base implements Database {
                             ids.add(UUID.fromString(rs.getString("user_id")));
                         }
                         return ids;
-                    }, template.id().toString(), interval, PAGE_SIZE, (page - 1) * PAGE_SIZE);
+                    }, templateId.toString(), interval, DEFAULT_PAGE_SIZE, (page - 1) * DEFAULT_PAGE_SIZE);
             if (userIds == null || userIds.isEmpty()) {
                 return List.of();
             }
@@ -1955,12 +2003,11 @@ public abstract class Base implements Database {
         }
     }
 
-    @Override
-    public void createUserTemplate(MailUser user, MailTemplateImpl template, int interval) {
+    public void createUserTemplate(MailUser user, UUID templateId, int interval) {
         try (Connection conn = getConnection()) {
             runner.execute(conn,
                     "INSERT INTO mailbox_user_templates (user_id, template_id, interval_count, received_time) VALUES (?, ?, ?, ?)",
-                    user.id().toString(), template.id().toString(), interval,
+                    user.id().toString(), templateId.toString(), interval,
                     Timestamp.from(LocalDateTime.now().atZone(ZoneId.systemDefault()).toInstant()));
         } catch (SQLException e) {
             LOGGER.error("Failed to create user template", e);
@@ -1968,18 +2015,39 @@ public abstract class Base implements Database {
         }
     }
 
-    @Override
-    public boolean tryDeliverAutoSendMail(MailUser user, MailTemplateImpl template, int interval, MailImpl mail) {
+    public boolean tryDeliverAutoSendMail(
+            MailUser user,
+            UUID templateId,
+            int interval,
+            @Nullable Duration expectedInterval,
+            StoredMail mail) {
         String userIdStr = user.id().toString();
-        String templateIdStr = template.id().toString();
+        String templateIdStr = templateId.toString();
         try {
             return supplyInTransaction(conn -> {
+                Optional<Optional<Duration>> templateInterval = runner.query(conn,
+                        "SELECT send_interval FROM mailbox_templates WHERE id = ?",
+                        rs -> {
+                            if (!rs.next()) {
+                                return Optional.empty();
+                            }
+                            long v = rs.getLong("send_interval");
+                            Duration dur = (!rs.wasNull() && v > 0) ? Duration.ofSeconds(v) : null;
+                            return Optional.of(Optional.ofNullable(dur));
+                        },
+                        templateIdStr);
+                if (templateInterval.isEmpty()) {
+                    return false;
+                }
+                Duration intervalDuration = templateInterval.get().orElse(null);
+                if (!Objects.equals(expectedInterval, intervalDuration)) {
+                    return false;
+                }
                 Timestamp existingTs = runner.query(conn,
                         "SELECT received_time FROM mailbox_user_templates WHERE user_id = ? AND template_id = ? AND interval_count = ?",
                         rs -> rs.next() ? rs.getTimestamp("received_time") : null,
                         userIdStr, templateIdStr, interval);
                 if (existingTs != null) {
-                    Duration intervalDuration = template.interval();
                     if (intervalDuration == null) {
                         return false;
                     }
@@ -2007,24 +2075,23 @@ public abstract class Base implements Database {
                 return true;
             });
         } catch (SQLException e) {
-            LOGGER.error("Failed to deliver auto-send mail for user {} template {}", user.id(), template.id(), e);
+            LOGGER.error("Failed to deliver auto-send mail for user {} template {}", user.id(), templateId, e);
             throw MailException.databaseError("Failed to deliver auto-send mail", e);
         }
     }
 
-    @Override
-    public void deleteUserTemplate(MailUser user, MailTemplateImpl template, int interval) {
+    public void deleteUserTemplate(MailUser user, UUID templateId, int interval) {
         try (Connection conn = getConnection()) {
             runner.execute(conn,
                     "DELETE FROM mailbox_user_templates WHERE user_id = ? AND template_id = ? AND interval_count = ?",
-                    user.id().toString(), template.id().toString(), interval);
+                    user.id().toString(), templateId.toString(), interval);
         } catch (SQLException e) {
             LOGGER.error("Failed to delete user template", e);
             throw MailException.databaseError("Failed to delete user template", e);
         }
     }
 
-    protected void createUserNotification(MailUser user, MailImpl mail) {
+    protected void createUserNotification(MailUser user, StoredMail mail) {
         try (Connection conn = getConnection()) {
             createUserNotification(conn, user, mail);
         } catch (SQLException e) {
@@ -2033,14 +2100,13 @@ public abstract class Base implements Database {
         }
     }
 
-    private void createUserNotification(Connection conn, MailUser user, MailImpl mail) throws SQLException {
+    private void createUserNotification(Connection conn, MailUser user, StoredMail mail) throws SQLException {
         runner.execute(conn,
                 "INSERT INTO mailbox_user_notifications (user_id, mail_id, sent_time) VALUES (?, ?, ?)",
                 user.id().toString(), mail.id().toString(),
                 Timestamp.from(LocalDateTime.now().atZone(ZoneId.systemDefault()).toInstant()));
     }
 
-    @Override
     public void deleteAllUserNotification(MailUser user) {
         try (Connection conn = getConnection()) {
             runner.execute(conn, "DELETE FROM mailbox_user_notifications WHERE user_id = ?", user.id().toString());
@@ -2050,8 +2116,7 @@ public abstract class Base implements Database {
         }
     }
 
-    @Override
-    public List<MailImpl> getAllUserNotification(MailUser user) {
+    public List<StoredMail> getAllUserNotification(MailUser user) {
         try (Connection conn = getConnection()) {
             List<UUID> mailIds = runner.query(conn,
                     "SELECT mail_id FROM mailbox_user_notifications WHERE user_id = ? ORDER BY sent_time DESC",
@@ -2072,7 +2137,6 @@ public abstract class Base implements Database {
         }
     }
 
-    @Override
     public Map<UUID, Integer> consumeUnreadNotificationCounts(Collection<UUID> userIds) {
         if (userIds.isEmpty()) {
             return Map.of();
@@ -2121,7 +2185,6 @@ public abstract class Base implements Database {
         }
     }
 
-    @Override
     public LoginNotificationSummary getLoginNotificationSummary(MailUser user) {
         String userIdStr = user.id().toString();
         try (Connection conn = getConnection()) {
@@ -2146,7 +2209,6 @@ public abstract class Base implements Database {
         }
     }
 
-    @Override
     public PlayerMailStats getPlayerMailStats(UUID userId) {
         String userIdStr = userId.toString();
         try (Connection conn = getConnection()) {
@@ -2226,7 +2288,6 @@ public abstract class Base implements Database {
         return unclaimed != null ? unclaimed : 0L;
     }
 
-    @Override
     public boolean transitionCodStatus(
             UUID mailId,
             CodStatus expectedStatus,
@@ -2254,7 +2315,6 @@ public abstract class Base implements Database {
         }
     }
 
-    @Override
     public void resetMailAttachmentsReceiveTime(UUID mailId, LocalDateTime receiveTime) {
         try (Connection conn = getConnection()) {
             runner.execute(conn,
@@ -2266,7 +2326,6 @@ public abstract class Base implements Database {
         }
     }
 
-    @Override
     public void updateMailContent(UUID mailId, String subject, String content) {
         try (Connection conn = getConnection()) {
             runner.execute(conn,
@@ -2278,7 +2337,6 @@ public abstract class Base implements Database {
         }
     }
 
-    @Override
     public boolean resetMailAttachment(
             UUID mailId,
             UUID attachmentId,
@@ -2305,7 +2363,6 @@ public abstract class Base implements Database {
         }
     }
 
-    @Override
     public int resetAllMailAttachments(UUID mailId, LocalDateTime receiveTime) {
         try (Connection conn = getConnection()) {
             return runner.execute(conn,
@@ -2317,7 +2374,6 @@ public abstract class Base implements Database {
         }
     }
 
-    @Override
     public boolean deleteMailAttachmentById(UUID mailId, UUID attachmentId) {
         try (Connection conn = getConnection()) {
             return runner.execute(conn,
@@ -2329,8 +2385,7 @@ public abstract class Base implements Database {
         }
     }
 
-    @Override
-    public List<MailImpl> getExpiredPendingCodMails(LocalDateTime now) {
+    public List<StoredMail> getExpiredPendingCodMails(LocalDateTime now) {
         try (Connection conn = getConnection()) {
             return loadMails(conn,
                     "SELECT * FROM mailbox_mails WHERE cod_status = 'PENDING' AND cod_expires_at IS NOT NULL AND cod_expires_at <= ?",
@@ -2342,7 +2397,6 @@ public abstract class Base implements Database {
         }
     }
 
-    @Override
     public Map<UUID, MailMetadata> getMailMetadataBatch(Collection<UUID> mailIds) {
         if (mailIds.isEmpty()) {
             return Map.of();
@@ -2391,7 +2445,6 @@ public abstract class Base implements Database {
         return result;
     }
 
-    @Override
     public Map<String, Boolean> getUserNotificationPreferences(UUID userId) {
         Objects.requireNonNull(userId, "userId");
         try (Connection conn = getConnection()) {
@@ -2411,7 +2464,6 @@ public abstract class Base implements Database {
         }
     }
 
-    @Override
     public void setUserNotificationPreference(UUID userId, String channelId, boolean enabled) {
         Objects.requireNonNull(userId, "userId");
         Objects.requireNonNull(channelId, "channelId");
@@ -2453,7 +2505,6 @@ public abstract class Base implements Database {
         return false;
     }
 
-    @Override
     public boolean clearUserNotificationPreference(UUID userId, String channelId) {
         Objects.requireNonNull(userId, "userId");
         Objects.requireNonNull(channelId, "channelId");
@@ -2467,7 +2518,6 @@ public abstract class Base implements Database {
         }
     }
 
-    @Override
     public void setMailMetadata(UUID mailId, Key key, String value) {
         Key normalized = MailMetadata.normalizeKey(key);
         Objects.requireNonNull(value, "value");
@@ -2490,7 +2540,6 @@ public abstract class Base implements Database {
         }
     }
 
-    @Override
     public boolean removeMailMetadata(UUID mailId, Key key) {
         Key normalized = MailMetadata.normalizeKey(key);
         try (Connection conn = getConnection()) {
@@ -2503,7 +2552,6 @@ public abstract class Base implements Database {
         }
     }
 
-    @Override
     public void replaceMailMetadata(UUID mailId, MailMetadata metadata) {
         try {
             runInTransaction(conn -> replaceMetadataRows(conn, "mailbox_mail_metadata", "mail_id", mailId, metadata));
@@ -2513,7 +2561,6 @@ public abstract class Base implements Database {
         }
     }
 
-    @Override
     public MailMetadata getTemplateMetadata(UUID templateId) {
         try (Connection conn = getConnection()) {
             return loadMetadataBatch(conn, "mailbox_template_metadata", "template_id", List.of(templateId))
@@ -2524,8 +2571,7 @@ public abstract class Base implements Database {
         }
     }
 
-    @Override
-    public List<MailImpl> queryMailsByMetadata(List<MetadataFilter> filters, MailSort sort, int page, int pageSize) {
+    public List<StoredMail> queryMailsByMetadata(List<MetadataFilter> filters, MailSort sort, int page, int pageSize) {
         if (filters.isEmpty()) {
             return List.of();
         }
@@ -2546,7 +2592,6 @@ public abstract class Base implements Database {
         }
     }
 
-    @Override
     public long countMailsByMetadata(List<MetadataFilter> filters) {
         if (filters.isEmpty()) {
             return 0L;
@@ -2577,8 +2622,7 @@ public abstract class Base implements Database {
             @Nullable LocalDateTime cancelledAt) {
     }
 
-    @Override
-    public void createTemplateAnnouncement(TemplateAnnouncementImpl announcement) {
+    public void createTemplateAnnouncement(StoredTemplateAnnouncement announcement) {
         try {
             runInTransaction(conn -> {
                 runner.execute(conn,
@@ -2594,7 +2638,7 @@ public abstract class Base implements Database {
                         Optional.ofNullable(announcement.cancelledAt()).map(Timestamp::valueOf).orElse(null));
                 insertMetadataRows(conn, "mailbox_announcement_metadata", "announcement_id",
                         announcement.id(), announcement.metadata());
-                insertAnnouncementAttachmentsBatch(conn, announcement.id(), announcement.attachmentsInternal());
+                insertAnnouncementAttachmentsBatch(conn, announcement.id(), announcement.attachments());
             });
         } catch (SQLException e) {
             LOGGER.error("Failed to create template announcement: {}", announcement.id(), e);
@@ -2605,22 +2649,22 @@ public abstract class Base implements Database {
     private void insertAnnouncementAttachmentsBatch(
             Connection conn,
             UUID announcementId,
-            List<IAttachment<?, ?>> attachments) throws SQLException {
+            List<StoredAttachment> attachments) throws SQLException {
         if (attachments.isEmpty()) {
             return;
         }
         String annIdStr = announcementId.toString();
         Object[][] params = new Object[attachments.size()][];
         for (int i = 0; i < attachments.size(); i++) {
-            IAttachment<?, ?> attachment = attachments.get(i);
+            StoredAttachment attachment = attachments.get(i);
             params[i] = new Object[] {
-                    attachment.getId().toString(),
+                    attachment.id().toString(),
                     annIdStr,
-                    attachment.getType().asString(),
-                    attachment.getPlainName(),
-                    attachment.opened(),
-                    itemCodec.serialize(attachment.getPreviewItem()),
-                    attachment.serialize(itemCodec),
+                    attachment.type().asString(),
+                    attachment.displayName(),
+                    attachment.received(),
+                    attachment.previewItemBytes(),
+                    attachment.toBlobBytes(),
                     Optional.ofNullable(attachment.expireDuration()).map(Duration::getSeconds).orElse(0L)
             };
         }
@@ -2629,10 +2673,9 @@ public abstract class Base implements Database {
                 params);
     }
 
-    @Override
-    public Optional<TemplateAnnouncementImpl> getTemplateAnnouncement(UUID announcementId) {
+    public Optional<StoredTemplateAnnouncement> getTemplateAnnouncement(UUID announcementId) {
         try (Connection conn = getConnection()) {
-            List<TemplateAnnouncementImpl> loaded = loadAnnouncements(
+            List<StoredTemplateAnnouncement> loaded = loadAnnouncements(
                     conn,
                     "SELECT * FROM mailbox_template_announcements WHERE id = ?",
                     announcementId.toString());
@@ -2643,8 +2686,7 @@ public abstract class Base implements Database {
         }
     }
 
-    @Override
-    public List<TemplateAnnouncementImpl> getTemplateAnnouncements(int page, int pageSize) {
+    public List<StoredTemplateAnnouncement> getTemplateAnnouncements(int page, int pageSize) {
         int safePage = Math.max(1, page);
         int safeSize = Math.max(1, pageSize);
         try (Connection conn = getConnection()) {
@@ -2659,7 +2701,6 @@ public abstract class Base implements Database {
         }
     }
 
-    @Override
     public long countTemplateAnnouncements() {
         try (Connection conn = getConnection()) {
             Long count = runner.query(conn, "SELECT COUNT(*) FROM mailbox_template_announcements",
@@ -2671,8 +2712,7 @@ public abstract class Base implements Database {
         }
     }
 
-    @Override
-    public List<TemplateAnnouncementImpl> getTemplateAnnouncementsByTemplate(UUID templateId, int page, int pageSize) {
+    public List<StoredTemplateAnnouncement> getTemplateAnnouncementsByTemplate(UUID templateId, int page, int pageSize) {
         int safePage = Math.max(1, page);
         int safeSize = Math.max(1, pageSize);
         try (Connection conn = getConnection()) {
@@ -2688,7 +2728,6 @@ public abstract class Base implements Database {
         }
     }
 
-    @Override
     public long countTemplateAnnouncementsByTemplate(UUID templateId) {
         try (Connection conn = getConnection()) {
             Long count = runner.query(conn,
@@ -2702,8 +2741,7 @@ public abstract class Base implements Database {
         }
     }
 
-    @Override
-    public List<TemplateAnnouncementImpl> getActiveTemplateAnnouncements(LocalDateTime now) {
+    public List<StoredTemplateAnnouncement> getActiveTemplateAnnouncements(LocalDateTime now) {
         try (Connection conn = getConnection()) {
             return loadAnnouncements(
                     conn,
@@ -2715,7 +2753,6 @@ public abstract class Base implements Database {
         }
     }
 
-    @Override
     public long countActiveTemplateAnnouncementsByTemplate(UUID templateId, LocalDateTime now) {
         try (Connection conn = getConnection()) {
             Long count = runner.query(conn,
@@ -2730,7 +2767,6 @@ public abstract class Base implements Database {
         }
     }
 
-    @Override
     public boolean cancelTemplateAnnouncement(UUID announcementId, LocalDateTime cancelledAt) {
         try (Connection conn = getConnection()) {
             int updated = runner.execute(conn,
@@ -2745,8 +2781,7 @@ public abstract class Base implements Database {
         }
     }
 
-    @Override
-    public boolean tryDeliverAnnouncementMail(MailUser user, TemplateAnnouncementImpl announcement, MailImpl mail) {
+    public boolean tryDeliverAnnouncementMail(MailUser user, StoredTemplateAnnouncement announcement, StoredMail mail) {
         String userIdStr = user.id().toString();
         String annIdStr = announcement.id().toString();
         try {
@@ -2773,7 +2808,6 @@ public abstract class Base implements Database {
         }
     }
 
-    @Override
     public Set<UUID> getDeliveredAnnouncementIds(UUID userId, Collection<UUID> announcementIds) {
         if (announcementIds.isEmpty()) {
             return Set.of();
@@ -2808,7 +2842,7 @@ public abstract class Base implements Database {
         }
     }
 
-    private List<TemplateAnnouncementImpl> loadAnnouncements(
+    private List<StoredTemplateAnnouncement> loadAnnouncements(
             Connection conn,
             String sql,
             Object... params) throws SQLException {
@@ -2846,16 +2880,16 @@ public abstract class Base implements Database {
             annIds.add(row.id());
         }
         Map<UUID, MailUser> usersById = loadUsersByIds(conn, senderIds);
-        Map<UUID, List<IAttachment<?, ?>>> attachmentsBatch = loadAttachmentsBatch(
+        Map<UUID, List<StoredAttachment>> attachmentsBatch = loadAttachmentsBatch(
                 conn, "mailbox_announcement_attachments", "announcement_id", annIds, false);
         Map<UUID, MailMetadata> metadataBatch = loadMetadataBatch(
                 conn, "mailbox_announcement_metadata", "announcement_id", annIds);
         Map<UUID, Long> deliveredCounts = loadAnnouncementDeliveredCounts(conn, annIds);
 
-        List<TemplateAnnouncementImpl> result = new ArrayList<>(rawRows.size());
+        List<StoredTemplateAnnouncement> result = new ArrayList<>(rawRows.size());
         for (RawAnnouncementRow row : rawRows) {
             MailUser sender = usersById.getOrDefault(row.senderId(), SystemMailUser.SYSTEM_USER);
-            result.add(new TemplateAnnouncementImpl(
+            result.add(new StoredTemplateAnnouncement(
                     row.id(),
                     row.templateId(),
                     row.title(),
@@ -3008,5 +3042,476 @@ public abstract class Base implements Database {
             return null;
         }
         return Key.key(rawKey);
+    }
+
+    private final class JdbcUserStore implements UserStore {
+        @Override
+        public CompletableFuture<Boolean> createUser(MailUser user) {
+            return supplyAsync(() -> JdbcDataStore.this.createUser(user));
+        }
+
+        @Override
+        public <U extends MailUser> CompletableFuture<U> getOrCreateUser(U user) {
+            return supplyAsync(() -> JdbcDataStore.this.getOrCreateUser(user));
+        }
+
+        @Override
+        public CompletableFuture<Optional<MailUser>> getUser(@Nullable UUID uuid) {
+            return supplyAsync(() -> Optional.ofNullable(JdbcDataStore.this.getUser(uuid)));
+        }
+
+        @Override
+        public CompletableFuture<Optional<MailUser>> getUserByAddress(Key address) {
+            return supplyAsync(() -> Optional.ofNullable(JdbcDataStore.this.getUserByAddress(address)));
+        }
+
+        @Override
+        public CompletableFuture<Boolean> isUserExists(UUID uuid) {
+            return supplyAsync(() -> JdbcDataStore.this.isUserExists(uuid));
+        }
+
+        @Override
+        public CompletableFuture<List<MailUser>> getAllUsers() {
+            return supplyAsync(JdbcDataStore.this::getAllUsers);
+        }
+
+        @Override
+        public CompletableFuture<Map<UUID, MailUser>> getUsersByIds(Collection<UUID> ids) {
+            return supplyAsync(() -> JdbcDataStore.this.getUsersByIds(ids));
+        }
+
+        @Override
+        public CompletableFuture<List<Key>> getAllUserAddresses() {
+            return supplyAsync(JdbcDataStore.this::getAllUserAddresses);
+        }
+    }
+
+    private final class JdbcMailStore implements MailStore {
+        @Override
+        public CompletableFuture<List<StoredMail>> getMails(MailUser user, TriState read, int limit, int offset) {
+            return supplyAsync(() -> JdbcDataStore.this.getMailsSync(user, read, limit, offset));
+        }
+
+        @Override
+        public CompletableFuture<List<StoredMail>> queryMails(MailUser owner, MailQuery query) {
+            return supplyAsync(() -> JdbcDataStore.this.queryMails(owner, query));
+        }
+
+        @Override
+        public CompletableFuture<Long> countMails(MailUser owner, MailQuery query) {
+            return supplyAsync(() -> JdbcDataStore.this.countMails(owner, query));
+        }
+
+        @Override
+        public CompletableFuture<Integer> countMails(MailUser user, TriState read) {
+            return supplyAsync(() -> JdbcDataStore.this.countMails(user, read));
+        }
+
+        @Override
+        public CompletableFuture<Optional<StoredMail>> getMail(UUID id) {
+            return supplyAsync(() -> JdbcDataStore.this.getMail(id));
+        }
+
+        @Override
+        public CompletableFuture<List<StoredMail>> getMailsByIds(Collection<UUID> ids) {
+            return supplyAsync(() -> JdbcDataStore.this.getMailsByIds(ids));
+        }
+
+        @Override
+        public CompletableFuture<Void> createMail(StoredMail mail) {
+            return runAsync(() -> JdbcDataStore.this.createMail(mail));
+        }
+
+        @Override
+        public CompletableFuture<Void> updateMail(StoredMail mail) {
+            return runAsync(() -> JdbcDataStore.this.updateMail(mail));
+        }
+
+        @Override
+        public CompletableFuture<Void> updateMailContent(UUID mailId, String subject, String content) {
+            return runAsync(() -> JdbcDataStore.this.updateMailContent(mailId, subject, content));
+        }
+
+        @Override
+        public CompletableFuture<Integer> markMailsRead(Collection<UUID> ids, boolean read) {
+            return supplyAsync(() -> JdbcDataStore.this.markMailsRead(ids, read));
+        }
+
+        @Override
+        public CompletableFuture<Void> deleteMail(UUID mailId) {
+            return runAsync(() -> JdbcDataStore.this.deleteMail(mailId));
+        }
+
+        @Override
+        public CompletableFuture<Integer> deleteMails(Collection<UUID> ids) {
+            return supplyAsync(() -> JdbcDataStore.this.deleteMails(ids));
+        }
+
+        @Override
+        public CompletableFuture<Boolean> transitionCodStatus(
+                UUID mailId,
+                CodStatus expectedStatus,
+                CodStatus newStatus,
+                @Nullable LocalDateTime paidAt,
+                @Nullable LocalDateTime requireNotExpiredAt) {
+            return supplyAsync(() -> JdbcDataStore.this.transitionCodStatus(
+                    mailId, expectedStatus, newStatus, paidAt, requireNotExpiredAt));
+        }
+
+        @Override
+        public CompletableFuture<List<StoredMail>> getExpiredPendingCodMails(LocalDateTime now) {
+            return supplyAsync(() -> JdbcDataStore.this.getExpiredPendingCodMails(now));
+        }
+
+        @Override
+        public CompletableFuture<Map<UUID, MailMetadata>> getMailMetadataBatch(Collection<UUID> mailIds) {
+            return supplyAsync(() -> JdbcDataStore.this.getMailMetadataBatch(mailIds));
+        }
+
+        @Override
+        public CompletableFuture<Void> setMailMetadata(UUID mailId, Key key, String value) {
+            return runAsync(() -> JdbcDataStore.this.setMailMetadata(mailId, key, value));
+        }
+
+        @Override
+        public CompletableFuture<Boolean> removeMailMetadata(UUID mailId, Key key) {
+            return supplyAsync(() -> JdbcDataStore.this.removeMailMetadata(mailId, key));
+        }
+
+        @Override
+        public CompletableFuture<Void> replaceMailMetadata(UUID mailId, MailMetadata metadata) {
+            return runAsync(() -> JdbcDataStore.this.replaceMailMetadata(mailId, metadata));
+        }
+
+        @Override
+        public CompletableFuture<List<StoredMail>> queryMailsByMetadata(
+                List<MetadataFilter> filters, MailSort sort, int page, int pageSize) {
+            return supplyAsync(() -> JdbcDataStore.this.queryMailsByMetadata(filters, sort, page, pageSize));
+        }
+
+        @Override
+        public CompletableFuture<Long> countMailsByMetadata(List<MetadataFilter> filters) {
+            return supplyAsync(() -> JdbcDataStore.this.countMailsByMetadata(filters));
+        }
+
+        @Override
+        public CompletableFuture<LoginNotificationSummary> getLoginNotificationSummary(MailUser user) {
+            return supplyAsync(() -> JdbcDataStore.this.getLoginNotificationSummary(user));
+        }
+
+        @Override
+        public CompletableFuture<PlayerMailStats> getPlayerMailStats(UUID userId) {
+            return supplyAsync(() -> JdbcDataStore.this.getPlayerMailStats(userId));
+        }
+    }
+
+    private final class JdbcAttachmentStore implements AttachmentStore {
+        @Override
+        public CompletableFuture<Void> createMailAttachment(UUID mailId, StoredAttachment attachment) {
+            return runAsync(() -> JdbcDataStore.this.createMailAttachment(mailId, attachment));
+        }
+
+        @Override
+        public CompletableFuture<Void> deleteMailAttachment(UUID mailId, UUID attachmentId) {
+            return runAsync(() -> JdbcDataStore.this.deleteMailAttachment(mailId, attachmentId));
+        }
+
+        @Override
+        public CompletableFuture<Boolean> deleteMailAttachmentById(UUID mailId, UUID attachmentId) {
+            return supplyAsync(() -> JdbcDataStore.this.deleteMailAttachmentById(mailId, attachmentId));
+        }
+
+        @Override
+        public CompletableFuture<Void> deleteAllMailAttachments(UUID mailId) {
+            return runAsync(() -> JdbcDataStore.this.deleteAllMailAttachments(mailId));
+        }
+
+        @Override
+        public CompletableFuture<Void> updateMailAttachment(UUID mailId, StoredAttachment attachment) {
+            return runAsync(() -> JdbcDataStore.this.updateMailAttachment(mailId, attachment));
+        }
+
+        @Override
+        public CompletableFuture<Void> setMailAttachmentOpened(UUID attachmentId, boolean opened) {
+            return runAsync(() -> JdbcDataStore.this.setMailAttachmentOpened(attachmentId, opened));
+        }
+
+        @Override
+        public CompletableFuture<List<StoredAttachment>> getMailAttachments(UUID mailId) {
+            return supplyAsync(() -> JdbcDataStore.this.getMailAttachments(mailId));
+        }
+
+        @Override
+        public CompletableFuture<Map<UUID, List<StoredAttachment>>> getMailAttachmentsBatch(Collection<UUID> mailIds) {
+            return supplyAsync(() -> JdbcDataStore.this.getMailAttachmentsBatch(mailIds));
+        }
+
+        @Override
+        public CompletableFuture<Optional<StoredAttachment>> getMailAttachment(UUID id) {
+            return supplyAsync(() -> JdbcDataStore.this.getMailAttachment(id));
+        }
+
+        @Override
+        public CompletableFuture<Void> resetMailAttachmentsReceiveTime(UUID mailId, LocalDateTime receiveTime) {
+            return runAsync(() -> JdbcDataStore.this.resetMailAttachmentsReceiveTime(mailId, receiveTime));
+        }
+
+        @Override
+        public CompletableFuture<Boolean> resetMailAttachment(
+                UUID mailId,
+                UUID attachmentId,
+                boolean received,
+                LocalDateTime receiveTime,
+                @Nullable Duration expireDuration) {
+            return supplyAsync(() -> JdbcDataStore.this.resetMailAttachment(
+                    mailId, attachmentId, received, receiveTime, expireDuration));
+        }
+
+        @Override
+        public CompletableFuture<Integer> resetAllMailAttachments(UUID mailId, LocalDateTime receiveTime) {
+            return supplyAsync(() -> JdbcDataStore.this.resetAllMailAttachments(mailId, receiveTime));
+        }
+
+        @Override
+        public CompletableFuture<Void> createTemplateAttachment(UUID templateId, StoredAttachment attachment) {
+            return runAsync(() -> JdbcDataStore.this.createTemplateAttachment(templateId, attachment));
+        }
+
+        @Override
+        public CompletableFuture<Void> deleteTemplateAttachment(UUID templateId, UUID attachmentId) {
+            return runAsync(() -> JdbcDataStore.this.deleteTemplateAttachment(templateId, attachmentId));
+        }
+
+        @Override
+        public CompletableFuture<Void> deleteAllTemplateAttachments(UUID templateId) {
+            return runAsync(() -> JdbcDataStore.this.deleteAllTemplateAttachments(templateId));
+        }
+
+        @Override
+        public CompletableFuture<Void> updateTemplateAttachment(UUID templateId, StoredAttachment attachment) {
+            return runAsync(() -> JdbcDataStore.this.updateTemplateAttachment(templateId, attachment));
+        }
+
+        @Override
+        public CompletableFuture<List<StoredAttachment>> getTemplateAttachments(UUID templateId) {
+            return supplyAsync(() -> JdbcDataStore.this.getTemplateAttachments(templateId));
+        }
+
+        @Override
+        public CompletableFuture<Optional<StoredAttachment>> getTemplateAttachment(UUID id) {
+            return supplyAsync(() -> JdbcDataStore.this.getTemplateAttachment(id));
+        }
+    }
+
+    private final class JdbcNotificationStore implements NotificationStore {
+        @Override
+        public CompletableFuture<Void> deleteAllUserNotifications(MailUser user) {
+            return runAsync(() -> JdbcDataStore.this.deleteAllUserNotification(user));
+        }
+
+        @Override
+        public CompletableFuture<List<StoredMail>> getAllUserNotifications(MailUser user) {
+            return supplyAsync(() -> JdbcDataStore.this.getAllUserNotification(user));
+        }
+
+        @Override
+        public CompletableFuture<Map<UUID, Integer>> consumeUnreadNotificationCounts(Collection<UUID> userIds) {
+            return supplyAsync(() -> JdbcDataStore.this.consumeUnreadNotificationCounts(userIds));
+        }
+
+        @Override
+        public CompletableFuture<Map<String, Boolean>> getUserNotificationPreferences(UUID userId) {
+            return supplyAsync(() -> JdbcDataStore.this.getUserNotificationPreferences(userId));
+        }
+
+        @Override
+        public CompletableFuture<Void> setUserNotificationPreference(UUID userId, String channelId, boolean enabled) {
+            return runAsync(() -> JdbcDataStore.this.setUserNotificationPreference(userId, channelId, enabled));
+        }
+
+        @Override
+        public CompletableFuture<Boolean> clearUserNotificationPreference(UUID userId, String channelId) {
+            return supplyAsync(() -> JdbcDataStore.this.clearUserNotificationPreference(userId, channelId));
+        }
+    }
+
+    private final class JdbcTemplateStore implements TemplateStore {
+        @Override
+        public CompletableFuture<Void> createTemplate(StoredMailTemplate template) {
+            return runAsync(() -> JdbcDataStore.this.createMailTemplate(template));
+        }
+
+        @Override
+        public CompletableFuture<Void> updateTemplate(StoredMailTemplate template) {
+            return runAsync(() -> JdbcDataStore.this.updateMailTemplate(template));
+        }
+
+        @Override
+        public CompletableFuture<Optional<StoredMailTemplate>> getTemplate(UUID id) {
+            return supplyAsync(() -> JdbcDataStore.this.getMailTemplate(id));
+        }
+
+        @Override
+        public CompletableFuture<List<StoredMailTemplate>> getTemplates(int page, int pageSize) {
+            return supplyAsync(() -> JdbcDataStore.this.getMailTemplates(page, pageSize));
+        }
+
+        @Override
+        public CompletableFuture<Integer> countTemplates() {
+            return supplyAsync(JdbcDataStore.this::countMailTemplates);
+        }
+
+        @Override
+        public CompletableFuture<List<StoredMailTemplate>> getTemplatesBySender(
+                MailUser sender, int page, int pageSize) {
+            return supplyAsync(() -> JdbcDataStore.this.getMailTemplatesBySender(sender, page, pageSize));
+        }
+
+        @Override
+        public CompletableFuture<Integer> countTemplatesBySender(MailUser sender) {
+            return supplyAsync(() -> JdbcDataStore.this.countMailTemplatesBySender(sender));
+        }
+
+        @Override
+        public CompletableFuture<List<StoredMailTemplate>> getAllTemplates() {
+            return supplyAsync(JdbcDataStore.this::getAllMailTemplates);
+        }
+
+        @Override
+        public CompletableFuture<Void> deleteTemplate(UUID templateId) {
+            return runAsync(() -> JdbcDataStore.this.deleteMailTemplate(templateId));
+        }
+
+        @Override
+        public CompletableFuture<MailMetadata> getTemplateMetadata(UUID templateId) {
+            return supplyAsync(() -> JdbcDataStore.this.getTemplateMetadata(templateId));
+        }
+
+        @Override
+        public CompletableFuture<List<String>> getAllTemplateSubjects() {
+            return supplyAsync(JdbcDataStore.this::getAllTemplateSubjects);
+        }
+
+        @Override
+        public CompletableFuture<Optional<StoredMailTemplate>> getTemplateBySubject(
+                String subject, boolean ignoreCase) {
+            return supplyAsync(() -> JdbcDataStore.this.getMailTemplateBySubject(subject, ignoreCase));
+        }
+
+        @Override
+        public CompletableFuture<Boolean> existsTemplateBySubject(String subject) {
+            return supplyAsync(() -> JdbcDataStore.this.existsMailTemplateBySubject(subject));
+        }
+
+        @Override
+        public CompletableFuture<List<StoredMailTemplate>> getActiveAutoSendTemplates(LocalDateTime now) {
+            return supplyAsync(() -> JdbcDataStore.this.getActiveAutoSendTemplates(now));
+        }
+
+        @Override
+        public CompletableFuture<Void> createUserTemplate(MailUser user, UUID templateId, int interval) {
+            return runAsync(() -> JdbcDataStore.this.createUserTemplate(user, templateId, interval));
+        }
+
+        @Override
+        public CompletableFuture<Void> deleteUserTemplate(MailUser user, UUID templateId, int interval) {
+            return runAsync(() -> JdbcDataStore.this.deleteUserTemplate(user, templateId, interval));
+        }
+
+        @Override
+        public CompletableFuture<Boolean> hasUserTemplate(MailUser user, UUID templateId, int interval) {
+            return supplyAsync(() -> JdbcDataStore.this.hasUserTemplate(user, templateId, interval));
+        }
+
+        @Override
+        public CompletableFuture<Optional<LocalDateTime>> getUserTemplateTime(
+                MailUser user, UUID templateId, int interval) {
+            return supplyAsync(() -> JdbcDataStore.this.getUserTemplateTime(user, templateId, interval));
+        }
+
+        @Override
+        public CompletableFuture<List<UserTemplateEntry>> getUserTemplates(MailUser user, int page) {
+            return supplyAsync(() -> JdbcDataStore.this.getUserTemplates(user, page));
+        }
+
+        @Override
+        public CompletableFuture<List<MailUser>> getUserTemplatesByTemplate(
+                UUID templateId, int interval, int page) {
+            return supplyAsync(() -> JdbcDataStore.this.getUserTemplatesByTemplate(templateId, interval, page));
+        }
+
+        @Override
+        public CompletableFuture<Map<UserTemplateKey, LocalDateTime>> getUserTemplateTimesBatch(
+                Collection<UUID> userIds, Collection<UUID> templateIds) {
+            return supplyAsync(() -> JdbcDataStore.this.getUserTemplateTimesBatch(userIds, templateIds));
+        }
+
+        @Override
+        public CompletableFuture<Boolean> tryDeliverAutoSendMail(
+                MailUser user, UUID templateId, int interval, @Nullable Duration expectedInterval, StoredMail mail) {
+            return supplyAsync(() -> JdbcDataStore.this.tryDeliverAutoSendMail(
+                    user, templateId, interval, expectedInterval, mail));
+        }
+    }
+
+    private final class JdbcAnnouncementStore implements AnnouncementStore {
+        @Override
+        public CompletableFuture<Void> createAnnouncement(StoredTemplateAnnouncement announcement) {
+            return runAsync(() -> JdbcDataStore.this.createTemplateAnnouncement(announcement));
+        }
+
+        @Override
+        public CompletableFuture<Optional<StoredTemplateAnnouncement>> getAnnouncement(UUID announcementId) {
+            return supplyAsync(() -> JdbcDataStore.this.getTemplateAnnouncement(announcementId));
+        }
+
+        @Override
+        public CompletableFuture<List<StoredTemplateAnnouncement>> getAnnouncements(int page, int pageSize) {
+            return supplyAsync(() -> JdbcDataStore.this.getTemplateAnnouncements(page, pageSize));
+        }
+
+        @Override
+        public CompletableFuture<Long> countAnnouncements() {
+            return supplyAsync(JdbcDataStore.this::countTemplateAnnouncements);
+        }
+
+        @Override
+        public CompletableFuture<List<StoredTemplateAnnouncement>> getAnnouncementsByTemplate(
+                UUID templateId, int page, int pageSize) {
+            return supplyAsync(() -> JdbcDataStore.this.getTemplateAnnouncementsByTemplate(
+                    templateId, page, pageSize));
+        }
+
+        @Override
+        public CompletableFuture<Long> countAnnouncementsByTemplate(UUID templateId) {
+            return supplyAsync(() -> JdbcDataStore.this.countTemplateAnnouncementsByTemplate(templateId));
+        }
+
+        @Override
+        public CompletableFuture<List<StoredTemplateAnnouncement>> getActiveAnnouncements(LocalDateTime now) {
+            return supplyAsync(() -> JdbcDataStore.this.getActiveTemplateAnnouncements(now));
+        }
+
+        @Override
+        public CompletableFuture<Long> countActiveAnnouncementsByTemplate(UUID templateId, LocalDateTime now) {
+            return supplyAsync(() -> JdbcDataStore.this.countActiveTemplateAnnouncementsByTemplate(templateId, now));
+        }
+
+        @Override
+        public CompletableFuture<Boolean> cancelAnnouncement(UUID announcementId, LocalDateTime cancelledAt) {
+            return supplyAsync(() -> JdbcDataStore.this.cancelTemplateAnnouncement(announcementId, cancelledAt));
+        }
+
+        @Override
+        public CompletableFuture<Boolean> tryDeliverAnnouncementMail(
+                MailUser user, StoredTemplateAnnouncement announcement, StoredMail mail) {
+            return supplyAsync(() -> JdbcDataStore.this.tryDeliverAnnouncementMail(user, announcement, mail));
+        }
+
+        @Override
+        public CompletableFuture<Set<UUID>> getDeliveredAnnouncementIds(
+                UUID userId, Collection<UUID> announcementIds) {
+            return supplyAsync(() -> JdbcDataStore.this.getDeliveredAnnouncementIds(userId, announcementIds));
+        }
     }
 }

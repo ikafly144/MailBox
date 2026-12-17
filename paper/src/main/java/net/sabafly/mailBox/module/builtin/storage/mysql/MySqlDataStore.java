@@ -1,21 +1,39 @@
-package net.sabafly.mailBox.database.impl;
+package net.sabafly.mailBox.module.builtin.storage.mysql;
 
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
-import net.sabafly.mailBox.MailBox;
-import net.sabafly.mailBox.configuration.Config;
-import net.sabafly.mailBox.database.Database;
+import net.sabafly.mailBox.module.builtin.storage.jdbc.JdbcDataStore;
+import net.sabafly.mailBox.module.builtin.storage.jdbc.JdbcPoolConfig;
 import net.sabafly.mailbox.api.exception.MailException;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.util.Objects;
+import java.util.concurrent.Executor;
+import java.util.function.Supplier;
 
+/**
+ * MySQL-backed {@link net.sabafly.mailbox.api.storage.DataStore} implementation.
+ */
 @NullMarked
-public class MySQL extends Base implements Database {
+public class MySqlDataStore extends JdbcDataStore {
 
+    public static final String PROVIDER_ID = "mysql";
+
+    private final Supplier<MySqlDataStoreConfig> configSupplier;
     private volatile @Nullable HikariDataSource dataSource;
+
+    public MySqlDataStore(Supplier<MySqlDataStoreConfig> configSupplier, Executor ioExecutor) {
+        super(ioExecutor);
+        this.configSupplier = Objects.requireNonNull(configSupplier, "configSupplier");
+    }
+
+    @Override
+    public String id() {
+        return PROVIDER_ID;
+    }
 
     @Override
     public Connection getConnection() {
@@ -31,14 +49,12 @@ public class MySQL extends Base implements Database {
     }
 
     @Override
-    public void setup() {
-        Config.DatabaseConfig dbConfig = MailBox.config().database;
-        Config.DatabaseConfig.PoolConfig pool = dbConfig.pool != null
-                ? dbConfig.pool
-                : new Config.DatabaseConfig.PoolConfig();
+    protected void setupSync() {
+        MySqlDataStoreConfig dbConfig = configSupplier.get();
+        JdbcPoolConfig pool = dbConfig.pool != null ? dbConfig.pool : new JdbcPoolConfig();
 
         HikariConfig config = new HikariConfig();
-        config.setPoolName("MailBox-Pool");
+        config.setPoolName("MailBox-MySQL-Pool");
         applyPoolConfig(config, pool);
 
         config.setDriverClassName("com.mysql.cj.jdbc.Driver");
@@ -60,12 +76,11 @@ public class MySQL extends Base implements Database {
         config.addDataSourceProperty("maintainTimeStats", "false");
 
         this.dataSource = new HikariDataSource(config);
-
-        super.setup();
+        super.setupSync();
     }
 
     @Override
-    public void close() {
+    protected void closeSync() {
         HikariDataSource ds = this.dataSource;
         this.dataSource = null;
         if (ds != null) {
