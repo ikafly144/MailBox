@@ -215,7 +215,7 @@ public class MailDetailDialogScreen extends DialogScreen {
 
         List<ActionButton> actions = new ArrayList<>();
         if (isOwnerView()) {
-            addOwnerActions(actions, mail, msg);
+            addOwnerActions(actions, mail, msg, clicks);
         } else {
             addOthersInspectionAndAdminActions(actions, mail, msg);
         }
@@ -324,29 +324,34 @@ public class MailDetailDialogScreen extends DialogScreen {
                         }))));
     }
 
-    private void addOwnerActions(List<ActionButton> actions, Mail mail, Messages msg) {
+    private void addOwnerActions(List<ActionButton> actions, Mail mail, Messages msg, DialogClickScope clicks) {
         if (mail.hasClaimableAttachments()) {
             actions.add(DialogBuilderHelper.button(
                     miniMessage().deserialize(msg.claimAllButton),
                     BUTTON_WIDTH,
-                    (_, _) -> mailService.claimAllAttachments(viewer, List.of(mail.id()))
-                            .whenComplete((result, err) -> ThreadUtils.runSync(viewer, () -> {
-                                if (err != null) {
-                                    this.statusBanner = Component.text(UiManager.describeError(err),
-                                            NamedTextColor.RED);
-                                } else {
-                                    this.statusBanner = miniMessage().deserialize(
-                                            msg.inboxBulkClaimResult,
-                                            Placeholder.parsed("claimed",
-                                                    String.valueOf(result.attachmentsClaimed())),
-                                            Placeholder.parsed("mails", String.valueOf(result.mailsAffected())),
-                                            Placeholder.parsed("skipped",
-                                                    String.valueOf(result.attachmentsSkipped())));
-                                }
-                                if (navigator.current().orElse(null) == this) {
-                                    refresh();
-                                }
-                            }))));
+                    (_, _) -> {
+                        if (!clicks.tryConsume()) {
+                            return;
+                        }
+                        mailService.claimAllAttachments(viewer, List.of(mail.id()))
+                                .whenComplete((result, err) -> ThreadUtils.runSync(viewer, () -> {
+                                    if (err != null) {
+                                        this.statusBanner = Component.text(UiManager.describeError(err),
+                                                NamedTextColor.RED);
+                                    } else {
+                                        this.statusBanner = miniMessage().deserialize(
+                                                msg.inboxBulkClaimResult,
+                                                Placeholder.parsed("claimed",
+                                                        String.valueOf(result.attachmentsClaimed())),
+                                                Placeholder.parsed("mails", String.valueOf(result.mailsAffected())),
+                                                Placeholder.parsed("skipped",
+                                                        String.valueOf(result.attachmentsSkipped())));
+                                    }
+                                    if (navigator.current().orElse(null) == this) {
+                                        refresh();
+                                    }
+                                }));
+                    }));
         }
 
         actions.add(DialogBuilderHelper.button(

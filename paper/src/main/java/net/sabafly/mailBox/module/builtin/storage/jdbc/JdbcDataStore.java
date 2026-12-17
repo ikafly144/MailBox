@@ -1819,6 +1819,18 @@ public abstract class JdbcDataStore implements DataStore {
         }
     }
 
+    public boolean tryClaimMailAttachment(UUID attachmentId) {
+        try (Connection conn = getConnection()) {
+            int updated = runner.execute(conn,
+                    "UPDATE mailbox_mail_attachments SET received = TRUE WHERE id = ? AND received = FALSE",
+                    attachmentId.toString());
+            return updated == 1;
+        } catch (SQLException e) {
+            LOGGER.error("Failed to atomically claim mail attachment: {}", attachmentId, e);
+            throw MailException.databaseError("Failed to claim mail attachment", e);
+        }
+    }
+
     public List<StoredAttachment> getMailAttachments(UUID mailId) {
         try (Connection conn = getConnection()) {
             return runner.query(conn, "SELECT * FROM mailbox_mail_attachments WHERE mail_id = ?", rs -> {
@@ -3480,6 +3492,11 @@ public abstract class JdbcDataStore implements DataStore {
         @Override
         public CompletableFuture<Void> setMailAttachmentOpened(UUID attachmentId, boolean opened) {
             return runAsync(() -> JdbcDataStore.this.setMailAttachmentOpened(attachmentId, opened));
+        }
+
+        @Override
+        public CompletableFuture<Boolean> tryClaimMailAttachment(UUID attachmentId) {
+            return supplyAsync(() -> JdbcDataStore.this.tryClaimMailAttachment(attachmentId));
         }
 
         @Override

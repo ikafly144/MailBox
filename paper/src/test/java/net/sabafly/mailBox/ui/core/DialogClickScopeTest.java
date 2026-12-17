@@ -111,4 +111,36 @@ class DialogClickScopeTest {
         captured.getFirst().run();
         assertEquals(1, inactiveClicks.get());
     }
+
+    @Test
+    void tryConsumeSharesStateWithRegisteredInlineActions() {
+        List<Runnable> captured = new ArrayList<>();
+        DialogClickScope scope = new DialogClickScope(runnable -> {
+            captured.add(runnable);
+            return ClickEvent.copyToClipboard("claim");
+        });
+
+        AtomicInteger inlineCalls = new AtomicInteger();
+        scope.actionBadge(Component.text("Claim"), NamedTextColor.GREEN, null, inlineCalls::incrementAndGet);
+
+        // Consuming via tryConsume() (e.g. Claim All button) blocks inline badge click
+        assertTrue(scope.tryConsume());
+        assertFalse(scope.tryConsume());
+        captured.getFirst().run();
+        assertEquals(0, inlineCalls.get());
+        assertTrue(scope.isInvalidated());
+
+        // Clicking inline badge first blocks subsequent tryConsume()
+        List<Runnable> captured2 = new ArrayList<>();
+        DialogClickScope scope2 = new DialogClickScope(runnable -> {
+            captured2.add(runnable);
+            return ClickEvent.copyToClipboard("claim2");
+        });
+        AtomicInteger inlineCalls2 = new AtomicInteger();
+        scope2.actionBadge(Component.text("Claim"), NamedTextColor.GREEN, null, inlineCalls2::incrementAndGet);
+
+        captured2.getFirst().run();
+        assertEquals(1, inlineCalls2.get());
+        assertFalse(scope2.tryConsume());
+    }
 }
