@@ -158,7 +158,7 @@ public class ScheduleManager {
             }
         }
 
-        boolean pollNotifications = !supportsPush;
+        boolean pollNotifications = pushSubscription == null;
         boolean runAutoSend = runLocalScheduling && dataStore.templates().isPresent();
 
         if (pollNotifications || runAutoSend) {

@@ -319,7 +319,8 @@ class ScheduleManagerTest {
         when(failingStore.notifications()).thenReturn(failingNotifStore);
         when(failingNotifStore.subscribeNotifications(any())).thenThrow(new RuntimeException("broker offline"));
 
-        ScheduleManager manager = new ScheduleManager(
+        RecordingScheduler failingScheduler = new RecordingScheduler();
+        ScheduleManager failingManager = new ScheduleManager(
                 mock(MailBox.class),
                 failingStore,
                 StorageMapper.DEFAULT,
@@ -328,16 +329,46 @@ class ScheduleManagerTest {
                 _ -> {
                     throw new RuntimeException("cache error");
                 },
-                new RecordingScheduler(),
+                failingScheduler,
                 id -> onlineId.equals(id) ? onlinePlayer : null);
 
-        assertDoesNotThrow(manager::start);
-        assertFalse(manager.isPushSubscriptionActive());
+        assertDoesNotThrow(failingManager::start);
+        assertFalse(failingManager.isPushSubscriptionActive());
+        assertTrue(failingManager.isPeriodicTickActive());
+        assertFalse(failingManager.isCodSchedulingActive());
+        assertEquals(1, failingScheduler.entries.size());
+        assertEquals(1L, failingScheduler.entries.get(0).period());
 
         // Even if both statsInvalidator and notificationService throw, handlePushNotification does not throw
-        assertDoesNotThrow(() -> manager.handlePushNotification(NotificationEvent.newMail(onlineId, 1)));
+        assertDoesNotThrow(() -> failingManager.handlePushNotification(NotificationEvent.newMail(onlineId, 1)));
         verify(notificationService).notifyNewMail(onlinePlayer, 1);
 
-        manager.stop();
+        failingManager.stop();
+
+        // Inactive (NOOP) subscription also falls back to polling
+        DataStore noopStore = mock(DataStore.class);
+        NotificationStore noopNotifStore = mock(NotificationStore.class);
+        when(noopStore.id()).thenReturn("noop-push");
+        when(noopStore.capabilities()).thenReturn(DataStoreCapabilities.fullProxy());
+        when(noopStore.notifications()).thenReturn(noopNotifStore);
+        when(noopNotifStore.subscribeNotifications(any())).thenReturn(NotificationSubscription.noop());
+
+        RecordingScheduler noopScheduler = new RecordingScheduler();
+        ScheduleManager noopManager = new ScheduleManager(
+                mock(MailBox.class),
+                noopStore,
+                StorageMapper.DEFAULT,
+                mock(MailServiceImpl.class),
+                mock(NotificationService.class),
+                _ -> {},
+                noopScheduler,
+                _ -> null);
+
+        noopManager.start();
+        assertFalse(noopManager.isPushSubscriptionActive());
+        assertTrue(noopManager.isPeriodicTickActive());
+        assertFalse(noopManager.isCodSchedulingActive());
+        assertEquals(1, noopScheduler.entries.size());
+        noopManager.stop();
     }
 }

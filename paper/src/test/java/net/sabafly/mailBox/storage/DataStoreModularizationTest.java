@@ -242,7 +242,9 @@ class DataStoreModularizationTest {
         when(proxyStore.id()).thenReturn("proxy-store");
         when(proxyStore.capabilities()).thenReturn(DataStoreCapabilities.fullProxy());
         when(proxyStore.notifications()).thenReturn(notificationStore);
-        when(notificationStore.subscribeNotifications(any())).thenReturn(NotificationSubscription.noop());
+        NotificationSubscription activeSub = mock(NotificationSubscription.class);
+        when(activeSub.isActive()).thenReturn(true);
+        when(notificationStore.subscribeNotifications(any())).thenReturn(activeSub);
         MailServiceImpl mailService = mock(MailServiceImpl.class);
         NotificationService notificationService = mock(NotificationService.class);
 
