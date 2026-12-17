@@ -19,15 +19,20 @@ import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.bukkit.permissions.Permissible;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
 
 import static net.sabafly.mailBox.MailBox.dataStore;
 import static net.sabafly.mailBox.storage.StorageFutures.await;
 
 public class MailUserArgumentType implements CustomArgumentType<MailUser, Key> {
+
+    static final int SUGGESTION_LIMIT = 100;
 
     private static final DynamicCommandExceptionType NO_SUCH_USER_EXCEPTION = new DynamicCommandExceptionType(
             input -> () -> "No such user: " + input);
@@ -76,8 +81,9 @@ public class MailUserArgumentType implements CustomArgumentType<MailUser, Key> {
     public <S> @NonNull CompletableFuture<Suggestions> listSuggestions(@NonNull CommandContext<S> context,
             SuggestionsBuilder builder) {
         final var sender = context.getSource() instanceof CommandSourceStack source ? source.getSender() : null;
+        final String prefix = builder.getRemainingLowerCase();
         return MailBox.executor().supplyAsync(() -> {
-            List<Key> candidates = resolveSuggestionAddresses();
+            List<Key> candidates = resolveSuggestionAddresses(prefix);
             candidates.stream()
                     .filter(key -> !perm || (sender != null && checkPermission(sender, key)))
                     .map(Key::asMinimalString)
@@ -87,21 +93,44 @@ public class MailUserArgumentType implements CustomArgumentType<MailUser, Key> {
     }
 
     static List<Key> resolveSuggestionAddresses() {
+        return resolveSuggestionAddresses("");
+    }
+
+    static List<Key> resolveSuggestionAddresses(@Nullable String prefix) {
         var store = dataStore();
         if (store.capabilities().supportsGlobalUserEnumeration()) {
-            return await(store.users().getAllUserAddresses());
+            return await(store.users().searchUserAddresses(prefix, SUGGESTION_LIMIT));
         }
         if (Bukkit.getServer() == null) {
             return List.of();
         }
+        String normalized = prefix == null ? "" : prefix.trim().toLowerCase(Locale.ROOT);
+        String mcPrefix = Key.MINECRAFT_NAMESPACE + ":";
         List<Key> onlineKeys = new ArrayList<>();
         for (Player player : Bukkit.getOnlinePlayers()) {
             try {
-                onlineKeys.add(PlayerMailUser.keyOf(player));
+                Key key = PlayerMailUser.keyOf(player);
+                if (matchesOnlinePrefix(key, normalized, mcPrefix)) {
+                    onlineKeys.add(key);
+                }
             } catch (IllegalArgumentException ignored) {
             }
         }
-        return onlineKeys;
+        onlineKeys.sort(Comparator.comparing(k -> k.asMinimalString().toLowerCase(Locale.ROOT)));
+        return onlineKeys.size() <= SUGGESTION_LIMIT ? onlineKeys : onlineKeys.subList(0, SUGGESTION_LIMIT);
+    }
+
+    private static boolean matchesOnlinePrefix(Key key, String normalizedPrefix, String mcPrefix) {
+        if (normalizedPrefix.isEmpty()) {
+            return true;
+        }
+        if (normalizedPrefix.startsWith(mcPrefix)) {
+            if (!Key.MINECRAFT_NAMESPACE.equals(key.namespace())) {
+                return false;
+            }
+            return key.value().toLowerCase(Locale.ROOT).startsWith(normalizedPrefix.substring(mcPrefix.length()));
+        }
+        return key.asMinimalString().toLowerCase(Locale.ROOT).startsWith(normalizedPrefix);
     }
 
     public static boolean checkPermission(@NonNull Permissible subject, @NonNull Key key) {
