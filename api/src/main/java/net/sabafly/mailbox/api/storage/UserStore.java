@@ -137,7 +137,9 @@ public interface UserStore {
             return CompletableFuture.failedFuture(new IllegalArgumentException("limit must be >= 1: " + limit));
         }
         String normalized = prefix == null ? "" : prefix.trim().toLowerCase(Locale.ROOT);
-        return getAllUserAddresses().thenApply(addresses -> addresses.stream()
+        return getAllUsers().thenApply(users -> users.stream()
+                .filter(MailUser::isActive)
+                .map(MailUser::key)
                 .filter(key -> matchesAddressPrefix(key, normalized))
                 .sorted(Comparator.comparing(k -> k.asMinimalString().toLowerCase(Locale.ROOT)))
                 .limit(limit)

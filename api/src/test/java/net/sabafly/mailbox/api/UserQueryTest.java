@@ -96,6 +96,9 @@ class UserQueryTest {
         assertEquals(List.of(Key.key("shop", "market")),
                 store.searchUserAddresses("sh", 10).join());
         assertEquals(2, store.searchUserAddresses("", 2).join().size());
+        // Disabled users (alex) must be excluded by default searchUserAddresses even if getAllUserAddresses includes them
+        assertTrue(store.searchUserAddresses("al", 10).join().isEmpty());
+        assertFalse(store.searchUserAddresses("", 10).join().contains(Key.key("minecraft", "alex")));
 
         CompletionException ex = assertThrows(CompletionException.class,
                 () -> store.searchUserAddresses("a", 0).join());

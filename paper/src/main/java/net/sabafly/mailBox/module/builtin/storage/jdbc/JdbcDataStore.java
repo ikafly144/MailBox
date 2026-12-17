@@ -97,7 +97,7 @@ public abstract class JdbcDataStore implements DataStore {
                 address TEXT DEFAULT NULL UNIQUE,
                 status VARCHAR(16) NOT NULL DEFAULT 'ACTIVE',
                 user_type VARCHAR(16) DEFAULT NULL,
-                display_name VARCHAR(255) DEFAULT NULL
+                display_name TEXT DEFAULT NULL
             )
             """;
 
@@ -395,9 +395,13 @@ public abstract class JdbcDataStore implements DataStore {
             addColumnIfMissing(conn, existingColumns, "mailbox_users", "user_data", "LONGBLOB DEFAULT NULL");
             addColumnIfMissing(conn, existingColumns, "mailbox_users", "address", "TEXT DEFAULT NULL UNIQUE");
 
+            Map<String, Set<String>> existingIndexes = new HashMap<>();
+            boolean isMysqlDialect = isMySqlDialect(meta);
+
             addColumnIfMissing(conn, existingColumns, "mailbox_users", "status", "VARCHAR(16) NOT NULL DEFAULT 'ACTIVE'");
             addColumnIfMissing(conn, existingColumns, "mailbox_users", "user_type", "VARCHAR(16) DEFAULT NULL");
-            addColumnIfMissing(conn, existingColumns, "mailbox_users", "display_name", "VARCHAR(255) DEFAULT NULL");
+            addColumnIfMissing(conn, existingColumns, "mailbox_users", "display_name", "TEXT DEFAULT NULL");
+            migrateDisplayNameColumnToText(conn, meta, catalog, schema, actualTableNames, existingIndexes, isMysqlDialect);
             backfillUserSearchColumns(conn);
             addColumnIfMissing(conn, existingColumns, "mailbox_mails", "cod_price", "DOUBLE NOT NULL DEFAULT 0");
             addColumnIfMissing(conn, existingColumns, "mailbox_mails", "cod_status",
@@ -406,11 +410,11 @@ public abstract class JdbcDataStore implements DataStore {
             addColumnIfMissing(conn, existingColumns, "mailbox_mails", "cod_paid_at", "TIMESTAMP DEFAULT NULL");
             addColumnIfMissing(conn, existingColumns, "mailbox_templates", "cod_price", "DOUBLE NOT NULL DEFAULT 0");
 
-            Map<String, Set<String>> existingIndexes = new HashMap<>();
             addIndexIfMissing(conn, meta, catalog, schema, actualTableNames, existingIndexes,
                     "mailbox_users", "idx_mailbox_users_status_type", "status, user_type");
             addIndexIfMissing(conn, meta, catalog, schema, actualTableNames, existingIndexes,
-                    "mailbox_users", "idx_mailbox_users_display_name", "display_name");
+                    "mailbox_users", "idx_mailbox_users_display_name",
+                    isMysqlDialect ? "display_name(255)" : "display_name");
             addIndexIfMissing(conn, meta, catalog, schema, actualTableNames, existingIndexes,
                     "mailbox_mail_metadata", "idx_mailbox_mail_metadata_key", "meta_key");
             addIndexIfMissing(conn, meta, catalog, schema, actualTableNames, existingIndexes,
@@ -838,22 +842,83 @@ public abstract class JdbcDataStore implements DataStore {
                     List<Object[]> rows = new ArrayList<>();
                     while (rs.next()) {
                         String uuidStr = rs.getString("uuid");
-                        MailUser user = readUser(rs);
-                        if (user != null) {
-                            rows.add(new Object[] {
-                                    userTypeOf(user),
-                                    normalizeDisplayName(user.name()),
-                                    uuidStr
-                            });
+                        try {
+                            MailUser user = readUser(rs);
+                            if (user != null) {
+                                rows.add(new Object[] {
+                                        userTypeOf(user),
+                                        normalizeDisplayName(user.name()),
+                                        uuidStr
+                                });
+                            }
+                        } catch (RuntimeException e) {
+                            LOGGER.warn("Skipping corrupted user row {} during search column backfill", uuidStr, e);
                         }
                     }
                     return rows;
                 });
         for (Object[] row : updates) {
             runner.execute(conn,
-                    "UPDATE mailbox_users SET user_type = ?, display_name = ? WHERE uuid = ?",
+                    "UPDATE mailbox_users SET user_type = COALESCE(user_type, ?), display_name = COALESCE(display_name, ?) "
+                            + "WHERE uuid = ? AND (user_type IS NULL OR display_name IS NULL)",
                     row[0], row[1], row[2]);
         }
+    }
+
+    private static boolean isMySqlDialect(DatabaseMetaData meta) throws SQLException {
+        String productName = meta.getDatabaseProductName();
+        if (productName == null) {
+            return false;
+        }
+        String lower = productName.toLowerCase(Locale.ROOT);
+        return lower.contains("mysql") || lower.contains("mariadb");
+    }
+
+    private void migrateDisplayNameColumnToText(
+            Connection conn,
+            DatabaseMetaData meta,
+            @Nullable String catalog,
+            @Nullable String schema,
+            Map<String, String> actualTableNames,
+            Map<String, Set<String>> existingIndexes,
+            boolean isMysqlDialect) throws SQLException {
+        String actualTableName = actualTableNames.getOrDefault("mailbox_users", "mailbox_users");
+        boolean needsWidening = false;
+        try (ResultSet cols = meta.getColumns(catalog, schema, actualTableName, null)) {
+            while (cols.next()) {
+                String colName = cols.getString("COLUMN_NAME");
+                if (colName != null && colName.equalsIgnoreCase("display_name")) {
+                    int colSize = cols.getInt("COLUMN_SIZE");
+                    if (colSize > 0 && colSize < 65535) {
+                        needsWidening = true;
+                    }
+                    break;
+                }
+            }
+        }
+        if (!needsWidening) {
+            return;
+        }
+        if (isMysqlDialect) {
+            Set<String> tableIndexes = existingIndexes.computeIfAbsent("mailbox_users", _ -> new HashSet<>());
+            if (tableIndexes.isEmpty()) {
+                try (ResultSet rs = meta.getIndexInfo(catalog, schema, actualTableName, false, true)) {
+                    while (rs.next()) {
+                        String idx = rs.getString("INDEX_NAME");
+                        if (idx != null) {
+                            tableIndexes.add(idx.toLowerCase(Locale.ROOT));
+                        }
+                    }
+                }
+            }
+            if (tableIndexes.remove("idx_mailbox_users_display_name")) {
+                runner.execute(conn, "DROP INDEX idx_mailbox_users_display_name ON mailbox_users");
+            }
+            runner.execute(conn, "ALTER TABLE mailbox_users MODIFY COLUMN display_name TEXT DEFAULT NULL");
+        } else {
+            runner.execute(conn, "ALTER TABLE mailbox_users ALTER COLUMN display_name TEXT DEFAULT NULL");
+        }
+        runner.execute(conn, "UPDATE mailbox_users SET display_name = NULL WHERE LENGTH(display_name) >= 255");
     }
 
     private static String userTypeOf(MailUser user) {
@@ -867,10 +932,7 @@ public abstract class JdbcDataStore implements DataStore {
     }
 
     private static String normalizeDisplayName(@Nullable String name) {
-        if (name == null) {
-            return "";
-        }
-        return name.length() <= 255 ? name : name.substring(0, 255);
+        return name == null ? "" : name;
     }
 
     public List<MailUser> queryUsers(UserQuery query) {

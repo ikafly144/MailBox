@@ -323,4 +323,75 @@ class UserSearchTest {
             executor.shutdown();
         }
     }
+
+    @Test
+    void backfillIsolatesCorruptedRowsAndPreservesFullLongDisplayNamesAcrossVarcharMigration() throws Exception {
+        String jdbcUrl = "jdbc:h2:mem:user_search_long_" + UUID.randomUUID() + ";mode=MySQL;DB_CLOSE_DELAY=-1";
+        String longPrefix = "A".repeat(260);
+        String tailA = longPrefix + "_alpha_tail";
+        String tailB = longPrefix + "_beta_tail";
+        PluginMailUser longUserA = PluginMailUser.createPlugin(UUID.randomUUID(), tailA, "longa", null, null);
+        PluginMailUser longUserB = PluginMailUser.createPlugin(UUID.randomUUID(), tailB, "longb", null, null);
+        UUID corruptedId = UUID.randomUUID();
+
+        try (Connection conn = DriverManager.getConnection(jdbcUrl);
+                Statement st = conn.createStatement()) {
+            st.execute("""
+                    CREATE TABLE mailbox_users (
+                        uuid VARCHAR(36) PRIMARY KEY,
+                        user_data LONGBLOB DEFAULT NULL,
+                        address TEXT DEFAULT NULL UNIQUE,
+                        status VARCHAR(16) NOT NULL DEFAULT 'ACTIVE',
+                        user_type VARCHAR(16) DEFAULT NULL,
+                        display_name VARCHAR(255) DEFAULT NULL
+                    )
+                    """);
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "INSERT INTO mailbox_users (uuid, user_data, address, status, user_type, display_name) VALUES (?, ?, ?, ?, ?, ?)")) {
+                // Previously truncated at 255 chars under old VARCHAR(255) schema
+                ps.setString(1, longUserA.id().toString());
+                ps.setBytes(2, UserConverter.toJson(longUserA));
+                ps.setString(3, longUserA.key().asMinimalString());
+                ps.setString(4, UserStatus.ACTIVE.name());
+                ps.setString(5, "PLUGIN");
+                ps.setString(6, tailA.substring(0, 255));
+                ps.executeUpdate();
+
+                // Corrupted JSON row with NULL search columns must not fail startup
+                ps.setString(1, corruptedId.toString());
+                ps.setBytes(2, "{not-valid-json".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                ps.setString(3, "broken:row");
+                ps.setString(4, UserStatus.ACTIVE.name());
+                ps.setString(5, null);
+                ps.setString(6, null);
+                ps.executeUpdate();
+            }
+        }
+
+        H2DataStore migrated = new H2DataStore(jdbcUrl, Runnable::run);
+        try {
+            assertDoesNotThrow(() -> migrated.initialize().join());
+            assertTrue(migrated.users().createUser(longUserB).join());
+
+            // Tail beyond 255 chars is searchable for both migrated and newly created users
+            List<MailUser> foundAlpha = migrated.users().queryUsers(UserQuery.builder()
+                    .searchText("alpha_tail")
+                    .build()).join();
+            assertEquals(List.of(longUserA.id()), foundAlpha.stream().map(MailUser::id).toList());
+
+            List<MailUser> foundBeta = migrated.users().queryUsers(UserQuery.builder()
+                    .searchText("beta_tail")
+                    .build()).join();
+            assertEquals(List.of(longUserB.id()), foundBeta.stream().map(MailUser::id).toList());
+
+            // Sorting compares beyond 255 chars
+            List<MailUser> sortedDesc = migrated.users().queryUsers(UserQuery.builder()
+                    .userTypeFilter(UserQuery.UserTypeFilter.PLUGIN)
+                    .sort(UserQuery.UserSort.NAME_DESC)
+                    .build()).join();
+            assertEquals(List.of(longUserB.id(), longUserA.id()), sortedDesc.stream().map(MailUser::id).toList());
+        } finally {
+            migrated.closeAsync().join();
+        }
+    }
 }

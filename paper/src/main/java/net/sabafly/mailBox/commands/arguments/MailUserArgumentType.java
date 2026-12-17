@@ -21,11 +21,15 @@ import org.bukkit.permissions.Permissible;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
+import net.sabafly.mailbox.api.storage.DataStore;
+
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Predicate;
 
 import static net.sabafly.mailBox.MailBox.dataStore;
 import static net.sabafly.mailBox.storage.StorageFutures.await;
@@ -82,10 +86,12 @@ public class MailUserArgumentType implements CustomArgumentType<MailUser, Key> {
             SuggestionsBuilder builder) {
         final var sender = context.getSource() instanceof CommandSourceStack source ? source.getSender() : null;
         final String prefix = builder.getRemainingLowerCase();
+        final @Nullable Predicate<Key> filter = !perm
+                ? null
+                : (sender == null ? _ -> false : key -> checkPermission(sender, key));
         return MailBox.executor().supplyAsync(() -> {
-            List<Key> candidates = resolveSuggestionAddresses(prefix);
+            List<Key> candidates = resolveSuggestionAddresses(prefix, filter);
             candidates.stream()
-                    .filter(key -> !perm || (sender != null && checkPermission(sender, key)))
                     .map(Key::asMinimalString)
                     .forEach(builder::suggest);
             return builder.build();
@@ -93,21 +99,52 @@ public class MailUserArgumentType implements CustomArgumentType<MailUser, Key> {
     }
 
     static List<Key> resolveSuggestionAddresses() {
-        return resolveSuggestionAddresses("");
+        return resolveSuggestionAddresses("", null);
     }
 
     static List<Key> resolveSuggestionAddresses(@Nullable String prefix) {
-        var store = dataStore();
+        return resolveSuggestionAddresses(prefix, null);
+    }
+
+    static List<Key> resolveSuggestionAddresses(@Nullable String prefix, @Nullable Predicate<Key> filter) {
+        return resolveSuggestionAddresses(dataStore(), prefix, filter);
+    }
+
+    static List<Key> resolveSuggestionAddresses(
+            DataStore store,
+            @Nullable String prefix,
+            @Nullable Predicate<Key> filter) {
         if (store.capabilities().supportsGlobalUserEnumeration()) {
-            return await(store.users().searchUserAddresses(prefix, SUGGESTION_LIMIT));
+            List<Key> firstBatch = await(store.users().searchUserAddresses(prefix, SUGGESTION_LIMIT));
+            if (filter == null) {
+                return firstBatch;
+            }
+            List<Key> filtered = firstBatch.stream()
+                    .filter(filter)
+                    .limit(SUGGESTION_LIMIT)
+                    .toList();
+            if (firstBatch.size() < SUGGESTION_LIMIT || filtered.size() >= SUGGESTION_LIMIT) {
+                return filtered;
+            }
+            return await(store.users().searchUserAddresses(prefix, Integer.MAX_VALUE)).stream()
+                    .filter(filter)
+                    .limit(SUGGESTION_LIMIT)
+                    .toList();
         }
         if (Bukkit.getServer() == null) {
             return List.of();
         }
+        return resolveOnlineSuggestionAddresses(Bukkit.getOnlinePlayers(), prefix, filter);
+    }
+
+    static List<Key> resolveOnlineSuggestionAddresses(
+            Collection<? extends Player> players,
+            @Nullable String prefix,
+            @Nullable Predicate<Key> filter) {
         String normalized = prefix == null ? "" : prefix.trim().toLowerCase(Locale.ROOT);
         String mcPrefix = Key.MINECRAFT_NAMESPACE + ":";
         List<Key> onlineKeys = new ArrayList<>();
-        for (Player player : Bukkit.getOnlinePlayers()) {
+        for (Player player : players) {
             try {
                 Key key = PlayerMailUser.keyOf(player);
                 if (matchesOnlinePrefix(key, normalized, mcPrefix)) {
@@ -117,6 +154,12 @@ public class MailUserArgumentType implements CustomArgumentType<MailUser, Key> {
             }
         }
         onlineKeys.sort(Comparator.comparing(k -> k.asMinimalString().toLowerCase(Locale.ROOT)));
+        if (filter != null) {
+            return onlineKeys.stream()
+                    .filter(filter)
+                    .limit(SUGGESTION_LIMIT)
+                    .toList();
+        }
         return onlineKeys.size() <= SUGGESTION_LIMIT ? onlineKeys : onlineKeys.subList(0, SUGGESTION_LIMIT);
     }
 
