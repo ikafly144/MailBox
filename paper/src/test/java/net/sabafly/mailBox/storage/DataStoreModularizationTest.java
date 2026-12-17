@@ -29,6 +29,7 @@ import net.sabafly.mailbox.api.storage.DataStoreCapabilities;
 import net.sabafly.mailbox.api.storage.DataStoreProvider;
 import net.sabafly.mailbox.api.storage.MailStore;
 import net.sabafly.mailbox.api.storage.NotificationStore;
+import net.sabafly.mailbox.api.storage.NotificationSubscription;
 import net.sabafly.mailbox.api.storage.TemplateStore;
 import net.sabafly.mailbox.api.storage.UserStore;
 import org.junit.jupiter.api.Assumptions;
@@ -54,6 +55,8 @@ import java.util.concurrent.CompletionException;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.mock;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class DataStoreModularizationTest {
@@ -235,8 +238,11 @@ class DataStoreModularizationTest {
     void proxyDataStoreSuppressesPeriodicTasksInScheduleManager() {
         MailBox plugin = mock(MailBox.class);
         DataStore proxyStore = mock(DataStore.class);
+        NotificationStore notificationStore = mock(NotificationStore.class);
         when(proxyStore.id()).thenReturn("proxy-store");
         when(proxyStore.capabilities()).thenReturn(DataStoreCapabilities.fullProxy());
+        when(proxyStore.notifications()).thenReturn(notificationStore);
+        when(notificationStore.subscribeNotifications(any())).thenReturn(NotificationSubscription.noop());
         MailServiceImpl mailService = mock(MailServiceImpl.class);
         NotificationService notificationService = mock(NotificationService.class);
 
@@ -245,6 +251,7 @@ class DataStoreModularizationTest {
         scheduleManager.start();
 
         assertFalse(scheduleManager.isPeriodicSchedulingActive());
+        verify(notificationStore).subscribeNotifications(any());
         scheduleManager.stop();
     }
 
@@ -263,7 +270,7 @@ class DataStoreModularizationTest {
 
             @Override
             public DataStoreCapabilities capabilities() {
-                return new DataStoreCapabilities(false, false, false, true);
+                return new DataStoreCapabilities(true, false, false, false, true);
             }
 
             @Override
