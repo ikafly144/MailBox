@@ -22,6 +22,7 @@ import java.util.concurrent.CompletionException;
 import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import net.kyori.adventure.key.Key;
@@ -788,36 +789,55 @@ public class MailServiceImpl implements MailService {
             String reason = attachment.isExpired() ? "expired" : "already claimed";
             throw MailException.attachmentUnclaimable(reason);
           }
+          if (!await(dataStore.attachments().tryClaimMailAttachment(attachmentId))) {
+            throw MailException.attachmentUnclaimable("already claimed");
+          }
           return new MailAttachmentPair(mail, attachment);
         })
         .thenCompose(pair -> {
           CompletableFuture<Boolean> syncResult = new CompletableFuture<>();
-          runPlayerSync(player, () -> {
-            try {
-              AttachmentClaimEvent event = new AttachmentClaimEvent(
-                  player.getUniqueId(), pair.mail(), pair.attachment());
-              eventDispatcher.accept(event);
-              if (event.isCancelled()) {
-                syncResult.complete(false);
-                return;
+          try {
+            runPlayerSync(player, () -> {
+              try {
+                AttachmentClaimEvent event = new AttachmentClaimEvent(
+                    player.getUniqueId(), pair.mail(), pair.attachment());
+                eventDispatcher.accept(event);
+                if (event.isCancelled()) {
+                  syncResult.complete(false);
+                  return;
+                }
+                pair.attachment().apply(player);
+                pair.attachment().setOpened(true);
+                syncResult.complete(true);
+              } catch (Throwable t) {
+                syncResult.completeExceptionally(t);
               }
-              pair.attachment().apply(player);
-              pair.attachment().setOpened(true);
-              syncResult.complete(true);
-            } catch (Throwable t) {
-              syncResult.completeExceptionally(t);
+            });
+          } catch (Throwable t) {
+            syncResult.completeExceptionally(t);
+          }
+          return syncResult.handle((claimed, err) -> {
+            if (err != null) {
+              return executor.supplyAsync(() -> {
+                try {
+                  await(dataStore.attachments().setMailAttachmentOpened(pair.attachment().getId(), false));
+                } catch (Throwable rollbackErr) {
+                  err.addSuppressed(rollbackErr);
+                }
+                return err;
+              }).thenCompose(CompletableFuture::<Boolean>failedFuture);
             }
-          });
-          return syncResult.thenCompose(claimed -> {
-            if (!claimed) {
-              return CompletableFuture.completedFuture(false);
+            if (!Boolean.TRUE.equals(claimed)) {
+              return executor.supplyAsync(() -> {
+                await(dataStore.attachments().setMailAttachmentOpened(pair.attachment().getId(), false));
+                return false;
+              });
             }
             return executor.supplyAsync(() -> {
-              await(dataStore.attachments().setMailAttachmentOpened(pair.attachment().getId(), true));
               statsInvalidator.accept(pair.mail().receiver().id());
               return true;
             });
-          });
+          }).thenCompose(Function.identity());
         });
   }
 
@@ -853,25 +873,40 @@ public class MailServiceImpl implements MailService {
           List<MailAttachmentPair> claimable = new ArrayList<>();
           int preSkipped = 0;
 
-          for (MailImpl mail : mails) {
-            if (!mail.canClaimAttachments()) {
+          try {
+            for (MailImpl mail : mails) {
+              if (!mail.canClaimAttachments()) {
+                for (IAttachment<?, ?> attachment : mail.attachmentsInternal()) {
+                  if (!attachment.opened()) {
+                    preSkipped++;
+                  }
+                }
+                continue;
+              }
               for (IAttachment<?, ?> attachment : mail.attachmentsInternal()) {
-                if (!attachment.opened()) {
+                if (attachment.opened()) {
+                  continue;
+                }
+                if (attachment.canOpen()) {
+                  if (await(dataStore.attachments().tryClaimMailAttachment(attachment.getId()))) {
+                    claimable.add(new MailAttachmentPair(mail, attachment));
+                  } else {
+                    preSkipped++;
+                  }
+                } else {
                   preSkipped++;
                 }
               }
-              continue;
             }
-            for (IAttachment<?, ?> attachment : mail.attachmentsInternal()) {
-              if (attachment.opened()) {
-                continue;
-              }
-              if (attachment.canOpen()) {
-                claimable.add(new MailAttachmentPair(mail, attachment));
-              } else {
-                preSkipped++;
+          } catch (Throwable t) {
+            for (MailAttachmentPair reserved : claimable) {
+              try {
+                await(dataStore.attachments().setMailAttachmentOpened(reserved.attachment().getId(), false));
+              } catch (Throwable rollbackErr) {
+                t.addSuppressed(rollbackErr);
               }
             }
+            throw t;
           }
           return new PreparedBulkClaim(claimable, preSkipped);
         })
@@ -882,34 +917,50 @@ public class MailServiceImpl implements MailService {
           }
 
           CompletableFuture<ExecutedBulkClaim> syncFuture = new CompletableFuture<>();
-          runPlayerSync(player, () -> {
-            List<MailAttachmentPair> claimedPairs = new ArrayList<>();
-            Set<UUID> affectedMailIds = new LinkedHashSet<>();
-            int skipped = prepared.preSkipped();
-            @Nullable Throwable failure = null;
-            try {
-              for (MailAttachmentPair pair : prepared.claimable()) {
-                AttachmentClaimEvent event = new AttachmentClaimEvent(
-                    player.getUniqueId(), pair.mail(), pair.attachment());
-                eventDispatcher.accept(event);
-                if (event.isCancelled()) {
-                  skipped++;
-                  continue;
+          try {
+            runPlayerSync(player, () -> {
+              List<MailAttachmentPair> claimedPairs = new ArrayList<>();
+              List<MailAttachmentPair> rollbackPairs = new ArrayList<>();
+              Set<UUID> affectedMailIds = new LinkedHashSet<>();
+              int skipped = prepared.preSkipped();
+              @Nullable Throwable failure = null;
+              int index = 0;
+              boolean currentApplied = false;
+              try {
+                for (; index < prepared.claimable().size(); index++) {
+                  currentApplied = false;
+                  MailAttachmentPair pair = prepared.claimable().get(index);
+                  AttachmentClaimEvent event = new AttachmentClaimEvent(
+                      player.getUniqueId(), pair.mail(), pair.attachment());
+                  eventDispatcher.accept(event);
+                  if (event.isCancelled()) {
+                    skipped++;
+                    rollbackPairs.add(pair);
+                    continue;
+                  }
+                  pair.attachment().apply(player);
+                  currentApplied = true;
+                  pair.attachment().setOpened(true);
+                  claimedPairs.add(pair);
+                  affectedMailIds.add(pair.mail().id());
                 }
-                pair.attachment().apply(player);
-                pair.attachment().setOpened(true);
-                claimedPairs.add(pair);
-                affectedMailIds.add(pair.mail().id());
+              } catch (Throwable t) {
+                failure = t;
+                int rollbackStart = currentApplied ? index + 1 : index;
+                for (int remaining = rollbackStart; remaining < prepared.claimable().size(); remaining++) {
+                  rollbackPairs.add(prepared.claimable().get(remaining));
+                }
               }
-            } catch (Throwable t) {
-              failure = t;
-            }
+              syncFuture.complete(new ExecutedBulkClaim(
+                  claimedPairs, rollbackPairs, affectedMailIds.size(), skipped, failure));
+            });
+          } catch (Throwable t) {
             syncFuture.complete(new ExecutedBulkClaim(
-                claimedPairs, affectedMailIds.size(), skipped, failure));
-          });
+                List.of(), prepared.claimable(), 0, prepared.preSkipped(), t));
+          }
 
           return syncFuture.thenCompose(executed -> {
-            if (executed.claimedPairs().isEmpty()) {
+            if (executed.claimedPairs().isEmpty() && executed.rollbackPairs().isEmpty()) {
               if (executed.failure() != null) {
                 return CompletableFuture.failedFuture(executed.failure());
               }
@@ -917,18 +968,37 @@ public class MailServiceImpl implements MailService {
                   new BulkClaimResult(0, 0, executed.skipped()));
             }
             return executor.supplyAsync(() -> {
+              @Nullable Throwable rollbackFailure = null;
+              for (MailAttachmentPair pair : executed.rollbackPairs()) {
+                try {
+                  await(dataStore.attachments().setMailAttachmentOpened(pair.attachment().getId(), false));
+                } catch (Throwable t) {
+                  if (rollbackFailure == null) {
+                    rollbackFailure = t;
+                  } else {
+                    rollbackFailure.addSuppressed(t);
+                  }
+                }
+              }
               Set<UUID> affectedReceivers = new LinkedHashSet<>();
               for (MailAttachmentPair pair : executed.claimedPairs()) {
-                await(dataStore.attachments().setMailAttachmentOpened(pair.attachment().getId(), true));
                 affectedReceivers.add(pair.mail().receiver().id());
               }
               affectedReceivers.forEach(statsInvalidator);
-              return new BulkClaimResult(executed.mailsAffected(),
-                  executed.claimedPairs().size(),
-                  executed.skipped());
-            }).thenCompose(result -> executed.failure() != null
-                ? CompletableFuture.failedFuture(executed.failure())
-                : CompletableFuture.completedFuture(result));
+              if (rollbackFailure != null) {
+                if (executed.failure() != null) {
+                  executed.failure().addSuppressed(rollbackFailure);
+                } else {
+                  return rollbackFailure;
+                }
+              }
+              return executed.failure();
+            }).thenCompose(err -> err != null
+                ? CompletableFuture.failedFuture(err)
+                : CompletableFuture.completedFuture(new BulkClaimResult(
+                    executed.mailsAffected(),
+                    executed.claimedPairs().size(),
+                    executed.skipped())));
           });
         });
   }
@@ -1824,6 +1894,7 @@ public class MailServiceImpl implements MailService {
   }
 
   private record ExecutedBulkClaim(List<MailAttachmentPair> claimedPairs,
+      List<MailAttachmentPair> rollbackPairs,
       int mailsAffected, int skipped, @Nullable Throwable failure) {
   }
 

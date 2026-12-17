@@ -34,15 +34,22 @@ public final class DialogClickScope {
         this.clickEventFactory = Objects.requireNonNull(clickEventFactory, "clickEventFactory");
     }
 
-    public ClickEvent<?> register(Runnable action) {
+    public boolean tryConsume() {
+        return consumed.compareAndSet(false, true);
+    }
+
+    public Runnable guard(Runnable action) {
         Objects.requireNonNull(action, "action");
-        Runnable guarded = () -> {
-            if (!consumed.compareAndSet(false, true)) {
+        return () -> {
+            if (!tryConsume()) {
                 return;
             }
             action.run();
         };
-        return clickEventFactory.apply(guarded);
+    }
+
+    public ClickEvent<?> register(Runnable action) {
+        return clickEventFactory.apply(guard(action));
     }
 
     public Component link(Component label, @Nullable Component tooltip, Runnable action) {

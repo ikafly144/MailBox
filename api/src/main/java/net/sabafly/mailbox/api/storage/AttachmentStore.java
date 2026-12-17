@@ -28,6 +28,8 @@ public interface AttachmentStore {
 
     CompletableFuture<Void> setMailAttachmentOpened(UUID attachmentId, boolean opened);
 
+    CompletableFuture<Boolean> tryClaimMailAttachment(UUID attachmentId);
+
     CompletableFuture<List<StoredAttachment>> getMailAttachments(UUID mailId);
 
     CompletableFuture<Map<UUID, List<StoredAttachment>>> getMailAttachmentsBatch(Collection<UUID> mailIds);

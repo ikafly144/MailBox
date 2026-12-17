@@ -532,4 +532,52 @@ class DatabaseQueryTest {
         assertEquals(oversizedText, net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText()
                 .serialize(((MessageAttachment) reloaded.attachmentsInternal().getFirst()).content().value()));
     }
+
+    @Test
+    void tryClaimMailAttachmentSucceedsOnceUnderConcurrentCallsAndSupportsRollback() throws Exception {
+        UUID attId = UUID.randomUUID();
+        ItemAttachment attachment = new ItemAttachment(
+                attId, "Gem", false, dummyIcon, LocalDateTime.now(), Duration.ofDays(1), dummyIcon);
+        createMail(bob, alice, "AtomicClaim", "body", false, LocalDateTime.now(), List.of(attachment));
+
+        int threads = 8;
+        java.util.concurrent.CountDownLatch ready = new java.util.concurrent.CountDownLatch(threads);
+        java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicInteger successes = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(threads);
+        try {
+            List<java.util.concurrent.Future<?>> futures = new java.util.ArrayList<>();
+            for (int i = 0; i < threads; i++) {
+                futures.add(pool.submit(() -> {
+                    ready.countDown();
+                    try {
+                        start.await(5, java.util.concurrent.TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        throw new RuntimeException(e);
+                    }
+                    if (database.tryClaimMailAttachment(attId)) {
+                        successes.incrementAndGet();
+                    }
+                }));
+            }
+            assertTrue(ready.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            start.countDown();
+            for (java.util.concurrent.Future<?> future : futures) {
+                future.get(5, java.util.concurrent.TimeUnit.SECONDS);
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+
+        assertEquals(1, successes.get());
+        assertTrue(database.getMailAttachment(attId).orElseThrow().received());
+        assertFalse(database.tryClaimMailAttachment(attId));
+
+        // Rollback via setMailAttachmentOpened(false) allows a subsequent claim to succeed
+        database.setMailAttachmentOpened(attId, false);
+        assertFalse(database.getMailAttachment(attId).orElseThrow().received());
+        assertTrue(database.tryClaimMailAttachment(attId));
+        assertTrue(database.getMailAttachment(attId).orElseThrow().received());
+    }
 }
