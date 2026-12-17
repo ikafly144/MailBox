@@ -72,6 +72,13 @@ public interface MailStore {
      * is created and {@code false} is returned. Transactional stores must roll back the
      * status transition if creating {@code returnMail} fails.</p>
      *
+     * <p>The default implementation delegates to
+     * {@link #transitionCodStatus(UUID, CodStatus, CodStatus, LocalDateTime, LocalDateTime)}
+     * when {@code returnMail} is {@code null}, and fails with
+     * {@link MailException.ErrorCode#UNSUPPORTED_OPERATION} when {@code returnMail} is
+     * non-{@code null} to avoid non-atomic partial writes where the status transition commits
+     * without persisting the return mail.</p>
+     *
      * @param mailId         COD mail UUID
      * @param expectedStatus required current COD status
      * @param newStatus      target COD status
@@ -83,13 +90,11 @@ public interface MailStore {
             CodStatus expectedStatus,
             CodStatus newStatus,
             @Nullable StoredMail returnMail) {
-        return transitionCodStatus(mailId, expectedStatus, newStatus, null, null)
-                .thenCompose(transitioned -> {
-                    if (!transitioned || returnMail == null) {
-                        return CompletableFuture.completedFuture(transitioned);
-                    }
-                    return createMail(returnMail).thenApply(ignored -> true);
-                });
+        if (returnMail != null) {
+            return CompletableFuture.failedFuture(MailException.unsupportedOperation(
+                    "cancelCodAndCreateReturnMail with returnMail requires an atomic MailStore implementation"));
+        }
+        return transitionCodStatus(mailId, expectedStatus, newStatus, null, null);
     }
 
     CompletableFuture<List<StoredMail>> getExpiredPendingCodMails(LocalDateTime now);

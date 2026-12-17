@@ -4,15 +4,15 @@ import net.kyori.adventure.text.Component;
 import net.sabafly.mailBox.MailBox;
 import net.sabafly.mailBox.module.ModuleManagerImpl;
 import net.sabafly.mailBox.service.MailServiceImpl;
-import net.sabafly.mailBox.utils.ThreadUtils;
-import static net.kyori.adventure.text.minimessage.MiniMessage.miniMessage;
 import net.sabafly.mailBox.service.TemplateServiceImpl;
+import net.sabafly.mailBox.service.UserServiceImpl;
 import net.sabafly.mailBox.ui.compose.ComposeDialogScreen;
 import net.sabafly.mailBox.ui.dialog.NoticeDialogScreen;
 import net.sabafly.mailBox.ui.inbox.InboxDialogScreen;
 import net.sabafly.mailBox.ui.inbox.NotificationSettingsDialogScreen;
 import net.sabafly.mailBox.ui.inventory.InventoryScreen;
 import net.sabafly.mailBox.ui.template.TemplateListDialogScreen;
+import net.sabafly.mailBox.utils.ThreadUtils;
 import net.sabafly.mailbox.api.exception.MailException;
 import net.sabafly.mailbox.api.model.MailUser;
 import net.sabafly.mailbox.api.service.MailBoxUI;
@@ -33,6 +33,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+
+import static net.kyori.adventure.text.minimessage.MiniMessage.miniMessage;
 
 @NullMarked
 public final class UiManager implements Listener, MailBoxUI {
@@ -73,6 +75,13 @@ public final class UiManager implements Listener, MailBoxUI {
         return navigators.computeIfAbsent(player.getUniqueId(), _ -> new ScreenNavigator(player));
     }
 
+    private long currentLifecycleGeneration(UUID userId) {
+        if (userService instanceof UserServiceImpl impl) {
+            return impl.currentLifecycleGeneration(userId);
+        }
+        return 0L;
+    }
+
     @Override
     public void openInbox(UUID viewerId) {
         Objects.requireNonNull(viewerId, "viewerId");
@@ -111,6 +120,7 @@ public final class UiManager implements Listener, MailBoxUI {
     }
 
     public void openInbox(Player viewer) {
+        long generation = currentLifecycleGeneration(viewer.getUniqueId());
         userService.findById(viewer.getUniqueId())
                 .thenAccept(opt -> {
                     if (opt.isPresent()) {
@@ -120,7 +130,7 @@ public final class UiManager implements Listener, MailBoxUI {
                                     miniMessage().deserialize(MailBox.messages().userDisabled)));
                             return;
                         }
-                        openInbox(viewer, owner);
+                        openInbox(viewer, owner, generation);
                         return;
                     }
                     ThreadUtils.runSync(viewer, () -> openRegistrationFlow(viewer, () -> {
@@ -168,25 +178,45 @@ public final class UiManager implements Listener, MailBoxUI {
     }
 
     public void openInbox(Player viewer, MailUser owner) {
+        openInbox(viewer, owner, currentLifecycleGeneration(owner.id()));
+    }
+
+    private void openInbox(Player viewer, MailUser owner, long lifecycleGeneration) {
         ThreadUtils.runSync(viewer, () -> {
             ScreenNavigator nav = navigator(viewer);
-            nav.openRoot(new InboxDialogScreen(viewer, nav, owner, mailService, userService));
+            nav.openRoot(new InboxDialogScreen(viewer, nav, owner, mailService, userService, lifecycleGeneration));
         });
     }
 
-    public void closeSelfInbox(UUID userId) {
-        Player player = Bukkit.getPlayer(userId);
+    public void closeSelfInbox(
+            UUID userId,
+            UserServiceImpl.InboxCloseReason reason,
+            long lifecycleGeneration) {
+        Objects.requireNonNull(userId, "userId");
+        Objects.requireNonNull(reason, "reason");
+        if (currentLifecycleGeneration(userId) > lifecycleGeneration) {
+            return;
+        }
+        Player player = Bukkit.getServer() != null ? Bukkit.getPlayer(userId) : null;
         if (player == null || !player.isOnline()) {
             return;
         }
         ThreadUtils.runSync(player, () -> {
+            if (currentLifecycleGeneration(userId) > lifecycleGeneration) {
+                return;
+            }
             ScreenNavigator nav = navigators.get(userId);
             if (nav == null) {
                 return;
             }
-            if (nav.hasScreen(screen -> screen instanceof InboxDialogScreen inbox && inbox.isOwnInbox())) {
+            if (nav.hasScreen(screen -> screen instanceof InboxDialogScreen inbox
+                    && inbox.isOwnInbox()
+                    && inbox.lifecycleGeneration() <= lifecycleGeneration)) {
                 nav.closeAll();
-                player.sendMessage(miniMessage().deserialize(MailBox.messages().userDisabled));
+                String message = reason == UserServiceImpl.InboxCloseReason.UNREGISTERED
+                        ? MailBox.messages().userNotRegistered
+                        : MailBox.messages().userDisabled;
+                player.sendMessage(miniMessage().deserialize(message));
             }
         });
     }

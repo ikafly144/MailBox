@@ -54,6 +54,7 @@ public class TemplateServiceImpl implements TemplateService {
     private final Supplier<Config> configSupplier;
     private final BooleanSupplier vaultEnabledSupplier;
     private final Consumer<UUID> statsInvalidator;
+    private volatile UserLifecycleGuard lifecycleGuard = new UserLifecycleGuard();
 
     public TemplateServiceImpl(DataStore dataStore, AsyncExecutor executor, MailService mailService) {
         this(
@@ -91,6 +92,10 @@ public class TemplateServiceImpl implements TemplateService {
         this.configSupplier = Objects.requireNonNull(configSupplier, "configSupplier");
         this.vaultEnabledSupplier = Objects.requireNonNull(vaultEnabledSupplier, "vaultEnabledSupplier");
         this.statsInvalidator = Objects.requireNonNull(statsInvalidator, "statsInvalidator");
+    }
+
+    public void setLifecycleGuard(UserLifecycleGuard lifecycleGuard) {
+        this.lifecycleGuard = Objects.requireNonNull(lifecycleGuard, "lifecycleGuard");
     }
 
     private TemplateStore requireTemplateStore() {
@@ -285,12 +290,20 @@ public class TemplateServiceImpl implements TemplateService {
                 .filter(MailUser::isActive)
                 .toList();
         long newlyDelivered = 0L;
+        UserLifecycleGuard guard = this.lifecycleGuard;
+        UUID senderId = announcement.sender().id();
         for (PlayerUser player : players) {
+            UUID receiverId = player.id();
             try {
-                MailImpl mail = announcement.createMail(player);
-                if (await(requireAnnouncementStore().tryDeliverAnnouncementMail(player, mapper.toStoredAnnouncement(announcement), mapper.toStoredMail(mail)))) {
-                    newlyDelivered++;
-                    statsInvalidator.accept(player.id());
+                guard.acquireSend(senderId, receiverId);
+                try {
+                    MailImpl mail = announcement.createMail(player);
+                    if (await(requireAnnouncementStore().tryDeliverAnnouncementMail(player, mapper.toStoredAnnouncement(announcement), mapper.toStoredMail(mail)))) {
+                        newlyDelivered++;
+                        statsInvalidator.accept(player.id());
+                    }
+                } finally {
+                    guard.releaseSend(senderId, receiverId);
                 }
             } catch (RuntimeException e) {
                 LOGGER.warn("Failed to deliver announcement {} to player {} ({}); continuing with remaining recipients",
@@ -393,9 +406,21 @@ public class TemplateServiceImpl implements TemplateService {
                 if (!isAnnouncementDeliverable(announcement) || !isActiveSender(announcement.sender())) {
                     continue;
                 }
-                MailImpl mail = announcement.createMail(user);
-                if (await(annStore.tryDeliverAnnouncementMail(user, mapper.toStoredAnnouncement(announcement), mapper.toStoredMail(mail)))) {
-                    delivered++;
+                UserLifecycleGuard guard = this.lifecycleGuard;
+                UUID senderId = announcement.sender().id();
+                UUID receiverId = user.id();
+                try {
+                    guard.acquireSend(senderId, receiverId);
+                } catch (MailException e) {
+                    continue;
+                }
+                try {
+                    MailImpl mail = announcement.createMail(user);
+                    if (await(annStore.tryDeliverAnnouncementMail(user, mapper.toStoredAnnouncement(announcement), mapper.toStoredMail(mail)))) {
+                        delivered++;
+                    }
+                } finally {
+                    guard.releaseSend(senderId, receiverId);
                 }
             }
         } finally {

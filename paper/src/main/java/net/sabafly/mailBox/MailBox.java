@@ -184,6 +184,7 @@ public final class MailBox extends JavaPlugin {
                 MailBox::config,
                 this.extensions::hasAvailableEconomy,
                 this.statsCache::invalidateAndRefresh);
+        templateService.setLifecycleGuard(lifecycleGuard);
         userService.setPostRegisterHook(templateService::deliverActiveAnnouncements);
         this.uiManager = new UiManager(this, userService, mailService, templateService, this.moduleManager);
         this.uiManager.register();
@@ -196,6 +197,7 @@ public final class MailBox extends JavaPlugin {
 
         this.scheduleManager = new ScheduleManager(
                 this, this.dataStore, mailService, this.notificationService, this.statsCache::invalidateAndRefresh);
+        this.scheduleManager.setLifecycleGuard(lifecycleGuard);
         this.scheduleManager.start();
 
         new PlayerListener(this.scheduleManager, this.statsCache, templateService, userService).register(this);

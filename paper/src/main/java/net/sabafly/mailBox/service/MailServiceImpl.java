@@ -306,13 +306,13 @@ public class MailServiceImpl implements MailService {
         throw MailException.cancelled("MailSendEvent was cancelled");
       }
 
-      UUID senderId = draft.sender().id();
-      UUID receiverId = draft.receiver().id();
+      UUID senderId = resolveCanonicalUserId(draft.sender());
+      UUID receiverId = resolveCanonicalUserId(draft.receiver());
       UserLifecycleGuard guard = this.lifecycleGuard;
       guard.acquireSend(senderId, receiverId);
       try {
-        MailUser sender = resolveActiveUser(draft.sender());
-        MailUser receiver = resolveActiveUser(draft.receiver());
+        MailUser sender = resolveActiveUser(draft.sender(), senderId);
+        MailUser receiver = resolveActiveUser(draft.receiver(), receiverId);
 
         if (!(sender instanceof SystemUser || sender instanceof PluginUser)) {
           int maxCount = cfg.mail.maxMailCount;
@@ -1249,8 +1249,8 @@ public class MailServiceImpl implements MailService {
         : msg.codReturnRejectedMailSubject;
     String contentTemplate = expired ? msg.codReturnExpiredMailContent
         : msg.codReturnRejectedMailContent;
-    String subject = plainText().serialize(miniMessage().deserialize(
-        subjectTemplate, Placeholder.unparsed("subject", original.subject())));
+    String subject = clampSubject(plainText().serialize(miniMessage().deserialize(
+        subjectTemplate, Placeholder.unparsed("subject", original.subject()))));
     String content = miniMessage().serialize(miniMessage().deserialize(
         contentTemplate, Placeholder.unparsed("subject", original.subject()),
         Placeholder.unparsed("receiver", original.receiver().name()),
@@ -1670,13 +1670,13 @@ public class MailServiceImpl implements MailService {
         throw MailException.cancelled("MailSendEvent was cancelled");
       }
 
-      UUID senderId = sender.id();
-      UUID receiverId = receiver.id();
+      UUID senderId = resolveCanonicalUserId(sender);
+      UUID receiverId = resolveCanonicalUserId(receiver);
       UserLifecycleGuard guard = this.lifecycleGuard;
       guard.acquireSend(senderId, receiverId);
       try {
-        MailUser resolvedSender = resolveActiveUser(sender);
-        MailUser resolvedReceiver = resolveActiveUser(receiver);
+        MailUser resolvedSender = resolveActiveUser(sender, senderId);
+        MailUser resolvedReceiver = resolveActiveUser(receiver, receiverId);
 
         List<IAttachment<?, ?>> internalAttachments = attachments.stream()
             .map(IAttachment::fromApi)
@@ -1765,15 +1765,46 @@ public class MailServiceImpl implements MailService {
       int mailsAffected, int skipped, @Nullable Throwable failure) {
   }
 
-  private MailUser resolveActiveUser(MailUser user) {
+  private static final int MAX_SUBJECT_LENGTH = 255;
+
+  private static String clampSubject(String subject) {
+    if (subject.length() <= MAX_SUBJECT_LENGTH) {
+      return subject;
+    }
+    int end = MAX_SUBJECT_LENGTH;
+    if (Character.isHighSurrogate(subject.charAt(end - 1))) {
+      end--;
+    }
+    return subject.substring(0, end);
+  }
+
+  private UUID resolveCanonicalUserId(MailUser user) {
     if (user instanceof SystemUser || user.id().equals(SystemMailUser.SYSTEM_UUID)) {
+      return SystemMailUser.SYSTEM_UUID;
+    }
+    if (user instanceof PluginUser) {
+      return await(dataStore.users().getUser(user.id()))
+          .or(() -> await(dataStore.users().getUserByAddress(user.key())))
+          .map(MailUser::id)
+          .orElse(user.id());
+    }
+    return user.id();
+  }
+
+  private MailUser resolveActiveUser(MailUser user) {
+    return resolveActiveUser(user, resolveCanonicalUserId(user));
+  }
+
+  private MailUser resolveActiveUser(MailUser user, UUID guardedId) {
+    if (user instanceof SystemUser || guardedId.equals(SystemMailUser.SYSTEM_UUID)) {
       MailUser existingSystem = await(dataStore.users().getUser(SystemMailUser.SYSTEM_UUID)).orElse(null);
       return existingSystem != null
           ? existingSystem
           : await(dataStore.users().getOrCreateUser(SystemMailUser.SYSTEM_USER));
     }
     if (user instanceof PluginUser) {
-      MailUser existing = await(dataStore.users().getUser(user.id()))
+      MailUser existing = await(dataStore.users().getUser(guardedId))
+          .or(() -> guardedId.equals(user.id()) ? Optional.empty() : await(dataStore.users().getUser(user.id())))
           .or(() -> await(dataStore.users().getUserByAddress(user.key())))
           .orElse(null);
       MailUser resolved = existing != null
@@ -1784,8 +1815,8 @@ public class MailServiceImpl implements MailService {
       }
       return resolved;
     }
-    MailUser resolved = await(dataStore.users().getUser(user.id()))
-        .orElseThrow(() -> MailException.userNotFound(user.id().toString()));
+    MailUser resolved = await(dataStore.users().getUser(guardedId))
+        .orElseThrow(() -> MailException.userNotFound(guardedId.toString()));
     if (!resolved.isActive()) {
       throw MailException.userDisabled(resolved.key().asMinimalString());
     }

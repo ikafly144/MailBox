@@ -8,6 +8,8 @@ import net.sabafly.mailBox.mail.MailTemplateImpl;
 import net.sabafly.mailbox.api.model.PlayerUser;
 import net.sabafly.mailBox.notification.NotificationService;
 import net.sabafly.mailBox.service.MailServiceImpl;
+import net.sabafly.mailBox.service.UserLifecycleGuard;
+import net.sabafly.mailbox.api.exception.MailException;
 import net.sabafly.mailBox.storage.StorageMapper;
 import net.sabafly.mailBox.utils.EconomyUtils;
 import net.sabafly.mailBox.utils.ThreadUtils;
@@ -59,6 +61,7 @@ public class ScheduleManager {
     private final Consumer<UUID> statsInvalidator;
     private final AsyncTaskScheduler asyncTaskScheduler;
     private final Function<UUID, @Nullable Player> onlinePlayerLookup;
+    private volatile UserLifecycleGuard lifecycleGuard = new UserLifecycleGuard();
     private volatile @Nullable ScheduledTask task;
     private volatile @Nullable ScheduledTask codExpireTask;
     private volatile @Nullable NotificationSubscription pushSubscription;
@@ -114,6 +117,10 @@ public class ScheduleManager {
         this.statsInvalidator = Objects.requireNonNull(statsInvalidator, "statsInvalidator");
         this.asyncTaskScheduler = Objects.requireNonNull(asyncTaskScheduler, "asyncTaskScheduler");
         this.onlinePlayerLookup = Objects.requireNonNull(onlinePlayerLookup, "onlinePlayerLookup");
+    }
+
+    public void setLifecycleGuard(UserLifecycleGuard lifecycleGuard) {
+        this.lifecycleGuard = Objects.requireNonNull(lifecycleGuard, "lifecycleGuard");
     }
 
     public boolean isPeriodicSchedulingActive() {
@@ -352,15 +359,27 @@ public class ScheduleManager {
                     return;
                 }
                 Bukkit.getAsyncScheduler().runNow(plugin, _ -> {
+                    UserLifecycleGuard guard = this.lifecycleGuard;
+                    UUID receiverId = playerMailUser.id();
                     for (DueTemplate due : permitted) {
-                        MailImpl mail = due.template().createAutoSendMail(playerMailUser, due.intervalCount());
-                        if (templateStore.tryDeliverAutoSendMail(
-                                playerMailUser,
-                                due.template().id(),
-                                (int) due.intervalCount(),
-                                due.template().interval(),
-                                mapper.toStoredMail(mail)).join()) {
-                            statsInvalidator.accept(playerMailUser.id());
+                        UUID senderId = due.template().sender().id();
+                        try {
+                            guard.acquireSend(senderId, receiverId);
+                        } catch (MailException e) {
+                            continue;
+                        }
+                        try {
+                            MailImpl mail = due.template().createAutoSendMail(playerMailUser, due.intervalCount());
+                            if (templateStore.tryDeliverAutoSendMail(
+                                    playerMailUser,
+                                    due.template().id(),
+                                    (int) due.intervalCount(),
+                                    due.template().interval(),
+                                    mapper.toStoredMail(mail)).join()) {
+                                statsInvalidator.accept(playerMailUser.id());
+                            }
+                        } finally {
+                            guard.releaseSend(senderId, receiverId);
                         }
                     }
                 });

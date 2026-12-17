@@ -15,10 +15,18 @@ import java.util.Objects;
 import java.util.UUID;
 
 @NullMarked
-public record PlayerMailUser(OfflinePlayer player, Key key, UserStatus status) implements PlayerUser {
+public record PlayerMailUser(
+        OfflinePlayer player,
+        Key key,
+        UserStatus status,
+        @Nullable String persistedName) implements PlayerUser {
 
     public PlayerMailUser(OfflinePlayer player, Key key) {
-        this(player, key, UserStatus.ACTIVE);
+        this(player, key, UserStatus.ACTIVE, null);
+    }
+
+    public PlayerMailUser(OfflinePlayer player, Key key, UserStatus status) {
+        this(player, key, status, null);
     }
 
     public PlayerMailUser {
@@ -27,10 +35,11 @@ public record PlayerMailUser(OfflinePlayer player, Key key, UserStatus status) i
         Objects.requireNonNull(status, "status");
         Preconditions.checkArgument(key.namespace().equals("minecraft"),
                 "Key namespace must be 'minecraft' for PlayerMailUser");
+        persistedName = (persistedName != null && !persistedName.isBlank()) ? persistedName : null;
     }
 
     public PlayerMailUser withStatus(UserStatus newStatus) {
-        return new PlayerMailUser(player, key, newStatus);
+        return new PlayerMailUser(player, key, newStatus, persistedName);
     }
 
     @SuppressWarnings("PatternValidation")
@@ -48,6 +57,9 @@ public record PlayerMailUser(OfflinePlayer player, Key key, UserStatus status) i
 
     @Override
     public String name() {
+        if (persistedName != null && !persistedName.isBlank()) {
+            return persistedName;
+        }
         return Objects.requireNonNullElse(player.getName(), player.getUniqueId().toString());
     }
 

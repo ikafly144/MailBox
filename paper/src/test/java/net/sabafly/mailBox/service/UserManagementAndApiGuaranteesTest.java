@@ -71,6 +71,7 @@ class UserManagementAndApiGuaranteesTest {
     private EventBusImpl eventBus;
     private Config config;
     private MailServiceImpl mailService;
+    private UserLifecycleGuard lifecycleGuard;
     private UserServiceImpl userService;
     private TemplateServiceImpl templateService;
     private List<UUID> evictedStats;
@@ -142,7 +143,7 @@ class UserManagementAndApiGuaranteesTest {
             }
         };
 
-        UserLifecycleGuard lifecycleGuard = new UserLifecycleGuard();
+        lifecycleGuard = new UserLifecycleGuard();
         mailService = new MailServiceImpl(
                 database,
                 mapper,
@@ -163,11 +164,7 @@ class UserManagementAndApiGuaranteesTest {
                 eventBus,
                 evictedStats::add,
                 (mailId, returnToSender) -> mailService.adminForceCancelCod("system:unregister", mailId, returnToSender),
-                (id, name) -> {
-                    OfflinePlayer op = mockOfflinePlayer(id, name);
-                    offlinePlayers.put(id, op);
-                    return op;
-                },
+                (id, name) -> offlinePlayers.computeIfAbsent(id, _ -> mockOfflinePlayer(id, name)),
                 lifecycleGuard);
 
         templateService = new TemplateServiceImpl(
@@ -178,6 +175,7 @@ class UserManagementAndApiGuaranteesTest {
                 () -> config,
                 () -> true,
                 _ -> {});
+        templateService.setLifecycleGuard(lifecycleGuard);
     }
 
     @AfterEach
@@ -559,19 +557,21 @@ class UserManagementAndApiGuaranteesTest {
                 () -> minimalMailStore.getPendingCodMailsBySender(UUID.randomUUID()).join());
         assertEquals(MailException.ErrorCode.UNSUPPORTED_OPERATION, unsupportedCod.errorCode());
 
-        // 2. Pre-registered never-joined player (hasPlayedBefore=false, isOnline=false) can be deserialized & read back
+        // 2. Pre-registered never-joined player (hasPlayedBefore=false, isOnline=false) via public registerPlayer
+        // preserves API-supplied name even when Bukkit OfflinePlayer#getName() is null or differs
         UUID neverJoinedId = UUID.randomUUID();
         OfflinePlayer neverJoinedOp = mock(OfflinePlayer.class);
         when(neverJoinedOp.getUniqueId()).thenReturn(neverJoinedId);
-        when(neverJoinedOp.getName()).thenReturn("NeverJoined");
+        when(neverJoinedOp.getName()).thenReturn(null);
         when(neverJoinedOp.hasPlayedBefore()).thenReturn(false);
         when(neverJoinedOp.isOnline()).thenReturn(false);
         offlinePlayers.put(neverJoinedId, neverJoinedOp);
-        database.createUser(new net.sabafly.mailBox.mail.PlayerMailUser(
-                neverJoinedOp, Key.key("minecraft", "neverjoined"), UserStatus.ACTIVE));
+        PlayerUser registeredNeverJoined = userService.registerPlayer(neverJoinedId, "NeverJoined").join();
+        assertEquals("NeverJoined", registeredNeverJoined.name());
         Optional<MailUser> readBack = userService.findById(neverJoinedId).join();
         assertTrue(readBack.isPresent());
         assertEquals(neverJoinedId, readBack.get().id());
+        assertEquals("NeverJoined", readBack.get().name());
 
         // 3. syncPlayerProfile retains stored address on address collision
         UUID existingOwnerId = UUID.randomUUID();
@@ -636,5 +636,153 @@ class UserManagementAndApiGuaranteesTest {
                 () -> staleCtx.phase().registerPlayerRegistrationHandler((id, name, cb) -> true));
         assertTrue(manager.enable("reenable-reg"));
         assertTrue(manager.openPlayerRegistration(UUID.randomUUID(), "Test", () -> {}));
+    }
+
+    @Test
+    void round2ReviewFixesCoverGuardTokensCancellationSubjectClampPluginGuardAndAnnouncements() {
+        // 1. Default MailStore#cancelCodAndCreateReturnMail rejects non-null returnMail and delegates null
+        MailStore minimalMailStore = mock(MailStore.class, org.mockito.Mockito.CALLS_REAL_METHODS);
+        net.sabafly.mailbox.api.storage.StoredMail dummyReturn = mock(net.sabafly.mailbox.api.storage.StoredMail.class);
+        MailException nonAtomicEx = assertThrowsMailException(() -> minimalMailStore.cancelCodAndCreateReturnMail(
+                UUID.randomUUID(),
+                net.sabafly.mailbox.api.model.CodStatus.PENDING,
+                net.sabafly.mailbox.api.model.CodStatus.REJECTED,
+                dummyReturn).join());
+        assertEquals(MailException.ErrorCode.UNSUPPORTED_OPERATION, nonAtomicEx.errorCode());
+
+        UUID nullReturnMailId = UUID.randomUUID();
+        when(minimalMailStore.transitionCodStatus(
+                nullReturnMailId,
+                net.sabafly.mailbox.api.model.CodStatus.PENDING,
+                net.sabafly.mailbox.api.model.CodStatus.REJECTED,
+                null,
+                null)).thenReturn(CompletableFuture.completedFuture(true));
+        assertTrue(minimalMailStore.cancelCodAndCreateReturnMail(
+                nullReturnMailId,
+                net.sabafly.mailbox.api.model.CodStatus.PENDING,
+                net.sabafly.mailbox.api.model.CodStatus.REJECTED,
+                null).join());
+
+        // 2. UserLifecycleGuard ownership token prevents failed/wrong-token release from unlocking active unregister
+        UserLifecycleGuard guard = new UserLifecycleGuard();
+        UUID guardedUser = UUID.randomUUID();
+        UserLifecycleGuard.UnregisterTicket firstTicket = guard.beginUnregister(guardedUser);
+        MailException dupUnregEx = assertThrowsMailException(() -> guard.beginUnregister(guardedUser));
+        assertEquals(MailException.ErrorCode.COD_STATE_INVALID, dupUnregEx.errorCode());
+        guard.endUnregister(guardedUser, firstTicket.token() + 999L);
+        MailException stillLockedEx = assertThrowsMailException(() -> guard.acquireSend(guardedUser, guardedUser));
+        assertEquals(MailException.ErrorCode.USER_DISABLED, stillLockedEx.errorCode());
+        guard.endUnregister(guardedUser, firstTicket.token());
+        assertDoesNotThrow(() -> {
+            guard.acquireSend(guardedUser, guardedUser);
+            guard.releaseSend(guardedUser, guardedUser);
+        });
+
+        // 3. Cancelling returned unregisterUser future does not leak lifecycleGuard
+        UUID cancelTargetId = UUID.randomUUID();
+        userService.registerPlayer(cancelTargetId, "CancelTarget").join();
+        lifecycleGuard.acquireSend(cancelTargetId, cancelTargetId);
+        CompletableFuture<Void> unregFuture = userService.unregisterUser(cancelTargetId, false);
+        assertTrue(unregFuture.cancel(true));
+        lifecycleGuard.releaseSend(cancelTargetId, cancelTargetId);
+        long deadline = System.currentTimeMillis() + 5000L;
+        while (userService.isPlayerRegistered(cancelTargetId).join() && System.currentTimeMillis() < deadline) {
+            Thread.yield();
+        }
+        assertFalse(userService.isPlayerRegistered(cancelTargetId).join());
+        assertDoesNotThrow(() -> {
+            lifecycleGuard.acquireSend(cancelTargetId, cancelTargetId);
+            lifecycleGuard.releaseSend(cancelTargetId, cancelTargetId);
+        });
+
+        // 4. 250-char COD subject is clamped to <= 255 chars on return mail during force unregister
+        UUID longSenderId = UUID.randomUUID();
+        UUID longReceiverId = UUID.randomUUID();
+        PlayerUser longSender = userService.registerPlayer(longSenderId, "LongSender").join();
+        PlayerUser longReceiver = userService.registerPlayer(longReceiverId, "LongReceiver").join();
+        String longSubject = "A".repeat(250);
+        mailService.send(MailDraft.builder()
+                .sender(longSender)
+                .receiver(longReceiver)
+                .subject(longSubject)
+                .content("Long COD body")
+                .attachments(List.of(new ItemAttachment(UUID.randomUUID(), "Box", false, dummyIcon, null, null, dummyIcon)))
+                .codPrice(25.0)
+                .build()).join();
+        assertDoesNotThrow(() -> userService.unregisterUser(longReceiverId, true).join());
+        assertFalse(userService.isPlayerRegistered(longReceiverId).join());
+        List<net.sabafly.mailbox.api.storage.StoredMail> returnedMails =
+                database.mails().getAllMails(longSender, net.kyori.adventure.util.TriState.NOT_SET).join();
+        assertEquals(1, returnedMails.size());
+        assertTrue(returnedMails.getFirst().subject().length() <= 255);
+        assertTrue(returnedMails.getFirst().content().contains(longSubject));
+
+        // 5. PluginUser address-fallback resolves canonical UUID before acquiring UserLifecycleGuard
+        PluginUser canonicalPlugin = userService.registerPluginUser("auction", "broker", null).join();
+        UUID buyerId = UUID.randomUUID();
+        PlayerUser buyer = userService.registerPlayer(buyerId, "BrokerBuyer").join();
+        PluginUser freshHandleDifferentUuid = net.sabafly.mailBox.mail.PluginMailUser.createPlugin("broker", "auction", null);
+        assertNotEquals(canonicalPlugin.id(), freshHandleDifferentUuid.id());
+        UserLifecycleGuard.UnregisterTicket pluginTicket = lifecycleGuard.beginUnregister(canonicalPlugin.id());
+        try {
+            MailException blockedByGuard = assertThrowsMailException(() -> mailService.send(MailDraft.builder()
+                    .sender(freshHandleDifferentUuid)
+                    .receiver(buyer)
+                    .subject("Guard check")
+                    .content("Should be blocked by canonical plugin guard")
+                    .build()).join());
+            assertEquals(MailException.ErrorCode.USER_DISABLED, blockedByGuard.errorCode());
+        } finally {
+            lifecycleGuard.endUnregister(canonicalPlugin.id(), pluginTicket.token());
+        }
+
+        // 6. PostDisableHook receives distinct DISABLED vs UNREGISTERED reasons and monotonic generations
+        List<String> hookEvents = new ArrayList<>();
+        userService.setPostDisableHook((uid, reason, gen) -> hookEvents.add(uid + ":" + reason + ":" + gen));
+        UUID hookUserId = UUID.randomUUID();
+        userService.registerPlayer(hookUserId, "HookPlayer").join();
+        long genAfterRegister = userService.currentLifecycleGeneration(hookUserId);
+        userService.disableUser(hookUserId).join();
+        long genAfterDisable = userService.currentLifecycleGeneration(hookUserId);
+        assertTrue(genAfterDisable > genAfterRegister);
+        userService.enableUser(hookUserId).join();
+        long genAfterEnable = userService.currentLifecycleGeneration(hookUserId);
+        assertTrue(genAfterEnable > genAfterDisable);
+        userService.unregisterUser(hookUserId, false).join();
+        long genAfterUnregister = userService.currentLifecycleGeneration(hookUserId);
+        assertTrue(genAfterUnregister > genAfterEnable);
+        assertEquals(List.of(
+                hookUserId + ":DISABLED:" + genAfterDisable,
+                hookUserId + ":UNREGISTERED:" + genAfterUnregister), hookEvents);
+
+        // 7. Disabled user is rejected by JDBC tryDeliverAnnouncementMail and guarded by lifecycleGuard
+        UUID annUserId = UUID.randomUUID();
+        userService.registerPlayer(annUserId, "AnnUser").join();
+        net.sabafly.mailbox.api.model.MailTemplate tmpl = templateService.create(b -> b
+                .subject("Server Notice")
+                .content("Hello!")).join();
+        net.sabafly.mailbox.api.model.TemplateAnnouncement ann = templateService.announce(tmpl.id(), null).join();
+        UUID disabledAnnUserId = UUID.randomUUID();
+        PlayerUser disabledAnnUser = userService.registerPlayer(disabledAnnUserId, "DisabledAnnUser").join();
+        userService.disableUser(disabledAnnUserId).join();
+        assertEquals(0, templateService.deliverActiveAnnouncements(disabledAnnUser));
+        net.sabafly.mailbox.api.storage.StoredTemplateAnnouncement storedAnn =
+                database.announcements().orElseThrow().getAnnouncement(ann.id()).join().orElseThrow();
+        net.sabafly.mailbox.api.storage.StoredMail directMail = new net.sabafly.mailbox.api.storage.StoredMail(
+                UUID.randomUUID(),
+                userService.systemUser(),
+                disabledAnnUser,
+                "Server Notice",
+                "Hello!",
+                List.of(),
+                false,
+                java.time.LocalDateTime.now(),
+                0.0,
+                net.sabafly.mailbox.api.model.CodStatus.NONE,
+                null,
+                null,
+                net.sabafly.mailbox.api.model.MailMetadata.empty());
+        assertFalse(database.announcements().orElseThrow()
+                .tryDeliverAnnouncementMail(disabledAnnUser, storedAnn, directMail).join());
     }
 }

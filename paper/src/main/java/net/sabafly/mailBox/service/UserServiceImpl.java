@@ -34,6 +34,8 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 
@@ -41,6 +43,16 @@ import static net.sabafly.mailBox.storage.StorageFutures.await;
 
 @NullMarked
 public class UserServiceImpl implements UserService {
+
+    public enum InboxCloseReason {
+        DISABLED,
+        UNREGISTERED
+    }
+
+    @FunctionalInterface
+    public interface PostDisableHook {
+        void onUserUnavailable(UUID userId, InboxCloseReason reason, long lifecycleGeneration);
+    }
 
     private static final Logger LOGGER = LoggerFactory.getLogger(UserServiceImpl.class);
     private static final int PENDING_COD_BATCH_SIZE = 100;
@@ -52,8 +64,9 @@ public class UserServiceImpl implements UserService {
     private final BiFunction<UUID, Boolean, CompletableFuture<?>> forceCancelCodHook;
     private final BiFunction<UUID, String, OfflinePlayer> offlinePlayerResolver;
     private final UserLifecycleGuard lifecycleGuard;
+    private final ConcurrentHashMap<UUID, AtomicLong> lifecycleGenerations = new ConcurrentHashMap<>();
     private volatile Consumer<PlayerUser> postRegisterHook = _ -> {};
-    private volatile Consumer<UUID> postDisableHook = _ -> {};
+    private volatile PostDisableHook postDisableHook = (_, _, _) -> {};
 
     public UserServiceImpl(
             DataStore dataStore,
@@ -109,8 +122,18 @@ public class UserServiceImpl implements UserService {
         this.postRegisterHook = Objects.requireNonNull(postRegisterHook, "postRegisterHook");
     }
 
-    public void setPostDisableHook(Consumer<UUID> postDisableHook) {
+    public void setPostDisableHook(PostDisableHook postDisableHook) {
         this.postDisableHook = Objects.requireNonNull(postDisableHook, "postDisableHook");
+    }
+
+    public long currentLifecycleGeneration(UUID userId) {
+        Objects.requireNonNull(userId, "userId");
+        AtomicLong counter = lifecycleGenerations.get(userId);
+        return counter != null ? counter.get() : 0L;
+    }
+
+    private long advanceLifecycleGeneration(UUID userId) {
+        return lifecycleGenerations.computeIfAbsent(userId, _ -> new AtomicLong(0L)).incrementAndGet();
     }
 
     @Override
@@ -181,11 +204,12 @@ public class UserServiceImpl implements UserService {
         if (event.isCancelled()) {
             throw MailException.cancelled("Player registration cancelled: " + playerId);
         }
-        PlayerMailUser mailUser = new PlayerMailUser(offlinePlayer, address, UserStatus.ACTIVE);
+        PlayerMailUser mailUser = new PlayerMailUser(offlinePlayer, address, UserStatus.ACTIVE, name);
         boolean created = await(dataStore.users().createUser(mailUser));
         if (!created) {
             throw MailException.userAlreadyExists(playerId.toString());
         }
+        advanceLifecycleGeneration(playerId);
         try {
             postRegisterHook.accept(mailUser);
         } catch (RuntimeException e) {
@@ -223,16 +247,16 @@ public class UserServiceImpl implements UserService {
             return Optional.empty();
         }
         Key address = Key.key("minecraft", MailUser.sanitizeName(name));
-        PlayerMailUser updated = new PlayerMailUser(offlinePlayer, address, existingPlayer.status());
+        PlayerMailUser updated = new PlayerMailUser(offlinePlayer, address, existingPlayer.status(), name);
         boolean saved = await(dataStore.users().updateUser(updated));
         if (!saved) {
             return Optional.empty();
         }
-        // Re-read persisted user so any address-collision fallback retains the actual stored address
+        // Re-read persisted user so any address-collision fallback retains the actual stored address,
+        // and concurrent deletion returns empty rather than a stale in-memory instance.
         return await(dataStore.users().getUser(playerId))
                 .filter(PlayerUser.class::isInstance)
-                .map(PlayerUser.class::cast)
-                .or(() -> Optional.of(updated));
+                .map(PlayerUser.class::cast);
     }
 
     @Override
@@ -270,9 +294,10 @@ public class UserServiceImpl implements UserService {
                 throw MailException.userNotFound(userId.toString());
             }
             statsEvictor.accept(userId);
+            long generation = advanceLifecycleGeneration(userId);
             if (targetStatus == UserStatus.DISABLED) {
                 try {
-                    postDisableHook.accept(userId);
+                    postDisableHook.onUserUnavailable(userId, InboxCloseReason.DISABLED, generation);
                 } catch (RuntimeException e) {
                     LOGGER.warn("Post-disable hook failed for user {}", userId, e);
                 }
@@ -298,7 +323,13 @@ public class UserServiceImpl implements UserService {
             return CompletableFuture.failedFuture(
                     MailException.unsupportedOperation("Cannot unregister system user"));
         }
-        return lifecycleGuard.beginUnregister(userId)
+        final UserLifecycleGuard.UnregisterTicket ticket;
+        try {
+            ticket = lifecycleGuard.beginUnregister(userId);
+        } catch (MailException e) {
+            return CompletableFuture.failedFuture(e);
+        }
+        CompletableFuture<Void> internalFuture = ticket.ready()
                 .thenCompose(_ -> executor.supplyAsync(() -> prepareUnregister(userId, force)))
                 .thenCompose(plan -> {
                     CompletableFuture<Void> cancelChain = CompletableFuture.completedFuture(null);
@@ -314,14 +345,16 @@ public class UserServiceImpl implements UserService {
                             throw MailException.userNotFound(userId.toString());
                         }
                         statsEvictor.accept(userId);
+                        long generation = advanceLifecycleGeneration(userId);
                         try {
-                            postDisableHook.accept(userId);
+                            postDisableHook.onUserUnavailable(userId, InboxCloseReason.UNREGISTERED, generation);
                         } catch (RuntimeException e) {
                             LOGGER.warn("Post-disable hook failed during unregister for user {}", userId, e);
                         }
                     }));
                 })
-                .whenComplete((_, _) -> lifecycleGuard.endUnregister(userId));
+                .whenComplete((_, _) -> lifecycleGuard.endUnregister(userId, ticket.token()));
+        return internalFuture.copy();
     }
 
     private record UnregisterPlan(

@@ -54,6 +54,7 @@ public class InboxDialogScreen extends DialogScreen {
 
     private final MailServiceImpl mailService;
     private final @Nullable UserService userService;
+    private final long lifecycleGeneration;
     private InboxState state;
 
     public InboxDialogScreen(
@@ -61,7 +62,7 @@ public class InboxDialogScreen extends DialogScreen {
             ScreenNavigator navigator,
             MailUser owner,
             MailServiceImpl mailService) {
-        this(viewer, navigator, owner, mailService, null);
+        this(viewer, navigator, owner, mailService, null, 0L);
     }
 
     public InboxDialogScreen(
@@ -70,14 +71,29 @@ public class InboxDialogScreen extends DialogScreen {
             MailUser owner,
             MailServiceImpl mailService,
             @Nullable UserService userService) {
+        this(viewer, navigator, owner, mailService, userService, 0L);
+    }
+
+    public InboxDialogScreen(
+            Player viewer,
+            ScreenNavigator navigator,
+            MailUser owner,
+            MailServiceImpl mailService,
+            @Nullable UserService userService,
+            long lifecycleGeneration) {
         super(viewer, navigator);
         this.mailService = Objects.requireNonNull(mailService, "mailService");
         this.userService = userService;
+        this.lifecycleGeneration = lifecycleGeneration;
         this.state = InboxState.initial(owner, Math.max(1, config().mail.inboxPageSize));
     }
 
     public boolean isOwnInbox() {
         return state.owner().id().equals(viewer.getUniqueId());
+    }
+
+    public long lifecycleGeneration() {
+        return lifecycleGeneration;
     }
 
     private boolean canManageOthers() {

@@ -51,7 +51,7 @@ public class UserConverter {
 
     public static byte[] toJson(MailUser user) {
         BaseUser<?> baseUser = switch (user) {
-            case PlayerMailUser playerMailUser -> new PlayerUser(playerMailUser.player());
+            case PlayerMailUser playerMailUser -> new PlayerUser(playerMailUser.player(), playerMailUser.persistedName());
             case PluginMailUser pluginMailUser ->
                 new PluginUser(pluginMailUser.namespace(), pluginMailUser.name(), pluginMailUser.skinId());
             case SystemMailUser systemMailUser -> new DummyUser(systemMailUser.name(), systemMailUser.skinId());
@@ -116,9 +116,15 @@ public class UserConverter {
 
     static class PlayerUser extends BaseUser<PlayerMailUser> {
         public final OfflinePlayer player;
+        public final @Nullable String name;
 
         PlayerUser(OfflinePlayer player) {
+            this(player, null);
+        }
+
+        PlayerUser(OfflinePlayer player, @Nullable String name) {
             this.player = Objects.requireNonNull(player, "player");
+            this.name = (name != null && !name.isBlank()) ? name : null;
         }
 
         @Override
@@ -132,17 +138,17 @@ public class UserConverter {
             if (resolvedKey == null) {
                 throw new IllegalStateException("Cannot determine key for player user: " + uuid);
             }
-            return new PlayerMailUser(this.player, resolvedKey, status);
+            return new PlayerMailUser(this.player, resolvedKey, status, this.name);
         }
 
         @SuppressWarnings("PatternValidation")
         @Override
         protected @Nullable Key defaultKey() {
-            var name = this.player.getName();
-            if (name == null || name.isBlank()) {
+            var resolvedName = (this.name != null && !this.name.isBlank()) ? this.name : this.player.getName();
+            if (resolvedName == null || resolvedName.isBlank()) {
                 return null;
             }
-            return Key.key("minecraft", MailUser.sanitizeName(name));
+            return Key.key("minecraft", MailUser.sanitizeName(resolvedName));
         }
 
         static class PlayerUserDeserializer implements JsonDeserializer<PlayerUser> {
@@ -159,7 +165,8 @@ public class UserConverter {
                 var player = OFFLINE_PLAYER_GSON.fromJson(jsonObj.get("player"), OfflinePlayer.class);
                 if (player == null)
                     throw new JsonParseException("Player cannot be null");
-                return new PlayerUser(player);
+                String persistedName = readOptionalString(jsonObj, "name");
+                return new PlayerUser(player, persistedName);
             }
         }
     }

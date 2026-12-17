@@ -2144,7 +2144,7 @@ public abstract class JdbcDataStore implements DataStore {
         try {
             return supplyInTransaction(conn -> {
                 String userStatus = runner.query(conn,
-                        "SELECT status FROM mailbox_users WHERE uuid = ?",
+                        "SELECT status FROM mailbox_users WHERE uuid = ? FOR UPDATE",
                         rs -> rs.next() ? rs.getString("status") : null,
                         userIdStr);
                 if (userStatus == null || parseUserStatus(userStatus) != UserStatus.ACTIVE) {
@@ -2947,6 +2947,13 @@ public abstract class JdbcDataStore implements DataStore {
         String annIdStr = announcement.id().toString();
         try {
             return supplyInTransaction(conn -> {
+                String userStatus = runner.query(conn,
+                        "SELECT status FROM mailbox_users WHERE uuid = ? FOR UPDATE",
+                        rs -> rs.next() ? rs.getString("status") : null,
+                        userIdStr);
+                if (userStatus == null || parseUserStatus(userStatus) != UserStatus.ACTIVE) {
+                    return false;
+                }
                 try {
                     runner.execute(conn,
                             "INSERT INTO mailbox_user_announcements (user_id, announcement_id, delivered_at) VALUES (?, ?, ?)",

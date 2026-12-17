@@ -8,6 +8,7 @@ import net.sabafly.mailbox.api.model.PluginUser;
 import net.sabafly.mailbox.api.model.SystemUser;
 import net.sabafly.mailbox.api.model.UserStatus;
 import net.sabafly.mailbox.api.storage.DataStoreCapabilities;
+import net.sabafly.mailbox.api.storage.MailStore;
 import org.jspecify.annotations.Nullable;
 
 import java.util.List;
@@ -25,6 +26,10 @@ import java.util.concurrent.CompletableFuture;
  * resolution ({@link #findById(UUID)} / {@link #findByAddress(Key)}) required to deliver
  * mail while a player is connected. Headless operations on a slave with no connected
  * players require a player-independent transport (such as Valkey/Redis or direct DB).
+ * {@link #unregisterUser(UUID, boolean)} additionally requires the active
+ * {@link MailStore} to implement {@link MailStore#getPendingCodMailsBySender(UUID)}
+ * (and atomic {@link MailStore#cancelCodAndCreateReturnMail} when {@code force} is
+ * {@code true} and incoming pending COD mails must be returned).
  * Lookups for arbitrary offline users depend on
  * {@link DataStoreCapabilities#supportsOfflineUserAccess()}, and global user enumeration
  * ({@link #listAll()}) depends on
@@ -129,19 +134,20 @@ public interface UserService {
     /**
      * Permanently unregisters and removes a user and their inbox data.
      *
-     * <p>If the user has pending COD received mails:
+     * <p>If the user has pending incoming or outgoing COD mails:
      * <ul>
      *     <li>When {@code force} is {@code false}, fails with
      *         {@link MailException.ErrorCode#COD_STATE_INVALID}.</li>
-     *     <li>When {@code force} is {@code true}, returns/cancels pending COD mails to their
-     *         senders before removing the user.</li>
+     *     <li>When {@code force} is {@code true}, returns incoming pending COD mails to their
+     *         senders (excluding self-sent and system-sent COD mails) and cancels outgoing
+     *         pending COD mails without creating return mails before removing the user.</li>
      * </ul>
      *
      * <p>Fires {@link net.sabafly.mailbox.api.event.UserUnregisterEvent} before deleting.
      * {@link SystemUser} cannot be unregistered.
      *
      * @param userId target user UUID
-     * @param force  whether to force-return pending COD mails prior to deletion
+     * @param force  whether to force-resolve pending incoming and outgoing COD mails prior to deletion
      * @return completion future
      */
     CompletableFuture<Void> unregisterUser(UUID userId, boolean force);
