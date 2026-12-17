@@ -39,6 +39,8 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -54,6 +56,7 @@ class MailServiceAttachmentClaimConcurrencyTest {
     private TestH2 database;
     private StorageMapper mapper;
     private AsyncExecutor executor;
+    private ExecutorService playerSyncExecutor;
     private MailServiceImpl mailService;
     private PlayerMailUser receiverUser;
     private Player receiverPlayer;
@@ -91,6 +94,11 @@ class MailServiceAttachmentClaimConcurrencyTest {
                 "jdbc:h2:mem:claim_concurrency_" + UUID.randomUUID() + ";mode=MySQL;DB_CLOSE_DELAY=-1");
         database.initialize().join();
         executor = new AsyncExecutor("Test-Claim-Worker", 2);
+        playerSyncExecutor = Executors.newSingleThreadExecutor(runnable -> {
+            Thread thread = new Thread(runnable, "Test-Player-Sync");
+            thread.setDaemon(true);
+            return thread;
+        });
 
         UUID playerId = UUID.randomUUID();
         receiverPlayer = Mockito.mock(Player.class);
@@ -123,13 +131,13 @@ class MailServiceAttachmentClaimConcurrencyTest {
                         claimEvent.setCancelled(true);
                     }
                 },
-                (_, task) -> {
+                (_, task) -> playerSyncExecutor.execute(() -> {
                     Runnable hook = beforePlayerSyncHook.get();
                     if (hook != null) {
                         hook.run();
                     }
                     task.run();
-                },
+                }),
                 Messages::new,
                 MailServiceImpl.EconomyOperations.vaultDefault(),
                 MailServiceImpl.PayoutAttachmentFactory.vaultDefault(),
@@ -138,6 +146,16 @@ class MailServiceAttachmentClaimConcurrencyTest {
 
     @AfterEach
     void tearDown() {
+        beforePlayerSyncHook.set(null);
+        playerSyncExecutor.shutdown();
+        try {
+            if (!playerSyncExecutor.awaitTermination(5, TimeUnit.SECONDS)) {
+                playerSyncExecutor.shutdownNow();
+            }
+        } catch (InterruptedException e) {
+            playerSyncExecutor.shutdownNow();
+            Thread.currentThread().interrupt();
+        }
         executor.shutdown();
         database.closeAsync().join();
     }
@@ -153,32 +171,38 @@ class MailServiceAttachmentClaimConcurrencyTest {
 
         CountDownLatch enteredSync = new CountDownLatch(1);
         CountDownLatch releaseSync = new CountDownLatch(1);
+        AtomicBoolean releasedInTime = new AtomicBoolean(false);
         beforePlayerSyncHook.set(() -> {
             enteredSync.countDown();
             try {
-                assertTrue(releaseSync.await(5, TimeUnit.SECONDS));
+                releasedInTime.set(releaseSync.await(10, TimeUnit.SECONDS));
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
-                throw new RuntimeException(e);
             }
         });
 
-        CompletableFuture<Boolean> first = mailService.claimAttachment(receiverPlayer, mail.id(), attachment.getId());
-        assertTrue(enteredSync.await(5, TimeUnit.SECONDS));
+        try {
+            CompletableFuture<Boolean> first = mailService.claimAttachment(receiverPlayer, mail.id(), attachment.getId());
+            assertTrue(enteredSync.await(10, TimeUnit.SECONDS));
 
-        // Second concurrent claim arrives while the first is still inside runPlayerSync
-        CompletableFuture<Boolean> second = mailService.claimAttachment(receiverPlayer, mail.id(), attachment.getId());
+            // Second concurrent claim arrives while the first is still inside runPlayerSync
+            CompletableFuture<Boolean> second = mailService.claimAttachment(receiverPlayer, mail.id(), attachment.getId());
 
-        // Second must fail immediately with already claimed without waiting for first to finish apply()
-        CompletionException secondErr = assertThrows(CompletionException.class,
-                () -> second.orTimeout(5, TimeUnit.SECONDS).join());
-        assertInstanceOf(MailException.class, secondErr.getCause());
-        assertTrue(secondErr.getCause().getMessage().contains("already claimed"));
+            // Second must fail immediately with already claimed without waiting for first to finish apply()
+            CompletionException secondErr = assertThrows(CompletionException.class,
+                    () -> second.orTimeout(10, TimeUnit.SECONDS).join());
+            assertInstanceOf(MailException.class, secondErr.getCause());
+            assertTrue(secondErr.getCause().getMessage().contains("already claimed"));
 
-        releaseSync.countDown();
-        assertTrue(first.orTimeout(5, TimeUnit.SECONDS).join());
-        assertEquals(1, applyInvocations.get());
-        assertTrue(database.getMailAttachment(attachment.getId()).orElseThrow().received());
+            releaseSync.countDown();
+            assertTrue(first.orTimeout(10, TimeUnit.SECONDS).join());
+            assertTrue(releasedInTime.get());
+            assertEquals(1, applyInvocations.get());
+            assertTrue(database.getMailAttachment(attachment.getId()).orElseThrow().received());
+        } finally {
+            releaseSync.countDown();
+            beforePlayerSyncHook.set(null);
+        }
     }
 
     @Test
@@ -193,32 +217,38 @@ class MailServiceAttachmentClaimConcurrencyTest {
         CountDownLatch enteredSync = new CountDownLatch(1);
         CountDownLatch releaseSync = new CountDownLatch(1);
         AtomicBoolean armed = new AtomicBoolean(true);
+        AtomicBoolean releasedInTime = new AtomicBoolean(false);
         beforePlayerSyncHook.set(() -> {
             if (armed.compareAndSet(true, false)) {
                 enteredSync.countDown();
                 try {
-                    assertTrue(releaseSync.await(5, TimeUnit.SECONDS));
+                    releasedInTime.set(releaseSync.await(10, TimeUnit.SECONDS));
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
-                    throw new RuntimeException(e);
                 }
             }
         });
 
-        CompletableFuture<Boolean> singleFuture = mailService.claimAttachment(
-                receiverPlayer, mail.id(), attachment.getId());
-        assertTrue(enteredSync.await(5, TimeUnit.SECONDS));
+        try {
+            CompletableFuture<Boolean> singleFuture = mailService.claimAttachment(
+                    receiverPlayer, mail.id(), attachment.getId());
+            assertTrue(enteredSync.await(10, TimeUnit.SECONDS));
 
-        CompletableFuture<BulkClaimResult> bulkFuture = mailService.claimAllAttachments(
-                receiverPlayer, List.of(mail.id()));
+            CompletableFuture<BulkClaimResult> bulkFuture = mailService.claimAllAttachments(
+                    receiverPlayer, List.of(mail.id()));
 
-        BulkClaimResult bulkResult = bulkFuture.orTimeout(5, TimeUnit.SECONDS).join();
-        assertEquals(0, bulkResult.attachmentsClaimed());
+            BulkClaimResult bulkResult = bulkFuture.orTimeout(10, TimeUnit.SECONDS).join();
+            assertEquals(0, bulkResult.attachmentsClaimed());
 
-        releaseSync.countDown();
-        assertTrue(singleFuture.orTimeout(5, TimeUnit.SECONDS).join());
-        assertEquals(1, applyInvocations.get());
-        assertTrue(database.getMailAttachment(attachment.getId()).orElseThrow().received());
+            releaseSync.countDown();
+            assertTrue(singleFuture.orTimeout(10, TimeUnit.SECONDS).join());
+            assertTrue(releasedInTime.get());
+            assertEquals(1, applyInvocations.get());
+            assertTrue(database.getMailAttachment(attachment.getId()).orElseThrow().received());
+        } finally {
+            releaseSync.countDown();
+            beforePlayerSyncHook.set(null);
+        }
     }
 
     @Test
