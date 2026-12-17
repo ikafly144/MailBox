@@ -5,7 +5,9 @@ import net.sabafly.mailBox.MailBox;
 import net.sabafly.mailBox.notification.NotificationService;
 import net.sabafly.mailBox.service.MailServiceImpl;
 import net.sabafly.mailBox.storage.StorageMapper;
+import net.sabafly.mailbox.api.model.PlayerUser;
 import net.sabafly.mailbox.api.storage.DataStore;
+import net.sabafly.mailbox.api.storage.UserStore;
 import net.sabafly.mailbox.api.storage.DataStoreCapabilities;
 import net.sabafly.mailbox.api.storage.NotificationEvent;
 import net.sabafly.mailbox.api.storage.NotificationStore;
@@ -145,7 +147,7 @@ class ScheduleManagerTest {
         FakeSubscription subscription = new FakeSubscription();
 
         when(store.id()).thenReturn("master-push-no-templates");
-        when(store.capabilities()).thenReturn(new DataStoreCapabilities(true, true, false, false, true));
+        when(store.capabilities()).thenReturn(new DataStoreCapabilities(true, true, false, false, true, true, true));
         when(store.notifications()).thenReturn(notificationStore);
         when(store.templates()).thenReturn(Optional.empty());
         when(notificationStore.subscribeNotifications(any())).thenReturn(subscription);
@@ -182,7 +184,7 @@ class ScheduleManagerTest {
         FakeSubscription subscription = new FakeSubscription();
 
         when(store.id()).thenReturn("master-push-templates");
-        when(store.capabilities()).thenReturn(new DataStoreCapabilities(true, true, true, true, true));
+        when(store.capabilities()).thenReturn(new DataStoreCapabilities(true, true, true, true, true, true, true));
         when(store.notifications()).thenReturn(notificationStore);
         when(store.templates()).thenReturn(Optional.of(templateStore));
         when(notificationStore.subscribeNotifications(any())).thenReturn(subscription);
@@ -214,7 +216,7 @@ class ScheduleManagerTest {
         NotificationStore notificationStore = mock(NotificationStore.class);
 
         when(store.id()).thenReturn("slave-polling");
-        when(store.capabilities()).thenReturn(new DataStoreCapabilities(false, false, true, true, true));
+        when(store.capabilities()).thenReturn(new DataStoreCapabilities(false, false, true, true, true, false, false));
         when(store.notifications()).thenReturn(notificationStore);
         when(store.templates()).thenReturn(Optional.empty());
 
@@ -370,5 +372,65 @@ class ScheduleManagerTest {
         assertFalse(noopManager.isCodSchedulingActive());
         assertEquals(1, noopScheduler.entries.size());
         noopManager.stop();
+    }
+
+    @Test
+    void pushNotificationSkipsDisabledAndUnregisteredUsers() {
+        UUID activeId = UUID.randomUUID();
+        UUID disabledId = UUID.randomUUID();
+        UUID unregisteredId = UUID.randomUUID();
+        Player activePlayer = mock(Player.class);
+        Player disabledPlayer = mock(Player.class);
+        Player unregisteredPlayer = mock(Player.class);
+        NotificationService notificationService = mock(NotificationService.class);
+
+        PlayerUser activeUser = mock(PlayerUser.class);
+        when(activeUser.isActive()).thenReturn(true);
+        PlayerUser disabledUser = mock(PlayerUser.class);
+        when(disabledUser.isActive()).thenReturn(false);
+
+        DataStore store = mock(DataStore.class);
+        NotificationStore notifStore = mock(NotificationStore.class);
+        UserStore userStore = mock(UserStore.class);
+        when(store.id()).thenReturn("push-store");
+        when(store.capabilities()).thenReturn(DataStoreCapabilities.fullProxy());
+        when(store.notifications()).thenReturn(notifStore);
+        when(store.users()).thenReturn(userStore);
+        when(notifStore.subscribeNotifications(any())).thenReturn(new NotificationSubscription() {
+            @Override
+            public boolean isActive() {
+                return true;
+            }
+
+            @Override
+            public void unsubscribe() {
+            }
+        });
+        when(userStore.getUser(activeId)).thenReturn(java.util.concurrent.CompletableFuture.completedFuture(Optional.of(activeUser)));
+        when(userStore.getUser(disabledId)).thenReturn(java.util.concurrent.CompletableFuture.completedFuture(Optional.of(disabledUser)));
+        when(userStore.getUser(unregisteredId)).thenReturn(java.util.concurrent.CompletableFuture.completedFuture(Optional.empty()));
+
+        Map<UUID, Player> online = Map.of(
+                activeId, activePlayer,
+                disabledId, disabledPlayer,
+                unregisteredId, unregisteredPlayer);
+        ScheduleManager manager = new ScheduleManager(
+                mock(MailBox.class),
+                store,
+                StorageMapper.DEFAULT,
+                mock(MailServiceImpl.class),
+                notificationService,
+                _ -> {},
+                new RecordingScheduler(),
+                online::get);
+        manager.start();
+
+        manager.handlePushNotification(NotificationEvent.newMail(activeId, 2));
+        manager.handlePushNotification(NotificationEvent.newMail(disabledId, 3));
+        manager.handlePushNotification(NotificationEvent.newMail(unregisteredId, 1));
+
+        verify(notificationService, times(1)).notifyNewMail(activePlayer, 2);
+        verifyNoMoreInteractions(notificationService);
+        manager.stop();
     }
 }

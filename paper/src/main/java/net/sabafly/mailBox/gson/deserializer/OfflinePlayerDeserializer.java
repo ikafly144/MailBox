@@ -5,7 +5,6 @@ import org.bukkit.Bukkit;
 import org.bukkit.OfflinePlayer;
 
 import java.lang.reflect.Type;
-import java.util.Optional;
 import java.util.UUID;
 
 public class OfflinePlayerDeserializer implements JsonDeserializer<OfflinePlayer>, JsonSerializer<OfflinePlayer> {
@@ -19,8 +18,7 @@ public class OfflinePlayerDeserializer implements JsonDeserializer<OfflinePlayer
         } catch (IllegalArgumentException exception) {
             throw new JsonParseException("Invalid UUID format: " + json.getAsString(), exception);
         }
-        return Optional.of(Bukkit.getOfflinePlayer(uuid)).filter(o -> o.hasPlayedBefore() || o.isOnline())
-                .orElseThrow();
+        return Bukkit.getOfflinePlayer(uuid);
     }
 
     @Override

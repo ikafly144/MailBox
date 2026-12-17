@@ -13,6 +13,7 @@ import net.sabafly.mailBox.module.ModuleManagerImpl;
 import net.sabafly.mailBox.module.builtin.attachments.BuiltinAttachmentsModule;
 import net.sabafly.mailBox.module.builtin.packetevents.PacketEventsModule;
 import net.sabafly.mailBox.module.builtin.placeholderapi.PlaceholderApiModule;
+import net.sabafly.mailBox.module.builtin.registration.RegistrationWizardModule;
 import net.sabafly.mailBox.module.builtin.storage.h2.H2DataStoreModule;
 import net.sabafly.mailBox.module.builtin.storage.mysql.MySqlDataStoreModule;
 import net.sabafly.mailBox.module.builtin.vault.VaultModule;
@@ -26,6 +27,7 @@ import net.sabafly.mailBox.service.MailBoxApiImpl;
 import net.sabafly.mailBox.service.MailServiceImpl;
 import net.sabafly.mailBox.service.PlayerMailStatsCache;
 import net.sabafly.mailBox.service.TemplateServiceImpl;
+import net.sabafly.mailBox.service.UserLifecycleGuard;
 import net.sabafly.mailBox.service.UserServiceImpl;
 import net.sabafly.mailBox.storage.StorageFutures;
 import net.sabafly.mailBox.ui.core.UiManager;
@@ -109,6 +111,7 @@ public final class MailBox extends JavaPlugin {
         // Reserve Stage 2 built-in IDs before Stage 1 JAR discovery so external JARs cannot claim them.
         this.moduleManager.reserveBuiltinIds(List.of(
                 BuiltinAttachmentsModule.ID,
+                RegistrationWizardModule.ID,
                 VaultModule.ID,
                 PlaceholderApiModule.ID,
                 PacketEventsModule.ID));
@@ -158,7 +161,7 @@ public final class MailBox extends JavaPlugin {
                 this.extensions::notificationChannels,
                 NotificationService.PreferenceStore.dataStore(this.dataStore.notifications()));
 
-        var userService = new UserServiceImpl(this.dataStore, this.asyncExecutor);
+        var lifecycleGuard = new UserLifecycleGuard();
         var mailService = new MailServiceImpl(
                 this.dataStore,
                 this.asyncExecutor,
@@ -166,6 +169,14 @@ public final class MailBox extends JavaPlugin {
                 this.extensions::hasAvailableEconomy,
                 eventBus,
                 this.statsCache::invalidateAndRefresh);
+        mailService.setLifecycleGuard(lifecycleGuard);
+        var userService = new UserServiceImpl(
+                this.dataStore,
+                this.asyncExecutor,
+                eventBus,
+                this.statsCache::evict,
+                (mailId, returnToSender) -> mailService.adminForceCancelCod("system:unregister", mailId, returnToSender),
+                lifecycleGuard);
         var templateService = new TemplateServiceImpl(
                 this.dataStore,
                 this.asyncExecutor,
@@ -173,8 +184,11 @@ public final class MailBox extends JavaPlugin {
                 MailBox::config,
                 this.extensions::hasAvailableEconomy,
                 this.statsCache::invalidateAndRefresh);
-        this.uiManager = new UiManager(this, userService, mailService, templateService);
+        templateService.setLifecycleGuard(lifecycleGuard);
+        userService.setPostRegisterHook(templateService::deliverActiveAnnouncements);
+        this.uiManager = new UiManager(this, userService, mailService, templateService, this.moduleManager);
         this.uiManager.register();
+        userService.setPostDisableHook(this.uiManager::closeSelfInbox);
 
         this.api = new MailBoxApiImpl(
                 userService, mailService, templateService, this.uiManager, eventBus, this.moduleManager);
@@ -183,9 +197,10 @@ public final class MailBox extends JavaPlugin {
 
         this.scheduleManager = new ScheduleManager(
                 this, this.dataStore, mailService, this.notificationService, this.statsCache::invalidateAndRefresh);
+        this.scheduleManager.setLifecycleGuard(lifecycleGuard);
         this.scheduleManager.start();
 
-        new PlayerListener(this.scheduleManager, this.statsCache, templateService).register(this);
+        new PlayerListener(this.scheduleManager, this.statsCache, templateService, userService).register(this);
         new MailCommands(this, mailService).registerCommands();
 
         if (!currentVersion().isStable()) {
@@ -230,6 +245,9 @@ public final class MailBox extends JavaPlugin {
         manager.registerBuiltin(
                 PacketEventsModule.descriptor(pluginVersion, pluginAuthors),
                 new PacketEventsModule(this, this.extensions, this.config));
+        manager.registerBuiltin(
+                RegistrationWizardModule.descriptor(pluginVersion, pluginAuthors),
+                new RegistrationWizardModule(Objects.requireNonNull(this.uiManager)));
     }
 
     @Override

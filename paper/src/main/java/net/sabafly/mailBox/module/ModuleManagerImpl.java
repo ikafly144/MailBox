@@ -10,6 +10,7 @@ import net.sabafly.mailbox.api.module.ModuleManager;
 import net.sabafly.mailbox.api.module.ModulePhase;
 import net.sabafly.mailbox.api.module.ModuleSource;
 import net.sabafly.mailbox.api.module.ModuleState;
+import net.sabafly.mailbox.api.service.PlayerRegistrationHandler;
 import net.sabafly.mailbox.api.storage.DataStoreProvider;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
@@ -35,6 +36,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 
@@ -62,6 +64,7 @@ public final class ModuleManagerImpl implements ModuleManager {
     private final Map<String, ManagedModule> modules = new LinkedHashMap<>();
     private final List<String> enableOrder = new ArrayList<>();
     private final Map<String, RegisteredDataStoreProvider> dataStoreProviders = new LinkedHashMap<>();
+    private final List<RegisteredRegistrationHandler> registrationHandlers = new ArrayList<>();
     private final Set<String> reservedBuiltinIds = new HashSet<>();
     private @Nullable String activeDataStoreModuleId;
     private boolean jarsDiscovered;
@@ -173,6 +176,41 @@ public final class ModuleManagerImpl implements ModuleManager {
                     .map(RegisteredDataStoreProvider::provider)
                     .toList();
         }
+    }
+
+    public List<PlayerRegistrationHandler> playerRegistrationHandlers() {
+        synchronized (lock) {
+            return registrationHandlers.stream()
+                    .map(RegisteredRegistrationHandler::handler)
+                    .sorted(Comparator.comparingInt(PlayerRegistrationHandler::priority).reversed())
+                    .toList();
+        }
+    }
+
+    /**
+     * Attempts to launch a registration flow for an unregistered player using the
+     * highest-priority available {@link PlayerRegistrationHandler}.
+     *
+     * @return {@code true} if a handler accepted and started the registration flow
+     */
+    public boolean openPlayerRegistration(UUID playerId, String playerName, Runnable onRegistered) {
+        Objects.requireNonNull(playerId, "playerId");
+        Objects.requireNonNull(playerName, "playerName");
+        Objects.requireNonNull(onRegistered, "onRegistered");
+        for (PlayerRegistrationHandler handler : playerRegistrationHandlers()) {
+            try {
+                if (!handler.isAvailable()) {
+                    continue;
+                }
+                if (handler.openRegistration(playerId, playerName, onRegistered)) {
+                    return true;
+                }
+            } catch (Exception e) {
+                LOGGER.warn("PlayerRegistrationHandler {} failed for {} ({})",
+                        handler.getClass().getName(), playerName, playerId, e);
+            }
+        }
+        return false;
     }
 
     /**
@@ -1136,7 +1174,17 @@ public final class ModuleManagerImpl implements ModuleManager {
         managed.scopedEventBus = scoped;
         Path dataDir = modulesDirectory.resolve(managed.descriptor.id());
         Logger moduleLogger = LoggerFactory.getLogger("MailBox/Module/" + managed.descriptor.id());
-        ModulePhase.Runtime phase = () -> Objects.requireNonNull(apiSupplier.get(), "MailBoxAPI is not initialized");
+        ModulePhase.Runtime phase = new ModulePhase.Runtime() {
+            @Override
+            public MailBoxAPI api() {
+                return Objects.requireNonNull(apiSupplier.get(), "MailBoxAPI is not initialized");
+            }
+
+            @Override
+            public void registerPlayerRegistrationHandler(PlayerRegistrationHandler handler) {
+                ModuleManagerImpl.this.registerPlayerRegistrationHandler(managed.descriptor.id(), scoped, handler);
+            }
+        };
         return new ModuleContextImpl<>(
                 managed.descriptor,
                 phase,
@@ -1179,12 +1227,39 @@ public final class ModuleManagerImpl implements ModuleManager {
         }
     }
 
+    private void registerPlayerRegistrationHandler(
+            String moduleId, ScopedEventBus callerScope, PlayerRegistrationHandler handler) {
+        Objects.requireNonNull(handler, "handler");
+        synchronized (lock) {
+            ManagedModule owner = modules.get(moduleId);
+            boolean activeScope = owner != null
+                    && !owner.disabling
+                    && owner.scopedEventBus == callerScope
+                    && !callerScope.isClosed()
+                    && (owner.state == ModuleState.ENABLED
+                            || owner.state == ModuleState.LOADED
+                            || owner.transitioning);
+            if (!activeScope) {
+                throw new IllegalStateException("Module '" + moduleId
+                        + "' cannot register PlayerRegistrationHandler while not active");
+            }
+            registrationHandlers.add(new RegisteredRegistrationHandler(moduleId, handler));
+            LOGGER.info("Registered PlayerRegistrationHandler (priority={}) from module '{}'",
+                    handler.priority(), moduleId);
+        }
+    }
+
     private void unregisterDataStoreProviders(String moduleId) {
         dataStoreProviders.entrySet().removeIf(entry -> entry.getValue().moduleId().equals(moduleId));
     }
 
+    private void unregisterRegistrationHandlers(String moduleId) {
+        registrationHandlers.removeIf(entry -> entry.moduleId().equals(moduleId));
+    }
+
     private void cleanupModuleResources(ManagedModule managed) {
         unregisterDataStoreProviders(managed.descriptor.id());
+        unregisterRegistrationHandlers(managed.descriptor.id());
         closeScopedEventBus(managed);
     }
 
@@ -1343,6 +1418,9 @@ public final class ModuleManagerImpl implements ModuleManager {
     }
 
     private record RegisteredDataStoreProvider(String moduleId, DataStoreProvider provider) {
+    }
+
+    private record RegisteredRegistrationHandler(String moduleId, PlayerRegistrationHandler handler) {
     }
 
     private static final class BootstrapScope {

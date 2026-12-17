@@ -10,6 +10,12 @@ import java.util.concurrent.CompletableFuture;
  * required core stores ({@link #users()}, {@link #mails()},
  * {@link #attachments()}, {@link #notifications()}) and optional extended
  * stores ({@link #templates()}, {@link #announcements()}).
+ *
+ * <p>Minimum compliance for slave/proxy-backed datastores requires supporting inbox
+ * operations for currently connected registered players and outbound mail delivery
+ * by recipient address/UUID. Extended capabilities such as global user enumeration,
+ * offline user access, metadata queries, templates, and announcements are declared via
+ * {@link #capabilities()}.
  */
 public interface DataStore extends AutoCloseable {
 

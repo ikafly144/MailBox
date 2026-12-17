@@ -18,6 +18,7 @@ public class MailException extends RuntimeException {
     public enum ErrorCode {
         USER_NOT_FOUND,
         USER_ALREADY_EXISTS,
+        USER_DISABLED,
         MAIL_NOT_FOUND,
         MAILBOX_FULL,
         ATTACHMENT_NOT_FOUND,
@@ -59,6 +60,10 @@ public class MailException extends RuntimeException {
 
     public static MailException userAlreadyExists(String detail) {
         return new MailException(ErrorCode.USER_ALREADY_EXISTS, "User already exists: " + detail);
+    }
+
+    public static MailException userDisabled(String detail) {
+        return new MailException(ErrorCode.USER_DISABLED, "User is disabled: " + detail);
     }
 
     public static MailException mailNotFound(UUID mailId) {

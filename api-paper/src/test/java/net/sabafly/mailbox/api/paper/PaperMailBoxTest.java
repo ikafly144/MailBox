@@ -52,8 +52,14 @@ class PaperMailBoxTest {
         UUID mailId = UUID.randomUUID();
         UUID attId = UUID.randomUUID();
 
-        paper.getOrCreatePlayer(offline);
-        verify(users).getOrCreatePlayer(playerId, "Steve");
+        paper.registerPlayer(offline);
+        verify(users).registerPlayer(playerId, "Steve");
+
+        paper.isPlayerRegistered(offline);
+        verify(users).isPlayerRegistered(playerId);
+
+        paper.syncPlayerProfile(offline);
+        verify(users).syncPlayerProfile(playerId, "Steve");
 
         paper.registerPluginUser(plugin, "bank", "skin1");
         verify(users).registerPluginUser("shop", "bank", "skin1");

@@ -526,6 +526,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                                                                                                 })))))))
                                                 .then(buildAnnounceNode())
                                                 .then(AdminMailCommands.buildNode(mailService))
+                                                .then(buildRegisterNode())
                                                 .then(buildInboxNode())
                                                 .build(),
                                 List.of("mailbox"));
@@ -821,6 +822,18 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                         }
                 });
                 return Command.SINGLE_SUCCESS;
+        }
+
+        private static LiteralArgumentBuilder<CommandSourceStack> buildRegisterNode() {
+                return Commands.literal("register")
+                                .requires(source -> source.getExecutor() instanceof Player)
+                                .executes(context -> {
+                                        if (!(context.getSource().getExecutor() instanceof Player player)) {
+                                                throw ERROR_PLAYER_REQUIRED.create();
+                                        }
+                                        MailBox.uiManager().openRegistration(player);
+                                        return Command.SINGLE_SUCCESS;
+                                });
         }
 
         private static LiteralArgumentBuilder<CommandSourceStack> buildInboxNode() {

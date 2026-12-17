@@ -1,10 +1,15 @@
 package net.sabafly.mailBox.listener;
 
-import net.sabafly.mailBox.mail.PlayerMailUser;
+import net.sabafly.mailBox.MailBox;
 import net.sabafly.mailBox.schedule.ScheduleManager;
 import net.sabafly.mailBox.service.PlayerMailStatsCache;
 import net.sabafly.mailBox.service.TemplateServiceImpl;
+import net.sabafly.mailBox.service.UserServiceImpl;
+import net.sabafly.mailbox.api.event.PlayerRegisterEvent;
+import net.sabafly.mailbox.api.exception.MailException;
+import net.sabafly.mailbox.api.model.PlayerUser;
 import org.bukkit.Bukkit;
+import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerJoinEvent;
@@ -15,9 +20,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.Objects;
-
-import static net.sabafly.mailBox.MailBox.dataStore;
-import static net.sabafly.mailBox.storage.StorageFutures.await;
+import java.util.Optional;
+import java.util.concurrent.CompletionException;
 
 @NullMarked
 public class PlayerListener implements Listener {
@@ -27,15 +31,18 @@ public class PlayerListener implements Listener {
     private final ScheduleManager scheduleManager;
     private final PlayerMailStatsCache statsCache;
     private final TemplateServiceImpl templateService;
+    private final UserServiceImpl userService;
     private Plugin plugin;
 
     public PlayerListener(
             ScheduleManager scheduleManager,
             PlayerMailStatsCache statsCache,
-            TemplateServiceImpl templateService) {
+            TemplateServiceImpl templateService,
+            UserServiceImpl userService) {
         this.scheduleManager = Objects.requireNonNull(scheduleManager, "scheduleManager");
         this.statsCache = Objects.requireNonNull(statsCache, "statsCache");
         this.templateService = Objects.requireNonNull(templateService, "templateService");
+        this.userService = Objects.requireNonNull(userService, "userService");
     }
 
     public void register(Plugin plugin) {
@@ -45,19 +52,49 @@ public class PlayerListener implements Listener {
 
     @EventHandler(ignoreCancelled = true)
     public void onPlayerLogin(PlayerJoinEvent event) {
-        var player = event.getPlayer();
+        Player player = event.getPlayer();
+        Bukkit.getAsyncScheduler().runNow(plugin, _ -> handlePlayerJoinAsync(player));
+    }
+
+    void handlePlayerJoinAsync(Player player) {
+        PlayerUser user = resolveOrAutoRegister(player);
+        if (user == null || !user.isActive()) {
+            return;
+        }
         statsCache.warmUp(player.getUniqueId());
-        var mailUser = new PlayerMailUser(player, PlayerMailUser.keyOf(player));
-        Bukkit.getAsyncScheduler().runNow(plugin, _ -> {
-            var user = await(dataStore().users().getOrCreateUser(mailUser));
-            try {
-                templateService.deliverActiveAnnouncements(user);
-            } catch (Exception e) {
-                LOGGER.warn("Failed to deliver active announcements on login for {} ({})",
-                        player.getName(), player.getUniqueId(), e);
+        try {
+            templateService.deliverActiveAnnouncements(user);
+        } catch (Exception e) {
+            LOGGER.warn("Failed to deliver active announcements on login for {} ({})",
+                    player.getName(), player.getUniqueId(), e);
+        }
+        scheduleManager.checkNotify(player, user, true);
+    }
+
+    private PlayerUser resolveOrAutoRegister(Player player) {
+        Optional<PlayerUser> synced = userService.syncPlayerProfile(player).join();
+        if (synced.isPresent()) {
+            return synced.get();
+        }
+        if (!MailBox.config().registration.autoRegisterOnJoin) {
+            return null;
+        }
+        try {
+            return userService.registerPlayer(player, PlayerRegisterEvent.Source.AUTO_JOIN).join();
+        } catch (CompletionException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof MailException mailEx) {
+                if (mailEx.errorCode() == MailException.ErrorCode.CANCELLED) {
+                    return null;
+                }
+                if (mailEx.errorCode() == MailException.ErrorCode.USER_ALREADY_EXISTS) {
+                    return userService.syncPlayerProfile(player).join().orElse(null);
+                }
             }
-            scheduleManager.checkNotify(player, user, true);
-        });
+            LOGGER.warn("Failed to auto-register player {} ({}) on join",
+                    player.getName(), player.getUniqueId(), cause != null ? cause : e);
+            return null;
+        }
     }
 
     @EventHandler

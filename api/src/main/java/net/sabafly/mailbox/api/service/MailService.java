@@ -24,6 +24,26 @@ import java.util.function.Consumer;
 /**
  * Asynchronous service for sending, querying, reading, claiming, and deleting
  * mails.
+ *
+ * <h2>Minimum API Guarantees</h2>
+ * <p>All compliant {@link net.sabafly.mailbox.api.storage.DataStore} implementations
+ * (including Plugin Messaging slave or proxy-backed stores) guarantee inbox operations
+ * for currently connected {@link net.sabafly.mailbox.api.model.UserStatus#ACTIVE}
+ * registered players, as well as sending mail initiated while a player is connected
+ * (including to offline registered recipients via master-side address/UUID resolution
+ * and validation).
+ *
+ * <p>Headless / non-player API operations when no players are connected to a slave
+ * node (such as sending mail from a {@link net.sabafly.mailbox.api.model.PluginUser}
+ * or {@link net.sabafly.mailbox.api.model.SystemUser} on an empty slave server) require
+ * a player-independent transport (for example Valkey/Redis or direct database access)
+ * and may fail on Plugin Messaging-only stores. Accessing arbitrary offline users'
+ * mailboxes depends on
+ * {@link net.sabafly.mailbox.api.storage.DataStoreCapabilities#supportsOfflineUserAccess()},
+ * and metadata-filtered queries depend on
+ * {@link net.sabafly.mailbox.api.storage.DataStoreCapabilities#supportsMetadataQuery()};
+ * unsupported operations fail with
+ * {@link net.sabafly.mailbox.api.exception.MailException.ErrorCode#UNSUPPORTED_OPERATION}.
  */
 public interface MailService {
 

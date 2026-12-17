@@ -31,6 +31,21 @@ public sealed interface MailUser extends Keyed permits PlayerUser, PluginUser, S
     URI skinUrl();
 
     /**
+     * @return lifecycle status of this user ({@link UserStatus#ACTIVE} by default;
+     *         {@link SystemUser} is always {@link UserStatus#ACTIVE})
+     */
+    default UserStatus status() {
+        return UserStatus.ACTIVE;
+    }
+
+    /**
+     * @return {@code true} if this user's status is {@link UserStatus#ACTIVE}
+     */
+    default boolean isActive() {
+        return status() == UserStatus.ACTIVE;
+    }
+
+    /**
      * Sanitizes an arbitrary display name into a valid Adventure key value.
      *
      * @param name raw user name

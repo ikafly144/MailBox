@@ -4,6 +4,7 @@ import net.sabafly.mailBox.MailBox;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.jetbrains.annotations.NotNull;
+import org.jspecify.annotations.Nullable;
 
 public class ThreadUtils {
 
@@ -15,7 +16,11 @@ public class ThreadUtils {
     }
 
     public static void runSync(@NotNull Player player, @NotNull Runnable runnable) {
-        player.getScheduler().run(MailBox.getInstance(), _ -> runnable.run(), null);
+        runSync(player, runnable, null);
+    }
+
+    public static boolean runSync(@NotNull Player player, @NotNull Runnable runnable, @Nullable Runnable retired) {
+        return player.getScheduler().run(MailBox.getInstance(), _ -> runnable.run(), retired) != null;
     }
 
 }

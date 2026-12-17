@@ -13,6 +13,7 @@ import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.sabafly.mailBox.MailBox;
 import net.sabafly.mailBox.configuration.Messages;
 import net.sabafly.mailBox.service.MailServiceImpl;
+import net.sabafly.mailbox.api.service.UserService;
 import net.sabafly.mailBox.ui.compose.ComposeDialogScreen;
 import net.sabafly.mailBox.ui.core.DialogClickScope;
 import net.sabafly.mailBox.ui.core.ScreenNavigator;
@@ -22,6 +23,7 @@ import net.sabafly.mailBox.ui.dialog.ConfirmDialogScreen;
 import net.sabafly.mailBox.ui.dialog.DialogBuilderHelper;
 import net.sabafly.mailBox.ui.dialog.DialogScreen;
 import net.sabafly.mailBox.utils.ThreadUtils;
+import net.sabafly.mailbox.api.exception.MailException;
 import net.sabafly.mailbox.api.model.Mail;
 import net.sabafly.mailbox.api.model.MailUser;
 import net.sabafly.mailbox.api.query.BulkOperationResult;
@@ -29,6 +31,7 @@ import net.sabafly.mailbox.api.query.Page;
 import net.sabafly.mailbox.api.query.ReadFilter;
 import org.bukkit.entity.Player;
 import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -50,6 +53,8 @@ public class InboxDialogScreen extends DialogScreen {
     private static final int BODY_WIDTH = DialogBuilderHelper.DEFAULT_BODY_WIDTH;
 
     private final MailServiceImpl mailService;
+    private final @Nullable UserService userService;
+    private final long lifecycleGeneration;
     private InboxState state;
 
     public InboxDialogScreen(
@@ -57,13 +62,38 @@ public class InboxDialogScreen extends DialogScreen {
             ScreenNavigator navigator,
             MailUser owner,
             MailServiceImpl mailService) {
+        this(viewer, navigator, owner, mailService, null, 0L);
+    }
+
+    public InboxDialogScreen(
+            Player viewer,
+            ScreenNavigator navigator,
+            MailUser owner,
+            MailServiceImpl mailService,
+            @Nullable UserService userService) {
+        this(viewer, navigator, owner, mailService, userService, 0L);
+    }
+
+    public InboxDialogScreen(
+            Player viewer,
+            ScreenNavigator navigator,
+            MailUser owner,
+            MailServiceImpl mailService,
+            @Nullable UserService userService,
+            long lifecycleGeneration) {
         super(viewer, navigator);
         this.mailService = Objects.requireNonNull(mailService, "mailService");
+        this.userService = userService;
+        this.lifecycleGeneration = lifecycleGeneration;
         this.state = InboxState.initial(owner, Math.max(1, config().mail.inboxPageSize));
     }
 
-    private boolean isOwnInbox() {
+    public boolean isOwnInbox() {
         return state.owner().id().equals(viewer.getUniqueId());
+    }
+
+    public long lifecycleGeneration() {
+        return lifecycleGeneration;
     }
 
     private boolean canManageOthers() {
@@ -72,6 +102,16 @@ public class InboxDialogScreen extends DialogScreen {
 
     @Override
     protected CompletableFuture<Dialog> buildDialog(DialogClickScope clicks) {
+        if (isOwnInbox() && userService != null) {
+            return userService.findById(viewer.getUniqueId()).thenCompose(opt -> {
+                if (opt.isEmpty() || !opt.get().isActive()) {
+                    return CompletableFuture.failedFuture(
+                            MailException.userDisabled(state.owner().key().asMinimalString()));
+                }
+                mailService.clearNotifications(opt.get());
+                return loadAndBuild(state, clicks);
+            });
+        }
         if (isOwnInbox()) {
             mailService.clearNotifications(state.owner());
         }

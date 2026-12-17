@@ -13,10 +13,15 @@ import io.papermc.paper.command.brigadier.argument.CustomArgumentType;
 import net.kyori.adventure.key.Key;
 import net.kyori.adventure.util.TriState;
 import net.sabafly.mailBox.MailBox;
+import net.sabafly.mailBox.mail.PlayerMailUser;
 import net.sabafly.mailbox.api.model.MailUser;
+import org.bukkit.Bukkit;
+import org.bukkit.entity.Player;
 import org.bukkit.permissions.Permissible;
 import org.jspecify.annotations.NonNull;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
 import static net.sabafly.mailBox.MailBox.dataStore;
@@ -46,7 +51,7 @@ public class MailUserArgumentType implements CustomArgumentType<MailUser, Key> {
         @SuppressWarnings("PatternValidation")
         var key = ArgumentTypes.key().parse(reader);
         var user = await(dataStore().users().getUserByAddress(key)).orElse(null);
-        if (user == null) {
+        if (user == null || !user.isActive()) {
             throw NO_SUCH_USER_EXCEPTION.create(key);
         }
         return user;
@@ -72,12 +77,31 @@ public class MailUserArgumentType implements CustomArgumentType<MailUser, Key> {
             SuggestionsBuilder builder) {
         final var sender = context.getSource() instanceof CommandSourceStack source ? source.getSender() : null;
         return MailBox.executor().supplyAsync(() -> {
-            await(dataStore().users().getAllUserAddresses()).stream()
+            List<Key> candidates = resolveSuggestionAddresses();
+            candidates.stream()
                     .filter(key -> !perm || (sender != null && checkPermission(sender, key)))
                     .map(Key::asMinimalString)
                     .forEach(builder::suggest);
             return builder.build();
         });
+    }
+
+    static List<Key> resolveSuggestionAddresses() {
+        var store = dataStore();
+        if (store.capabilities().supportsGlobalUserEnumeration()) {
+            return await(store.users().getAllUserAddresses());
+        }
+        if (Bukkit.getServer() == null) {
+            return List.of();
+        }
+        List<Key> onlineKeys = new ArrayList<>();
+        for (Player player : Bukkit.getOnlinePlayers()) {
+            try {
+                onlineKeys.add(PlayerMailUser.keyOf(player));
+            } catch (IllegalArgumentException ignored) {
+            }
+        }
+        return onlineKeys;
     }
 
     public static boolean checkPermission(@NonNull Permissible subject, @NonNull Key key) {

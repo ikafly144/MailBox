@@ -16,6 +16,8 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.CompletionException;
 import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
@@ -163,12 +165,30 @@ public class MailServiceImpl implements MailService {
   private final Supplier<Config> configSupplier;
   private final BooleanSupplier vaultEnabledSupplier;
   private final Consumer<MailBoxEvent> eventDispatcher;
-  private final BiConsumer<Player, Runnable> playerSyncRunner;
+  @FunctionalInterface
+  public interface PlayerSyncScheduler {
+    boolean schedule(Player player, Runnable task, Runnable retired);
+  }
+
+  private volatile PlayerSyncScheduler playerSyncScheduler;
+
+  public void setPlayerSyncScheduler(PlayerSyncScheduler playerSyncScheduler) {
+    this.playerSyncScheduler = Objects.requireNonNull(playerSyncScheduler, "playerSyncScheduler");
+  }
+
+  private void runPlayerSync(Player player, Runnable task) {
+    playerSyncScheduler.schedule(player, task, () -> {});
+  }
   private final Supplier<Messages> messagesSupplier;
   private final EconomyOperations economyOperations;
   private final PayoutAttachmentFactory payoutAttachmentFactory;
   private final Consumer<UUID> statsInvalidator;
   private final Object[] metadataLocks = createMetadataLocks();
+  private volatile UserLifecycleGuard lifecycleGuard = new UserLifecycleGuard();
+
+  public void setLifecycleGuard(UserLifecycleGuard lifecycleGuard) {
+    this.lifecycleGuard = Objects.requireNonNull(lifecycleGuard, "lifecycleGuard");
+  }
 
   private static Object[] createMetadataLocks() {
     Object[] locks = new Object[64];
@@ -185,7 +205,9 @@ public class MailServiceImpl implements MailService {
   public MailServiceImpl(DataStore dataStore, AsyncExecutor executor,
       Supplier<Config> configSupplier,
       BooleanSupplier vaultEnabledSupplier) {
-    this(dataStore, executor, configSupplier, vaultEnabledSupplier, _ -> {}, ThreadUtils::runSync);
+    this(dataStore, executor, configSupplier, vaultEnabledSupplier, _ -> {},
+        (player, task) -> ThreadUtils.runSync(player, task));
+    this.playerSyncScheduler = ThreadUtils::runSync;
   }
 
   public MailServiceImpl(DataStore dataStore, AsyncExecutor executor,
@@ -243,7 +265,11 @@ public class MailServiceImpl implements MailService {
     this.configSupplier = Objects.requireNonNull(configSupplier, "configSupplier");
     this.vaultEnabledSupplier = Objects.requireNonNull(vaultEnabledSupplier, "vaultEnabledSupplier");
     this.eventDispatcher = Objects.requireNonNull(eventDispatcher, "eventDispatcher");
-    this.playerSyncRunner = Objects.requireNonNull(playerSyncRunner, "playerSyncRunner");
+    Objects.requireNonNull(playerSyncRunner, "playerSyncRunner");
+    this.playerSyncScheduler = (player, task, retired) -> {
+      playerSyncRunner.accept(player, task);
+      return true;
+    };
     this.messagesSupplier = Objects.requireNonNull(messagesSupplier, "messagesSupplier");
     this.economyOperations = Objects.requireNonNull(economyOperations, "economyOperations");
     this.payoutAttachmentFactory = Objects.requireNonNull(
@@ -257,11 +283,13 @@ public class MailServiceImpl implements MailService {
       EventBus eventBus,
       Consumer<UUID> statsInvalidator) {
     this(dataStore, executor, configSupplier, vaultEnabledSupplier,
-        Objects.requireNonNull(eventBus, "eventBus")::post, ThreadUtils::runSync,
+        Objects.requireNonNull(eventBus, "eventBus")::post,
+        (player, task) -> ThreadUtils.runSync(player, task),
         () -> net.sabafly.mailBox.MailBox.tryMessages().orElseGet(Messages::new),
         EconomyOperations.vaultDefault(),
         PayoutAttachmentFactory.vaultDefault(),
         statsInvalidator);
+    this.playerSyncScheduler = ThreadUtils::runSync;
   }
 
   @Override
@@ -301,53 +329,61 @@ public class MailServiceImpl implements MailService {
         throw MailException.cancelled("MailSendEvent was cancelled");
       }
 
-      MailUser sender = await(dataStore.users().getOrCreateUser(draft.sender()));
-      MailUser receiver = await(dataStore.users().getOrCreateUser(draft.receiver()));
+      UUID senderId = resolveCanonicalUserId(draft.sender());
+      UUID receiverId = resolveCanonicalUserId(draft.receiver());
+      UserLifecycleGuard guard = this.lifecycleGuard;
+      guard.acquireSend(senderId, receiverId);
+      try {
+        MailUser sender = resolveActiveUser(draft.sender(), senderId);
+        MailUser receiver = resolveActiveUser(draft.receiver(), receiverId);
 
-      if (!(sender instanceof SystemUser || sender instanceof PluginUser)) {
-        int maxCount = cfg.mail.maxMailCount;
-        if (maxCount > 0 &&
-            await(dataStore.mails().countMails(receiver, TriState.NOT_SET)) >= maxCount) {
-          throw MailException.mailboxFull(receiver);
+        if (!(sender instanceof SystemUser || sender instanceof PluginUser)) {
+          int maxCount = cfg.mail.maxMailCount;
+          if (maxCount > 0 &&
+              await(dataStore.mails().countMails(receiver, TriState.NOT_SET)) >= maxCount) {
+            throw MailException.mailboxFull(receiver);
+          }
         }
-      }
 
-      String subject = draft.subject();
-      String content = draft.content();
-      if (draft.parsePlaceholders() && receiver instanceof PlayerUser playerUser) {
-        OfflinePlayer offlinePlayer = playerUser instanceof PlayerMailUser pmu
-            ? pmu.player()
-            : (Bukkit.getServer() != null ? Bukkit.getOfflinePlayer(playerUser.id()) : null);
-        if (offlinePlayer != null) {
-          subject = PlaceholderUtils.setPlaceholder(offlinePlayer, subject);
-          content = PlaceholderUtils.setPlaceholder(offlinePlayer, content);
+        String subject = draft.subject();
+        String content = draft.content();
+        if (draft.parsePlaceholders() && receiver instanceof PlayerUser playerUser) {
+          OfflinePlayer offlinePlayer = playerUser instanceof PlayerMailUser pmu
+              ? pmu.player()
+              : (Bukkit.getServer() != null ? Bukkit.getOfflinePlayer(playerUser.id()) : null);
+          if (offlinePlayer != null) {
+            subject = PlaceholderUtils.setPlaceholder(offlinePlayer, subject);
+            content = PlaceholderUtils.setPlaceholder(offlinePlayer, content);
+          }
         }
-      }
 
-      List<IAttachment<?, ?>> internalAttachments = draft.attachments()
-          .stream()
-          .map(IAttachment::fromApi)
-          .collect(Collectors.toCollection(ArrayList::new));
+        List<IAttachment<?, ?>> internalAttachments = draft.attachments()
+            .stream()
+            .map(IAttachment::fromApi)
+            .collect(Collectors.toCollection(ArrayList::new));
 
-      LocalDateTime now = LocalDateTime.now();
-      CodStatus codStatus = isCod ? CodStatus.PENDING : CodStatus.NONE;
-      @Nullable
-      LocalDateTime codExpiresAt = null;
-      if (isCod) {
-        Duration expireDuration = draft.codExpireDuration() != null
-            ? draft.codExpireDuration()
-            : cfg.cod.getExpirationDuration();
-        if (expireDuration != null) {
-          codExpiresAt = now.plus(expireDuration);
+        LocalDateTime now = LocalDateTime.now();
+        CodStatus codStatus = isCod ? CodStatus.PENDING : CodStatus.NONE;
+        @Nullable
+        LocalDateTime codExpiresAt = null;
+        if (isCod) {
+          Duration expireDuration = draft.codExpireDuration() != null
+              ? draft.codExpireDuration()
+              : cfg.cod.getExpirationDuration();
+          if (expireDuration != null) {
+            codExpiresAt = now.plus(expireDuration);
+          }
         }
-      }
 
-      MailImpl mail = new MailImpl(UUID.randomUUID(), sender, receiver, subject, content,
-          internalAttachments, false, now, draft.codPrice(),
-          codStatus, codExpiresAt, null, mergedMetadata);
-      await(dataStore.mails().createMail(mapper.toStoredMail(mail)));
-      statsInvalidator.accept(mail.receiver().id());
-      return mail;
+        MailImpl mail = new MailImpl(UUID.randomUUID(), sender, receiver, subject, content,
+            internalAttachments, false, now, draft.codPrice(),
+            codStatus, codExpiresAt, null, mergedMetadata);
+        await(dataStore.mails().createMail(mapper.toStoredMail(mail)));
+        statsInvalidator.accept(mail.receiver().id());
+        return mail;
+      } finally {
+        guard.releaseSend(senderId, receiverId);
+      }
     });
   }
 
@@ -437,20 +473,17 @@ public class MailServiceImpl implements MailService {
 
     return executor
         .supplyAsync(() -> {
-          PlayerUser senderUser = await(dataStore.users().getUser(sender.getUniqueId())).filter(PlayerUser.class::isInstance).map(PlayerUser.class::cast).orElse(null);
-          if (senderUser == null) {
-            senderUser = await(dataStore.users().getOrCreateUser(
-                new PlayerMailUser(sender, PlayerMailUser.keyOf(sender))));
-          }
+          PlayerUser senderUser = requireActivePlayerUser(sender.getUniqueId());
+          MailUser resolvedReceiver = resolveActiveUser(receiver);
           if (config.mail.maxMailCount > 0 &&
-              await(dataStore.mails().countMails(receiver, TriState.NOT_SET)) >= config.mail.maxMailCount) {
-            throw MailException.mailboxFull(receiver);
+              await(dataStore.mails().countMails(resolvedReceiver, TriState.NOT_SET)) >= config.mail.maxMailCount) {
+            throw MailException.mailboxFull(resolvedReceiver);
           }
           return senderUser;
         })
         .thenCompose(senderUser -> {
           CompletableFuture<ConsumedSendResources> consumeFuture = new CompletableFuture<>();
-          playerSyncRunner.accept(sender, () -> {
+          runPlayerSync(sender, () -> {
             try {
               if (!attachments.stream().allMatch(
                   a -> a.checkRequirement(sender))) {
@@ -563,7 +596,7 @@ public class MailServiceImpl implements MailService {
               if (resources.chargedAmount() > 0.0 ||
                   !resources.consumedAttachments().isEmpty()) {
                 CompletableFuture<Void> refundFuture = new CompletableFuture<>();
-                playerSyncRunner.accept(sender, () -> {
+                runPlayerSync(sender, () -> {
                   try {
                     rollbackSendResources(sender, resources.chargedAmount(),
                         resources.feeCurrency(), resources.consumedAttachments(),
@@ -721,12 +754,20 @@ public class MailServiceImpl implements MailService {
 
   public CompletableFuture<Boolean> claimAttachment(Player player, UUID mailId,
       UUID attachmentId) {
+    return claimAttachmentInternal(player, mailId, attachmentId, true);
+  }
+
+  private CompletableFuture<Boolean> claimAttachmentInternal(Player player, UUID mailId,
+      UUID attachmentId, boolean requireActiveUser) {
     Objects.requireNonNull(player, "player");
     Objects.requireNonNull(mailId, "mailId");
     Objects.requireNonNull(attachmentId, "attachmentId");
 
     return executor
         .supplyAsync(() -> {
+          if (requireActiveUser) {
+            requireActivePlayerUser(player.getUniqueId());
+          }
           MailImpl mail = await(dataStore.mails().getMail(mailId)).map(mapper::fromStoredMail).orElseThrow(
               () -> MailException.mailNotFound(mailId));
           if (mail.isCodPending()) {
@@ -751,7 +792,7 @@ public class MailServiceImpl implements MailService {
         })
         .thenCompose(pair -> {
           CompletableFuture<Boolean> syncResult = new CompletableFuture<>();
-          playerSyncRunner.accept(player, () -> {
+          runPlayerSync(player, () -> {
             try {
               AttachmentClaimEvent event = new AttachmentClaimEvent(
                   player.getUniqueId(), pair.mail(), pair.attachment());
@@ -792,6 +833,11 @@ public class MailServiceImpl implements MailService {
   }
 
   public CompletableFuture<BulkClaimResult> claimAllAttachments(Player player, Collection<UUID> mailIds) {
+    return claimAllAttachmentsInternal(player, mailIds, true);
+  }
+
+  private CompletableFuture<BulkClaimResult> claimAllAttachmentsInternal(
+      Player player, Collection<UUID> mailIds, boolean requireActiveUser) {
     Objects.requireNonNull(player, "player");
     Objects.requireNonNull(mailIds, "mailIds");
     if (mailIds.isEmpty()) {
@@ -800,6 +846,9 @@ public class MailServiceImpl implements MailService {
 
     return executor
         .supplyAsync(() -> {
+          if (requireActiveUser) {
+            requireActivePlayerUser(player.getUniqueId());
+          }
           List<MailImpl> mails = mapper.fromStoredMails(await(dataStore.mails().getMailsByIds(mailIds)));
           List<MailAttachmentPair> claimable = new ArrayList<>();
           int preSkipped = 0;
@@ -833,7 +882,7 @@ public class MailServiceImpl implements MailService {
           }
 
           CompletableFuture<ExecutedBulkClaim> syncFuture = new CompletableFuture<>();
-          playerSyncRunner.accept(player, () -> {
+          runPlayerSync(player, () -> {
             List<MailAttachmentPair> claimedPairs = new ArrayList<>();
             Set<UUID> affectedMailIds = new LinkedHashSet<>();
             int skipped = prepared.preSkipped();
@@ -961,8 +1010,18 @@ public class MailServiceImpl implements MailService {
     Objects.requireNonNull(payer, "payer");
     Objects.requireNonNull(mailId, "mailId");
 
-    return executor
+    UUID payerId = payer.getUniqueId();
+    UserLifecycleGuard guard = this.lifecycleGuard;
+    AtomicReference<@Nullable UUID> guardedSenderId = new AtomicReference<>();
+    try {
+      guard.acquireSend(payerId, payerId);
+    } catch (MailException e) {
+      return CompletableFuture.failedFuture(e);
+    }
+
+    CompletableFuture<Mail> internalFuture = executor
         .supplyAsync(() -> {
+          requireActivePlayerUser(payer.getUniqueId());
           Config cfg = configSupplier.get();
           if (!cfg.cod.enabled || !vaultEnabledSupplier.getAsBoolean()) {
             throw MailException.codDisabled(
@@ -997,11 +1056,20 @@ public class MailServiceImpl implements MailService {
           double clampedTaxRate = Math.max(0.0, Math.min(100.0, cfg.cod.taxRate));
           double tax = Math.round(price * clampedTaxRate) / 100.0;
           double netAmount = Math.max(0.0, Math.round((price - tax) * 100.0) / 100.0);
+          if (mail.sender() instanceof PlayerUser && netAmount > 0.0) {
+            UUID senderId = mail.sender().id();
+            if (!senderId.equals(payerId)) {
+              guard.acquireSend(senderId, senderId);
+              guardedSenderId.set(senderId);
+            }
+          }
           return new PreparedCodPayment(mail, price, tax, netAmount, cfg);
         })
         .thenCompose(prepared -> {
           CompletableFuture<PaidCodContext> withdrawFuture = new CompletableFuture<>();
-          playerSyncRunner.accept(payer, () -> {
+          Runnable failWithdrawRetired = () -> withdrawFuture.completeExceptionally(
+              MailException.userNotFound("Online player " + payerId));
+          boolean withdrawScheduled = playerSyncScheduler.schedule(payer, () -> {
             try {
               MailCodPayEvent event = new MailCodPayEvent(payer.getUniqueId(), prepared.mail(), prepared.price(),
                   prepared.tax(), prepared.netAmount());
@@ -1031,7 +1099,10 @@ public class MailServiceImpl implements MailService {
             } catch (Throwable t) {
               withdrawFuture.completeExceptionally(t);
             }
-          });
+          }, failWithdrawRetired);
+          if (!withdrawScheduled) {
+            failWithdrawRetired.run();
+          }
 
           return withdrawFuture
               .thenCompose(paidCtx -> executor.supplyAsync(() -> {
@@ -1056,23 +1127,41 @@ public class MailServiceImpl implements MailService {
                   return CompletableFuture.completedFuture(optUpdated.get());
                 }
                 CompletableFuture<Void> refundFuture = new CompletableFuture<>();
-                playerSyncRunner.accept(payer, () -> {
+                AtomicBoolean refunded = new AtomicBoolean(false);
+                Runnable performRefund = () -> {
+                  if (!refunded.compareAndSet(false, true)) {
+                    return;
+                  }
                   try {
                     if (paidCtx.currency() != null) {
                       paidCtx.currency().deposit(payer, paidCtx.worldName(), prepared.price());
                     } else {
                       economyOperations.deposit(payer, prepared.price());
                     }
+                  } catch (Throwable t) {
+                    AUDIT_LOGGER.warn("Failed to refund COD payment for player {} on mail {}", payerId, mailId, t);
                   } finally {
                     refundFuture.complete(null);
                   }
-                });
+                };
+                boolean refundScheduled = playerSyncScheduler.schedule(payer, performRefund, performRefund);
+                if (!refundScheduled) {
+                  performRefund.run();
+                }
                 return refundFuture.thenCompose(
                     _ -> CompletableFuture.failedFuture(
                         MailException.codStateInvalid(
                             "COD mail is no longer pending or has expired")));
               }));
+        })
+        .whenComplete((_, _) -> {
+          UUID senderId = guardedSenderId.getAndSet(null);
+          if (senderId != null) {
+            guard.releaseSend(senderId, senderId);
+          }
+          guard.releaseSend(payerId, payerId);
         });
+    return internalFuture.copy();
   }
 
   @Override
@@ -1092,6 +1181,7 @@ public class MailServiceImpl implements MailService {
 
     return executor
         .supplyAsync(() -> {
+          requireActivePlayerUser(receiver.getUniqueId());
           MailImpl mail = await(dataStore.mails().getMail(mailId)).map(mapper::fromStoredMail).orElseThrow(
               () -> MailException.mailNotFound(mailId));
           if (!mail.receiver().id().equals(receiver.getUniqueId())) {
@@ -1106,7 +1196,7 @@ public class MailServiceImpl implements MailService {
         })
         .thenCompose(mail -> {
           CompletableFuture<Void> eventFuture = new CompletableFuture<>();
-          playerSyncRunner.accept(receiver, () -> {
+          runPlayerSync(receiver, () -> {
             try {
               MailCodRejectEvent event = new MailCodRejectEvent(receiver.getUniqueId(), mail);
               eventDispatcher.accept(event);
@@ -1122,14 +1212,18 @@ public class MailServiceImpl implements MailService {
           });
 
           return eventFuture.thenCompose(_ -> executor.supplyAsync(() -> {
-            boolean transitioned = await(dataStore.mails().transitionCodStatus(
-                mailId, CodStatus.PENDING, CodStatus.REJECTED, null, null));
+            @Nullable MailImpl returnMail = shouldReturnCodToSender(mail)
+                ? buildCodReturnMail(mail, false, configSupplier.get())
+                : null;
+            boolean transitioned = await(dataStore.mails().cancelCodAndCreateReturnMail(
+                mailId, CodStatus.PENDING, CodStatus.REJECTED,
+                returnMail != null ? mapper.toStoredMail(returnMail) : null));
             if (!transitioned) {
               throw MailException.codStateInvalid(
                   "COD mail is no longer pending");
             }
-            if (mail.sender() instanceof PlayerUser) {
-              sendCodReturnMail(mail, false, configSupplier.get());
+            if (returnMail != null) {
+              statsInvalidator.accept(mail.sender().id());
             }
             statsInvalidator.accept(receiver.getUniqueId());
             return (Mail) await(dataStore.mails().getMail(mailId)).map(mapper::fromStoredMail).orElseThrow(
@@ -1146,14 +1240,18 @@ public class MailServiceImpl implements MailService {
     Config cfg = configSupplier.get();
     int processed = 0;
     for (MailImpl mail : expiredMails) {
-      if (!await(dataStore.mails().transitionCodStatus(mail.id(), CodStatus.PENDING,
-          CodStatus.EXPIRED, null, null))) {
+      @Nullable MailImpl returnMail = shouldReturnCodToSender(mail)
+          ? buildCodReturnMail(mail, true, cfg)
+          : null;
+      if (!await(dataStore.mails().cancelCodAndCreateReturnMail(
+          mail.id(), CodStatus.PENDING, CodStatus.EXPIRED,
+          returnMail != null ? mapper.toStoredMail(returnMail) : null))) {
         continue;
       }
       mail.setCodStatus(CodStatus.EXPIRED);
       eventDispatcher.accept(new MailCodExpireEvent(mail));
-      if (mail.sender() instanceof PlayerUser) {
-        sendCodReturnMail(mail, true, cfg);
+      if (returnMail != null) {
+        statsInvalidator.accept(mail.sender().id());
       }
       statsInvalidator.accept(mail.receiver().id());
       processed++;
@@ -1201,15 +1299,20 @@ public class MailServiceImpl implements MailService {
     statsInvalidator.accept(original.sender().id());
   }
 
-  private void sendCodReturnMail(MailImpl original, boolean expired,
+  private static boolean shouldReturnCodToSender(MailImpl mail) {
+    return !(mail.sender() instanceof SystemUser)
+        && !SystemMailUser.SYSTEM_UUID.equals(mail.sender().id());
+  }
+
+  private MailImpl buildCodReturnMail(MailImpl original, boolean expired,
       Config cfg) {
     Messages msg = messagesSupplier.get();
     String subjectTemplate = expired ? msg.codReturnExpiredMailSubject
         : msg.codReturnRejectedMailSubject;
     String contentTemplate = expired ? msg.codReturnExpiredMailContent
         : msg.codReturnRejectedMailContent;
-    String subject = plainText().serialize(miniMessage().deserialize(
-        subjectTemplate, Placeholder.unparsed("subject", original.subject())));
+    String subject = clampSubject(plainText().serialize(miniMessage().deserialize(
+        subjectTemplate, Placeholder.unparsed("subject", original.subject()))));
     String content = miniMessage().serialize(miniMessage().deserialize(
         contentTemplate, Placeholder.unparsed("subject", original.subject()),
         Placeholder.unparsed("receiver", original.receiver().name()),
@@ -1240,8 +1343,7 @@ public class MailServiceImpl implements MailService {
         UUID.randomUUID(), systemSender, original.sender(), subject, content,
         returnedAttachments, false, LocalDateTime.now(),
         0.0, CodStatus.NONE, null, null, returnMetadata);
-    await(dataStore.mails().createMail(mapper.toStoredMail(returnMail)));
-    statsInvalidator.accept(original.sender().id());
+    return returnMail;
   }
 
   @Override
@@ -1437,7 +1539,7 @@ public class MailServiceImpl implements MailService {
     Objects.requireNonNull(admin, "admin");
     Objects.requireNonNull(mailId, "mailId");
     Objects.requireNonNull(attachmentId, "attachmentId");
-    return findById(mailId).thenCompose(optMail -> claimAttachment(admin, mailId, attachmentId)
+    return findById(mailId).thenCompose(optMail -> claimAttachmentInternal(admin, mailId, attachmentId, false)
         .thenApply(claimed -> {
           if (claimed) {
             audit(actorLabel(admin), "CLAIM_ATTACHMENT",
@@ -1456,7 +1558,7 @@ public class MailServiceImpl implements MailService {
     Objects.requireNonNull(admin, "admin");
     Objects.requireNonNull(owner, "owner");
     Objects.requireNonNull(mailIds, "mailIds");
-    return claimAllAttachments(admin, mailIds).thenApply(result -> {
+    return claimAllAttachmentsInternal(admin, mailIds, false).thenApply(result -> {
       if (result.attachmentsClaimed() > 0) {
         audit(actorLabel(admin), "BULK_CLAIM_ATTACHMENTS",
             owner,
@@ -1537,13 +1639,17 @@ public class MailServiceImpl implements MailService {
       if (mail.codStatus() != CodStatus.PENDING) {
         throw MailException.codStateInvalid("COD status is " + mail.codStatus());
       }
-      boolean transitioned = await(dataStore.mails().transitionCodStatus(
-          mailId, CodStatus.PENDING, CodStatus.REJECTED, null, null));
+      @Nullable MailImpl returnMail = (returnToSender && shouldReturnCodToSender(mail))
+          ? buildCodReturnMail(mail, false, configSupplier.get())
+          : null;
+      boolean transitioned = await(dataStore.mails().cancelCodAndCreateReturnMail(
+          mailId, CodStatus.PENDING, CodStatus.REJECTED,
+          returnMail != null ? mapper.toStoredMail(returnMail) : null));
       if (!transitioned) {
         throw MailException.codStateInvalid("COD mail is no longer pending");
       }
-      if (returnToSender && mail.sender() instanceof PlayerUser) {
-        sendCodReturnMail(mail, false, configSupplier.get());
+      if (returnMail != null) {
+        statsInvalidator.accept(mail.sender().id());
       }
       MailImpl updated = await(dataStore.mails().getMail(mailId)).map(mapper::fromStoredMail).orElseThrow(() -> MailException.mailNotFound(mailId));
       statsInvalidator.accept(updated.receiver().id());
@@ -1626,54 +1732,54 @@ public class MailServiceImpl implements MailService {
         throw MailException.cancelled("MailSendEvent was cancelled");
       }
 
-      MailUser resolvedSender;
-      if (sender.id().equals(SystemMailUser.SYSTEM_UUID)) {
-        MailUser existingSystem = await(dataStore.users().getUser(SystemMailUser.SYSTEM_UUID)).orElse(null);
-        resolvedSender = existingSystem != null
-            ? existingSystem
-            : await(dataStore.users().getOrCreateUser(SystemMailUser.SYSTEM_USER));
-      } else {
-        resolvedSender = await(dataStore.users().getOrCreateUser(sender));
-      }
-      MailUser resolvedReceiver = await(dataStore.users().getOrCreateUser(receiver));
+      UUID senderId = resolveCanonicalUserId(sender);
+      UUID receiverId = resolveCanonicalUserId(receiver);
+      UserLifecycleGuard guard = this.lifecycleGuard;
+      guard.acquireSend(senderId, receiverId);
+      try {
+        MailUser resolvedSender = resolveActiveUser(sender, senderId);
+        MailUser resolvedReceiver = resolveActiveUser(receiver, receiverId);
 
-      List<IAttachment<?, ?>> internalAttachments = attachments.stream()
-          .map(IAttachment::fromApi)
-          .collect(Collectors.toCollection(ArrayList::new));
+        List<IAttachment<?, ?>> internalAttachments = attachments.stream()
+            .map(IAttachment::fromApi)
+            .collect(Collectors.toCollection(ArrayList::new));
 
-      LocalDateTime now = LocalDateTime.now();
-      CodStatus codStatus = isCod ? CodStatus.PENDING : CodStatus.NONE;
-      @Nullable
-      LocalDateTime codExpiresAt = null;
-      if (isCod) {
-        Duration expireDuration = cfg.cod.getExpirationDuration();
-        if (expireDuration != null) {
-          codExpiresAt = now.plus(expireDuration);
+        LocalDateTime now = LocalDateTime.now();
+        CodStatus codStatus = isCod ? CodStatus.PENDING : CodStatus.NONE;
+        @Nullable
+        LocalDateTime codExpiresAt = null;
+        if (isCod) {
+          Duration expireDuration = cfg.cod.getExpirationDuration();
+          if (expireDuration != null) {
+            codExpiresAt = now.plus(expireDuration);
+          }
         }
-      }
 
-      MailImpl mail = new MailImpl(
-          UUID.randomUUID(),
-          resolvedSender,
-          resolvedReceiver,
-          subject,
-          content,
-          internalAttachments,
-          false,
-          now,
-          codPrice,
-          codStatus,
-          codExpiresAt,
-          null,
-          metadata);
-      await(dataStore.mails().createMail(mapper.toStoredMail(mail)));
-      statsInvalidator.accept(mail.receiver().id());
-      audit(actor, "ADMIN_SEND", resolvedReceiver, mail.id(),
-          "sender=" + resolvedSender.key().asMinimalString()
-              + ", subject=" + subject
-              + ", codPrice=" + codPrice
-              + ", attachments=" + internalAttachments.size());
-      return mail;
+        MailImpl mail = new MailImpl(
+            UUID.randomUUID(),
+            resolvedSender,
+            resolvedReceiver,
+            subject,
+            content,
+            internalAttachments,
+            false,
+            now,
+            codPrice,
+            codStatus,
+            codExpiresAt,
+            null,
+            metadata);
+        await(dataStore.mails().createMail(mapper.toStoredMail(mail)));
+        statsInvalidator.accept(mail.receiver().id());
+        audit(actor, "ADMIN_SEND", resolvedReceiver, mail.id(),
+            "sender=" + resolvedSender.key().asMinimalString()
+                + ", subject=" + subject
+                + ", codPrice=" + codPrice
+                + ", attachments=" + internalAttachments.size());
+        return mail;
+      } finally {
+        guard.releaseSend(senderId, receiverId);
+      }
     });
   }
 
@@ -1720,4 +1826,75 @@ public class MailServiceImpl implements MailService {
   private record ExecutedBulkClaim(List<MailAttachmentPair> claimedPairs,
       int mailsAffected, int skipped, @Nullable Throwable failure) {
   }
+
+  private static final int MAX_SUBJECT_LENGTH = 255;
+
+  private static String clampSubject(String subject) {
+    if (subject.length() <= MAX_SUBJECT_LENGTH) {
+      return subject;
+    }
+    int end = MAX_SUBJECT_LENGTH;
+    if (Character.isHighSurrogate(subject.charAt(end - 1))) {
+      end--;
+    }
+    return subject.substring(0, end);
+  }
+
+  private UUID resolveCanonicalUserId(MailUser user) {
+    if (user instanceof SystemUser || user.id().equals(SystemMailUser.SYSTEM_UUID)) {
+      return SystemMailUser.SYSTEM_UUID;
+    }
+    if (user instanceof PluginUser) {
+      return await(dataStore.users().getUser(user.id()))
+          .or(() -> await(dataStore.users().getUserByAddress(user.key())))
+          .map(MailUser::id)
+          .orElse(user.id());
+    }
+    return user.id();
+  }
+
+  private MailUser resolveActiveUser(MailUser user) {
+    return resolveActiveUser(user, resolveCanonicalUserId(user));
+  }
+
+  private MailUser resolveActiveUser(MailUser user, UUID guardedId) {
+    if (user instanceof SystemUser || guardedId.equals(SystemMailUser.SYSTEM_UUID)) {
+      MailUser existingSystem = await(dataStore.users().getUser(SystemMailUser.SYSTEM_UUID)).orElse(null);
+      return existingSystem != null
+          ? existingSystem
+          : await(dataStore.users().getOrCreateUser(SystemMailUser.SYSTEM_USER));
+    }
+    if (user instanceof PluginUser) {
+      MailUser existing = await(dataStore.users().getUser(guardedId))
+          .or(() -> guardedId.equals(user.id()) ? Optional.empty() : await(dataStore.users().getUser(user.id())))
+          .or(() -> await(dataStore.users().getUserByAddress(user.key())))
+          .orElse(null);
+      MailUser resolved = existing != null
+          ? existing
+          : await(dataStore.users().getOrCreateUser(user));
+      if (!resolved.isActive()) {
+        throw MailException.userDisabled(resolved.key().asMinimalString());
+      }
+      return resolved;
+    }
+    MailUser resolved = await(dataStore.users().getUser(guardedId))
+        .orElseThrow(() -> MailException.userNotFound(guardedId.toString()));
+    if (!resolved.isActive()) {
+      throw MailException.userDisabled(resolved.key().asMinimalString());
+    }
+    return resolved;
+  }
+
+  private PlayerUser requireActivePlayerUser(UUID playerId) {
+    MailUser resolved = await(dataStore.users().getUser(playerId))
+        .orElseThrow(() -> MailException.userNotFound(playerId.toString()));
+    if (!resolved.isActive()) {
+      throw MailException.userDisabled(resolved.key().asMinimalString());
+    }
+    if (!(resolved instanceof PlayerUser playerUser)) {
+      throw MailException.userNotFound(playerId.toString());
+    }
+    return playerUser;
+  }
+
 }

@@ -26,6 +26,8 @@ class StorageSpiTest {
         assertTrue(local.supportsTemplates());
         assertTrue(local.supportsAnnouncements());
         assertTrue(local.supportsMetadataQuery());
+        assertTrue(local.supportsGlobalUserEnumeration());
+        assertTrue(local.supportsOfflineUserAccess());
 
         DataStoreCapabilities proxy = DataStoreCapabilities.fullProxy();
         assertFalse(proxy.runsLocalScheduling());
@@ -33,6 +35,8 @@ class StorageSpiTest {
         assertTrue(proxy.supportsTemplates());
         assertTrue(proxy.supportsAnnouncements());
         assertTrue(proxy.supportsMetadataQuery());
+        assertTrue(proxy.supportsGlobalUserEnumeration());
+        assertTrue(proxy.supportsOfflineUserAccess());
 
         DataStoreCapabilities minimal = DataStoreCapabilities.minimalProxy();
         assertFalse(minimal.runsLocalScheduling());
@@ -40,6 +44,8 @@ class StorageSpiTest {
         assertFalse(minimal.supportsTemplates());
         assertFalse(minimal.supportsAnnouncements());
         assertFalse(minimal.supportsMetadataQuery());
+        assertFalse(minimal.supportsGlobalUserEnumeration());
+        assertFalse(minimal.supportsOfflineUserAccess());
     }
 
     @Test
