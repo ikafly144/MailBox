@@ -29,6 +29,7 @@ import net.sabafly.mailbox.api.exception.MailException;
 import net.sabafly.mailbox.api.model.CodStatus;
 import net.sabafly.mailbox.api.model.MailMetadata;
 import net.sabafly.mailbox.api.model.MailUser;
+import net.sabafly.mailbox.api.model.UserStatus;
 import net.sabafly.mailbox.api.query.AttachmentFilter;
 import net.sabafly.mailbox.api.query.MailQuery;
 import net.sabafly.mailbox.api.query.MailSort;
@@ -90,7 +91,8 @@ public abstract class JdbcDataStore implements DataStore {
             CREATE TABLE IF NOT EXISTS mailbox_users (
                 uuid VARCHAR(36) PRIMARY KEY,
                 user_data LONGBLOB DEFAULT NULL,
-                address TEXT DEFAULT NULL UNIQUE
+                address TEXT DEFAULT NULL UNIQUE,
+                status VARCHAR(16) NOT NULL DEFAULT 'ACTIVE'
             )
             """;
 
@@ -388,6 +390,7 @@ public abstract class JdbcDataStore implements DataStore {
             addColumnIfMissing(conn, existingColumns, "mailbox_users", "user_data", "LONGBLOB DEFAULT NULL");
             addColumnIfMissing(conn, existingColumns, "mailbox_users", "address", "TEXT DEFAULT NULL UNIQUE");
 
+            addColumnIfMissing(conn, existingColumns, "mailbox_users", "status", "VARCHAR(16) NOT NULL DEFAULT 'ACTIVE'");
             addColumnIfMissing(conn, existingColumns, "mailbox_mails", "cod_price", "DOUBLE NOT NULL DEFAULT 0");
             addColumnIfMissing(conn, existingColumns, "mailbox_mails", "cod_status",
                     "VARCHAR(16) NOT NULL DEFAULT 'NONE'");
@@ -537,8 +540,8 @@ public abstract class JdbcDataStore implements DataStore {
                 return false;
             }
             runner.execute(conn,
-                    "INSERT INTO mailbox_users (uuid, user_data, address) VALUES (?, ?, ?)",
-                    userIdStr, UserConverter.toJson(user), user.key().asMinimalString());
+                    "INSERT INTO mailbox_users (uuid, user_data, address, status) VALUES (?, ?, ?, ?)",
+                    userIdStr, UserConverter.toJson(user), user.key().asMinimalString(), user.status().name());
             return true;
         } catch (SQLException e) {
             if (isConstraintViolation(e)) {
@@ -546,6 +549,93 @@ public abstract class JdbcDataStore implements DataStore {
             }
             LOGGER.error("Failed to create user: {}", user.id(), e);
             throw MailException.databaseError("Failed to create user", e);
+        }
+    }
+
+    public boolean updateUser(MailUser user) {
+        String userIdStr = user.id().toString();
+        byte[] userData = UserConverter.toJson(user);
+        String address = user.key().asMinimalString();
+        try (Connection conn = getConnection()) {
+            int updated = runner.execute(conn,
+                    "UPDATE mailbox_users SET user_data = ?, address = ? WHERE uuid = ?",
+                    userData, address, userIdStr);
+            return updated > 0;
+        } catch (SQLException e) {
+            if (isConstraintViolation(e)) {
+                // Address collision (e.g. player renamed to an address still held by an older record):
+                // update user_data without breaking the unique address constraint.
+                try (Connection conn = getConnection()) {
+                    int updated = runner.execute(conn,
+                            "UPDATE mailbox_users SET user_data = ? WHERE uuid = ?",
+                            userData, userIdStr);
+                    return updated > 0;
+                } catch (SQLException fallbackEx) {
+                    LOGGER.error("Failed to update user profile fallback: {}", user.id(), fallbackEx);
+                    throw MailException.databaseError("Failed to update user", fallbackEx);
+                }
+            }
+            LOGGER.error("Failed to update user: {}", user.id(), e);
+            throw MailException.databaseError("Failed to update user", e);
+        }
+    }
+
+    public boolean setUserStatus(UUID uuid, UserStatus status) {
+        Objects.requireNonNull(uuid, "uuid");
+        Objects.requireNonNull(status, "status");
+        try (Connection conn = getConnection()) {
+            int updated = runner.execute(conn,
+                    "UPDATE mailbox_users SET status = ? WHERE uuid = ?",
+                    status.name(), uuid.toString());
+            return updated > 0;
+        } catch (SQLException e) {
+            LOGGER.error("Failed to update user status for {}: {}", uuid, status, e);
+            throw MailException.databaseError("Failed to update user status", e);
+        }
+    }
+
+    public boolean deleteUser(UUID uuid) {
+        Objects.requireNonNull(uuid, "uuid");
+        String userIdStr = uuid.toString();
+        try (Connection conn = getConnection()) {
+            boolean originalAutoCommit = conn.getAutoCommit();
+            conn.setAutoCommit(false);
+            try {
+                runner.execute(conn,
+                        "DELETE FROM mailbox_user_notification_preferences WHERE user_id = ?",
+                        userIdStr);
+                int deleted = runner.execute(conn,
+                        "DELETE FROM mailbox_users WHERE uuid = ?",
+                        userIdStr);
+                conn.commit();
+                return deleted > 0;
+            } catch (SQLException txEx) {
+                try {
+                    conn.rollback();
+                } catch (SQLException rbEx) {
+                    txEx.addSuppressed(rbEx);
+                }
+                throw txEx;
+            } finally {
+                try {
+                    conn.setAutoCommit(originalAutoCommit);
+                } catch (SQLException ignored) {
+                }
+            }
+        } catch (SQLException e) {
+            LOGGER.error("Failed to delete user: {}", uuid, e);
+            throw MailException.databaseError("Failed to delete user", e);
+        }
+    }
+
+    private static UserStatus parseUserStatus(@Nullable String raw) {
+        if (raw == null || raw.isBlank()) {
+            return UserStatus.ACTIVE;
+        }
+        try {
+            return UserStatus.valueOf(raw.trim().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            return UserStatus.ACTIVE;
         }
     }
 
@@ -558,7 +648,8 @@ public abstract class JdbcDataStore implements DataStore {
         Reader reader = new InputStreamReader(stream, StandardCharsets.UTF_8);
         @Nullable
         Key key = Optional.ofNullable(rs.getString("address")).map(Key::key).orElse(null);
-        return UserConverter.readUser(uuid, reader, key);
+        UserStatus status = parseUserStatus(rs.getString("status"));
+        return UserConverter.readUser(uuid, reader, key, status);
     }
 
     public <U extends MailUser> U getOrCreateUser(U user) {
@@ -680,7 +771,7 @@ public abstract class JdbcDataStore implements DataStore {
     @SuppressWarnings("PatternValidation")
     public List<Key> getAllUserAddresses() {
         try (Connection conn = getConnection()) {
-            return runner.query(conn, "SELECT address FROM mailbox_users WHERE address IS NOT NULL", rs -> {
+            return runner.query(conn, "SELECT address FROM mailbox_users WHERE address IS NOT NULL AND status = 'ACTIVE'", rs -> {
                 List<Key> addresses = new ArrayList<>();
                 while (rs.next()) {
                     String raw = rs.getString("address");
@@ -2236,7 +2327,7 @@ public abstract class JdbcDataStore implements DataStore {
             }
 
             LatestMailInfo latest = runner.query(conn,
-                    "SELECT m.title, u.uuid, u.user_data, u.address "
+                    "SELECT m.title, u.uuid, u.user_data, u.address, u.status "
                             + "FROM mailbox_mails m "
                             + "LEFT JOIN mailbox_users u ON m.sender = u.uuid "
                             + "WHERE m.receiver = ? "
@@ -2394,6 +2485,18 @@ public abstract class JdbcDataStore implements DataStore {
         } catch (SQLException e) {
             LOGGER.error("Failed to query expired pending COD mails", e);
             throw MailException.databaseError("Failed to query expired pending COD mails", e);
+        }
+    }
+
+    public List<StoredMail> getPendingCodMailsBySender(UUID senderId) {
+        try (Connection conn = getConnection()) {
+            return loadMails(conn,
+                    "SELECT * FROM mailbox_mails WHERE sender = ? AND cod_status = 'PENDING'",
+                    null,
+                    senderId.toString());
+        } catch (SQLException e) {
+            LOGGER.error("Failed to query pending COD mails by sender {}", senderId, e);
+            throw MailException.databaseError("Failed to query pending COD mails by sender", e);
         }
     }
 
@@ -3051,6 +3154,21 @@ public abstract class JdbcDataStore implements DataStore {
         }
 
         @Override
+        public CompletableFuture<Boolean> updateUser(MailUser user) {
+            return supplyAsync(() -> JdbcDataStore.this.updateUser(user));
+        }
+
+        @Override
+        public CompletableFuture<Boolean> setUserStatus(UUID uuid, UserStatus status) {
+            return supplyAsync(() -> JdbcDataStore.this.setUserStatus(uuid, status));
+        }
+
+        @Override
+        public CompletableFuture<Boolean> deleteUser(UUID uuid) {
+            return supplyAsync(() -> JdbcDataStore.this.deleteUser(uuid));
+        }
+
+        @Override
         public <U extends MailUser> CompletableFuture<U> getOrCreateUser(U user) {
             return supplyAsync(() -> JdbcDataStore.this.getOrCreateUser(user));
         }
@@ -3161,6 +3279,11 @@ public abstract class JdbcDataStore implements DataStore {
         @Override
         public CompletableFuture<List<StoredMail>> getExpiredPendingCodMails(LocalDateTime now) {
             return supplyAsync(() -> JdbcDataStore.this.getExpiredPendingCodMails(now));
+        }
+
+        @Override
+        public CompletableFuture<List<StoredMail>> getPendingCodMailsBySender(UUID senderId) {
+            return supplyAsync(() -> JdbcDataStore.this.getPendingCodMailsBySender(senderId));
         }
 
         @Override

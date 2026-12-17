@@ -272,7 +272,7 @@ class DataStoreModularizationTest {
 
             @Override
             public DataStoreCapabilities capabilities() {
-                return new DataStoreCapabilities(true, false, false, false, true);
+                return new DataStoreCapabilities(true, false, false, false, true, false, false);
             }
 
             @Override

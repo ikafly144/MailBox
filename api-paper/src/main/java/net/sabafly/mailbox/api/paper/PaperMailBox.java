@@ -50,10 +50,21 @@ public final class PaperMailBox {
         return api;
     }
 
-    public CompletableFuture<PlayerUser> getOrCreatePlayer(OfflinePlayer player) {
+    public CompletableFuture<PlayerUser> registerPlayer(OfflinePlayer player) {
         Objects.requireNonNull(player, "player");
         String name = player.getName() != null ? player.getName() : player.getUniqueId().toString();
-        return api.users().getOrCreatePlayer(player.getUniqueId(), name);
+        return api.users().registerPlayer(player.getUniqueId(), name);
+    }
+
+    public CompletableFuture<Boolean> isPlayerRegistered(OfflinePlayer player) {
+        Objects.requireNonNull(player, "player");
+        return api.users().isPlayerRegistered(player.getUniqueId());
+    }
+
+    public CompletableFuture<Optional<PlayerUser>> syncPlayerProfile(OfflinePlayer player) {
+        Objects.requireNonNull(player, "player");
+        String name = player.getName() != null ? player.getName() : player.getUniqueId().toString();
+        return api.users().syncPlayerProfile(player.getUniqueId(), name);
     }
 
     public CompletableFuture<PluginUser> registerPluginUser(Plugin plugin, String name, @Nullable String skinId) {

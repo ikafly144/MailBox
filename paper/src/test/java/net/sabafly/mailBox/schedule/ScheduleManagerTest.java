@@ -145,7 +145,7 @@ class ScheduleManagerTest {
         FakeSubscription subscription = new FakeSubscription();
 
         when(store.id()).thenReturn("master-push-no-templates");
-        when(store.capabilities()).thenReturn(new DataStoreCapabilities(true, true, false, false, true));
+        when(store.capabilities()).thenReturn(new DataStoreCapabilities(true, true, false, false, true, true, true));
         when(store.notifications()).thenReturn(notificationStore);
         when(store.templates()).thenReturn(Optional.empty());
         when(notificationStore.subscribeNotifications(any())).thenReturn(subscription);
@@ -182,7 +182,7 @@ class ScheduleManagerTest {
         FakeSubscription subscription = new FakeSubscription();
 
         when(store.id()).thenReturn("master-push-templates");
-        when(store.capabilities()).thenReturn(new DataStoreCapabilities(true, true, true, true, true));
+        when(store.capabilities()).thenReturn(new DataStoreCapabilities(true, true, true, true, true, true, true));
         when(store.notifications()).thenReturn(notificationStore);
         when(store.templates()).thenReturn(Optional.of(templateStore));
         when(notificationStore.subscribeNotifications(any())).thenReturn(subscription);
@@ -214,7 +214,7 @@ class ScheduleManagerTest {
         NotificationStore notificationStore = mock(NotificationStore.class);
 
         when(store.id()).thenReturn("slave-polling");
-        when(store.capabilities()).thenReturn(new DataStoreCapabilities(false, false, true, true, true));
+        when(store.capabilities()).thenReturn(new DataStoreCapabilities(false, false, true, true, true, false, false));
         when(store.notifications()).thenReturn(notificationStore);
         when(store.templates()).thenReturn(Optional.empty());
 

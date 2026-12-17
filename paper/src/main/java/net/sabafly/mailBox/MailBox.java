@@ -13,6 +13,7 @@ import net.sabafly.mailBox.module.ModuleManagerImpl;
 import net.sabafly.mailBox.module.builtin.attachments.BuiltinAttachmentsModule;
 import net.sabafly.mailBox.module.builtin.packetevents.PacketEventsModule;
 import net.sabafly.mailBox.module.builtin.placeholderapi.PlaceholderApiModule;
+import net.sabafly.mailBox.module.builtin.registration.RegistrationWizardModule;
 import net.sabafly.mailBox.module.builtin.storage.h2.H2DataStoreModule;
 import net.sabafly.mailBox.module.builtin.storage.mysql.MySqlDataStoreModule;
 import net.sabafly.mailBox.module.builtin.vault.VaultModule;
@@ -158,7 +159,6 @@ public final class MailBox extends JavaPlugin {
                 this.extensions::notificationChannels,
                 NotificationService.PreferenceStore.dataStore(this.dataStore.notifications()));
 
-        var userService = new UserServiceImpl(this.dataStore, this.asyncExecutor);
         var mailService = new MailServiceImpl(
                 this.dataStore,
                 this.asyncExecutor,
@@ -166,6 +166,12 @@ public final class MailBox extends JavaPlugin {
                 this.extensions::hasAvailableEconomy,
                 eventBus,
                 this.statsCache::invalidateAndRefresh);
+        var userService = new UserServiceImpl(
+                this.dataStore,
+                this.asyncExecutor,
+                eventBus,
+                this.statsCache::evict,
+                (mailId, returnToSender) -> mailService.adminForceCancelCod("system:unregister", mailId, returnToSender).join());
         var templateService = new TemplateServiceImpl(
                 this.dataStore,
                 this.asyncExecutor,
@@ -173,7 +179,7 @@ public final class MailBox extends JavaPlugin {
                 MailBox::config,
                 this.extensions::hasAvailableEconomy,
                 this.statsCache::invalidateAndRefresh);
-        this.uiManager = new UiManager(this, userService, mailService, templateService);
+        this.uiManager = new UiManager(this, userService, mailService, templateService, this.moduleManager);
         this.uiManager.register();
 
         this.api = new MailBoxApiImpl(
@@ -185,7 +191,7 @@ public final class MailBox extends JavaPlugin {
                 this, this.dataStore, mailService, this.notificationService, this.statsCache::invalidateAndRefresh);
         this.scheduleManager.start();
 
-        new PlayerListener(this.scheduleManager, this.statsCache, templateService).register(this);
+        new PlayerListener(this.scheduleManager, this.statsCache, templateService, userService).register(this);
         new MailCommands(this, mailService).registerCommands();
 
         if (!currentVersion().isStable()) {
@@ -230,6 +236,9 @@ public final class MailBox extends JavaPlugin {
         manager.registerBuiltin(
                 PacketEventsModule.descriptor(pluginVersion, pluginAuthors),
                 new PacketEventsModule(this, this.extensions, this.config));
+        manager.registerBuiltin(
+                RegistrationWizardModule.descriptor(pluginVersion, pluginAuthors),
+                new RegistrationWizardModule(Objects.requireNonNull(this.uiManager)));
     }
 
     @Override

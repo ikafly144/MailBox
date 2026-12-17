@@ -1,6 +1,7 @@
 package net.sabafly.mailbox.api.module;
 
 import net.sabafly.mailbox.api.MailBoxAPI;
+import net.sabafly.mailbox.api.service.PlayerRegistrationHandler;
 import net.sabafly.mailbox.api.storage.DataStoreProvider;
 
 /**
@@ -39,5 +40,16 @@ public sealed interface ModulePhase permits ModulePhase.Bootstrap, ModulePhase.R
          * @return root MailBox API instance
          */
         MailBoxAPI api();
+
+        /**
+         * Registers a {@link PlayerRegistrationHandler} supplied by this module.
+         * Registered handlers are automatically unregistered when this module is
+         * disabled or fails to load.
+         *
+         * @param handler registration handler to register
+         */
+        default void registerPlayerRegistrationHandler(PlayerRegistrationHandler handler) {
+            throw new UnsupportedOperationException("PlayerRegistrationHandler registration is not supported in this runtime");
+        }
     }
 }

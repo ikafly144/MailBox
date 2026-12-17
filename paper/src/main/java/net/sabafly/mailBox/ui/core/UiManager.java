@@ -2,7 +2,10 @@ package net.sabafly.mailBox.ui.core;
 
 import net.kyori.adventure.text.Component;
 import net.sabafly.mailBox.MailBox;
+import net.sabafly.mailBox.module.ModuleManagerImpl;
 import net.sabafly.mailBox.service.MailServiceImpl;
+import net.sabafly.mailBox.utils.ThreadUtils;
+import static net.kyori.adventure.text.minimessage.MiniMessage.miniMessage;
 import net.sabafly.mailBox.service.TemplateServiceImpl;
 import net.sabafly.mailBox.ui.compose.ComposeDialogScreen;
 import net.sabafly.mailBox.ui.dialog.NoticeDialogScreen;
@@ -38,6 +41,7 @@ public final class UiManager implements Listener, MailBoxUI {
     private final UserService userService;
     private final MailServiceImpl mailService;
     private final TemplateServiceImpl templateService;
+    private final @Nullable ModuleManagerImpl moduleManager;
     private final Map<UUID, ScreenNavigator> navigators = new ConcurrentHashMap<>();
 
     public UiManager(
@@ -45,10 +49,20 @@ public final class UiManager implements Listener, MailBoxUI {
             UserService userService,
             MailServiceImpl mailService,
             TemplateServiceImpl templateService) {
+        this(plugin, userService, mailService, templateService, null);
+    }
+
+    public UiManager(
+            Plugin plugin,
+            UserService userService,
+            MailServiceImpl mailService,
+            TemplateServiceImpl templateService,
+            @Nullable ModuleManagerImpl moduleManager) {
         this.plugin = Objects.requireNonNull(plugin, "plugin");
         this.userService = Objects.requireNonNull(userService, "userService");
         this.mailService = Objects.requireNonNull(mailService, "mailService");
         this.templateService = Objects.requireNonNull(templateService, "templateService");
+        this.moduleManager = moduleManager;
     }
 
     public void register() {
@@ -97,12 +111,60 @@ public final class UiManager implements Listener, MailBoxUI {
     }
 
     public void openInbox(Player viewer) {
-        userService.getOrCreatePlayer(viewer.getUniqueId(), viewer.getName())
-                .thenAccept(owner -> openInbox(viewer, owner))
+        userService.findById(viewer.getUniqueId())
+                .thenAccept(opt -> {
+                    if (opt.isPresent()) {
+                        MailUser owner = opt.get();
+                        if (!owner.isActive()) {
+                            ThreadUtils.runSync(viewer, () -> viewer.sendMessage(
+                                    miniMessage().deserialize(MailBox.messages().userDisabled)));
+                            return;
+                        }
+                        openInbox(viewer, owner);
+                        return;
+                    }
+                    ThreadUtils.runSync(viewer, () -> openRegistrationFlow(viewer, () -> {
+                        if (viewer.isOnline()) {
+                            openInbox(viewer);
+                        }
+                    }));
+                })
                 .exceptionally(throwable -> {
                     MailBox.logger().error("Failed to open inbox for {}", viewer.getName(), throwable);
                     return null;
                 });
+    }
+
+    public void openRegistration(Player viewer) {
+        userService.findById(viewer.getUniqueId())
+                .thenAccept(opt -> ThreadUtils.runSync(viewer, () -> {
+                    if (opt.isPresent()) {
+                        MailUser user = opt.get();
+                        if (!user.isActive()) {
+                            viewer.sendMessage(miniMessage().deserialize(MailBox.messages().userDisabled));
+                        } else {
+                            viewer.sendMessage(miniMessage().deserialize(MailBox.messages().userAlreadyRegistered));
+                        }
+                        return;
+                    }
+                    openRegistrationFlow(viewer, () -> {
+                        if (viewer.isOnline()) {
+                            openInbox(viewer);
+                        }
+                    });
+                }))
+                .exceptionally(throwable -> {
+                    MailBox.logger().error("Failed to open registration for {}", viewer.getName(), throwable);
+                    return null;
+                });
+    }
+
+    private void openRegistrationFlow(Player viewer, Runnable onRegistered) {
+        boolean handled = moduleManager != null
+                && moduleManager.openPlayerRegistration(viewer.getUniqueId(), viewer.getName(), onRegistered);
+        if (!handled) {
+            viewer.sendMessage(miniMessage().deserialize(MailBox.messages().userNotRegistered));
+        }
     }
 
     public void openInbox(Player viewer, MailUser owner) {
@@ -111,9 +173,30 @@ public final class UiManager implements Listener, MailBoxUI {
     }
 
     public void openCompose(Player viewer, @Nullable MailUser recipient) {
-        ScreenNavigator nav = navigator(viewer);
-        String recipientAddress = recipient != null ? recipient.key().asMinimalString() : "";
-        nav.openRoot(ComposeDialogScreen.forMail(viewer, nav, mailService, userService, recipientAddress));
+        userService.findById(viewer.getUniqueId())
+                .thenAccept(opt -> {
+                    if (opt.isPresent()) {
+                        MailUser sender = opt.get();
+                        if (!sender.isActive()) {
+                            ThreadUtils.runSync(viewer, () -> viewer.sendMessage(
+                                    miniMessage().deserialize(MailBox.messages().userDisabled)));
+                            return;
+                        }
+                        ScreenNavigator nav = navigator(viewer);
+                        String recipientAddress = recipient != null ? recipient.key().asMinimalString() : "";
+                        nav.openRoot(ComposeDialogScreen.forMail(viewer, nav, mailService, userService, recipientAddress));
+                        return;
+                    }
+                    ThreadUtils.runSync(viewer, () -> openRegistrationFlow(viewer, () -> {
+                        if (viewer.isOnline()) {
+                            openCompose(viewer, recipient);
+                        }
+                    }));
+                })
+                .exceptionally(throwable -> {
+                    MailBox.logger().error("Failed to open compose screen for {}", viewer.getName(), throwable);
+                    return null;
+                });
     }
 
     public void openTemplates(Player viewer) {

@@ -441,4 +441,16 @@ public class Messages {
         public String announcementStoppedBanner = "<green>Announcement stopped.</green>";
         public String announcementAlreadyStoppedBanner = "<yellow>Announcement was already ended or stopped.</yellow>";
         public String announcementDeliveredCount = "Delivered: <count>";
+
+        public String userNotRegistered = "<red>You are not registered for MailBox yet.</red>";
+        public String userDisabled = "<red>Your MailBox account is currently disabled.</red>";
+        public String userAlreadyRegistered = "<yellow>You are already registered for MailBox.</yellow>";
+        public String registrationWizardTitle = "MailBox Registration";
+        public String registrationWizardDescription = "<gray>Register to start sending and receiving mails on this server.</gray>";
+        public String registrationWizardAddress = "<gray>Your mail address: <aqua><address></aqua></gray>";
+        public String registrationWizardConfirmButton = "Register";
+        public String registrationWizardCancelButton = "Cancel";
+        public String registrationWizardSuccess = "<green>Your MailBox account has been registered! (<aqua><address></aqua>)</green>";
+        public String registrationWizardCancelled = "<red>Registration was cancelled.</red>";
+        public String registrationWizardFailed = "<red>Failed to register your MailBox account. Please try again later.</red>";
 }

@@ -23,6 +23,13 @@ public class Config extends BaseConfig {
         public String provider = "h2";
     }
 
+    public RegistrationConfig registration = new RegistrationConfig();
+
+    @ConfigSerializable
+    public static class RegistrationConfig extends BaseConfig {
+        public boolean autoRegisterOnJoin = true;
+    }
+
     public boolean enableGameMenuShortcut = true;
     public boolean enableQuickAction = true;
     public String rightArrowItem = "arrow";

@@ -280,7 +280,8 @@ public class ScheduleManager {
                 .join();
 
         for (Player player : onlinePlayers) {
-            if (!(usersById.get(player.getUniqueId()) instanceof PlayerUser playerMailUser)) {
+            if (!(usersById.get(player.getUniqueId()) instanceof PlayerUser playerMailUser)
+                    || !playerMailUser.isActive()) {
                 continue;
             }
             List<DueTemplate> dueTemplates = new ArrayList<>();

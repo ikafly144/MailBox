@@ -16,6 +16,7 @@ import net.sabafly.mailBox.mail.PlayerMailUser;
 import net.sabafly.mailBox.mail.PluginMailUser;
 import net.sabafly.mailBox.mail.SystemMailUser;
 import net.sabafly.mailbox.api.model.MailUser;
+import net.sabafly.mailbox.api.model.UserStatus;
 import org.bukkit.Bukkit;
 import org.bukkit.OfflinePlayer;
 import org.bukkit.plugin.Plugin;
@@ -35,13 +36,17 @@ public class UserConverter {
             .registerTypeHierarchyAdapter(BaseUser.class, new BaseUser.UserDeserializer())
             .create();
 
-    @SuppressWarnings("unchecked")
     public static @Nullable <U extends MailUser> U readUser(UUID uuid, Reader reader, @Nullable Key key) {
+        return readUser(uuid, reader, key, UserStatus.ACTIVE);
+    }
+
+    @SuppressWarnings("unchecked")
+    public static @Nullable <U extends MailUser> U readUser(UUID uuid, Reader reader, @Nullable Key key, UserStatus status) {
         BaseUser<?> baseUser = USER_GSON.fromJson(reader, BaseUser.class);
         if (baseUser == null) {
             return null;
         }
-        return (U) baseUser.toUser(uuid, key);
+        return (U) baseUser.toUser(uuid, key, Objects.requireNonNull(status, "status"));
     }
 
     public static byte[] toJson(MailUser user) {
@@ -74,7 +79,7 @@ public class UserConverter {
 
         public abstract UserType type();
 
-        public abstract U toUser(UUID uuid, @Nullable Key key);
+        public abstract U toUser(UUID uuid, @Nullable Key key, UserStatus status);
 
         protected abstract @Nullable Key defaultKey();
 
@@ -122,12 +127,12 @@ public class UserConverter {
         }
 
         @Override
-        public PlayerMailUser toUser(UUID uuid, @Nullable Key key) {
+        public PlayerMailUser toUser(UUID uuid, @Nullable Key key, UserStatus status) {
             var resolvedKey = key != null ? key : defaultKey();
             if (resolvedKey == null) {
                 throw new IllegalStateException("Cannot determine key for player user: " + uuid);
             }
-            return new PlayerMailUser(this.player, resolvedKey);
+            return new PlayerMailUser(this.player, resolvedKey, status);
         }
 
         @SuppressWarnings("PatternValidation")
@@ -176,7 +181,7 @@ public class UserConverter {
 
         @SuppressWarnings("PatternValidation")
         @Override
-        public SystemMailUser toUser(UUID uuid, @Nullable Key key) {
+        public SystemMailUser toUser(UUID uuid, @Nullable Key key, UserStatus status) {
             if (uuid.equals(SystemMailUser.SYSTEM_UUID)) {
                 return SystemMailUser.SYSTEM_USER;
             }
@@ -227,7 +232,7 @@ public class UserConverter {
 
         @SuppressWarnings("PatternValidation")
         @Override
-        public PluginMailUser toUser(UUID uuid, @Nullable Key key) {
+        public PluginMailUser toUser(UUID uuid, @Nullable Key key, UserStatus status) {
             if (key != null && !key.namespace().equalsIgnoreCase(namespace)) {
                 throw new IllegalStateException("Key namespace does not match plugin user namespace");
             }
@@ -235,7 +240,7 @@ public class UserConverter {
             Plugin plugin = Bukkit.getServer() != null
                     ? Bukkit.getPluginManager().getPlugin(namespace)
                     : null;
-            return PluginMailUser.createPlugin(uuid, name, namespace, plugin, skinId);
+            return PluginMailUser.createPlugin(uuid, name, namespace, plugin, skinId, status);
         }
 
         @Override

@@ -65,6 +65,19 @@ public interface MailStore {
 
     CompletableFuture<List<StoredMail>> getExpiredPendingCodMails(LocalDateTime now);
 
+    /**
+     * Returns pending COD mails sent by the given user ID.
+     *
+     * <p>Used during user unregistration to ensure outgoing pending COD mails are
+     * detected and resolved before deleting the sender.</p>
+     *
+     * @param senderId sender user UUID
+     * @return pending COD mails sent by {@code senderId}
+     */
+    default CompletableFuture<List<StoredMail>> getPendingCodMailsBySender(UUID senderId) {
+        return CompletableFuture.completedFuture(List.of());
+    }
+
     CompletableFuture<Map<UUID, MailMetadata>> getMailMetadataBatch(Collection<UUID> mailIds);
 
     CompletableFuture<Void> setMailMetadata(UUID mailId, Key key, String value);

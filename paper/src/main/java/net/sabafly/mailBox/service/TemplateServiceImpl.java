@@ -264,7 +264,15 @@ public class TemplateServiceImpl implements TemplateService {
     }
 
     private TemplateAnnouncement broadcastToRegisteredPlayers(TemplateAnnouncementImpl announcement) {
-        List<PlayerUser> players = await(dataStore.users().getAllUsers()).stream().filter(PlayerUser.class::isInstance).map(PlayerUser.class::cast).toList();
+        if (!dataStore.capabilities().supportsGlobalUserEnumeration()) {
+            throw MailException.unsupportedOperation(
+                    "Active DataStore '" + dataStore.id() + "' does not support global user enumeration required for announcements");
+        }
+        List<PlayerUser> players = await(dataStore.users().getAllUsers()).stream()
+                .filter(PlayerUser.class::isInstance)
+                .map(PlayerUser.class::cast)
+                .filter(MailUser::isActive)
+                .toList();
         long newlyDelivered = 0L;
         for (PlayerUser player : players) {
             try {
@@ -334,7 +342,13 @@ public class TemplateServiceImpl implements TemplateService {
     }
 
     public CompletableFuture<Integer> countRegisteredPlayers() {
-        return executor.supplyAsync(() -> await(dataStore.users().getAllPlayerUsers()).size());
+        if (!dataStore.capabilities().supportsGlobalUserEnumeration()) {
+            return CompletableFuture.failedFuture(MailException.unsupportedOperation(
+                    "Active DataStore '" + dataStore.id() + "' does not support global user enumeration"));
+        }
+        return executor.supplyAsync(() -> (int) await(dataStore.users().getAllPlayerUsers()).stream()
+                .filter(MailUser::isActive)
+                .count());
     }
 
     /**
@@ -344,6 +358,9 @@ public class TemplateServiceImpl implements TemplateService {
      */
     public int deliverActiveAnnouncements(PlayerUser user) {
         Objects.requireNonNull(user, "user");
+        if (!user.isActive()) {
+            return 0;
+        }
         LocalDateTime now = LocalDateTime.now();
         Optional<AnnouncementStore> annStoreOpt = dataStore.announcements();
         if (annStoreOpt.isEmpty()) {

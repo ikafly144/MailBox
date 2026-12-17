@@ -1,0 +1,544 @@
+package net.sabafly.mailBox.service;
+
+import net.kyori.adventure.key.Key;
+import net.kyori.adventure.util.TriState;
+import net.sabafly.mailBox.configuration.Config;
+import net.sabafly.mailBox.configuration.Messages;
+import net.sabafly.mailBox.database.ItemCodec;
+import net.sabafly.mailBox.mail.PlayerMailUser;
+import net.sabafly.mailBox.mail.SystemMailUser;
+import net.sabafly.mailBox.mail.attachments.ItemAttachment;
+import net.sabafly.mailBox.module.ModuleManagerImpl;
+import net.sabafly.mailBox.module.builtin.storage.h2.H2DataStore;
+import net.sabafly.mailBox.storage.StorageMapper;
+import net.sabafly.mailbox.api.MailBoxAPI;
+import net.sabafly.mailbox.api.event.PlayerRegisterEvent;
+import net.sabafly.mailbox.api.event.UserStatusChangeEvent;
+import net.sabafly.mailbox.api.event.UserUnregisterEvent;
+import net.sabafly.mailbox.api.exception.MailException;
+import net.sabafly.mailbox.api.model.CodStatus;
+import net.sabafly.mailbox.api.model.Mail;
+import net.sabafly.mailbox.api.model.MailDraft;
+import net.sabafly.mailbox.api.model.MailUser;
+import net.sabafly.mailbox.api.model.PlayerUser;
+import net.sabafly.mailbox.api.model.UserStatus;
+import net.sabafly.mailbox.api.module.MailBoxModule;
+import net.sabafly.mailbox.api.module.ModuleContext;
+import net.sabafly.mailbox.api.module.ModuleDescriptor;
+import net.sabafly.mailbox.api.module.ModulePhase;
+import net.sabafly.mailbox.api.service.PlayerRegistrationHandler;
+import net.sabafly.mailbox.api.storage.DataStore;
+import net.sabafly.mailbox.api.storage.DataStoreCapabilities;
+import net.sabafly.mailbox.api.storage.MailStore;
+import net.sabafly.mailbox.api.storage.NotificationStore;
+import net.sabafly.mailbox.api.storage.TemplateStore;
+import net.sabafly.mailbox.api.storage.UserStore;
+import org.bukkit.Bukkit;
+import org.bukkit.OfflinePlayer;
+import org.bukkit.Server;
+import java.lang.reflect.Field;
+import org.mockito.Mockito;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import org.bukkit.entity.Player;
+import org.bukkit.inventory.ItemStack;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+class UserManagementAndApiGuaranteesTest {
+
+    private H2DataStore database;
+    private AsyncExecutor executor;
+    private EventBusImpl eventBus;
+    private Config config;
+    private MailServiceImpl mailService;
+    private UserServiceImpl userService;
+    private TemplateServiceImpl templateService;
+    private List<UUID> evictedStats;
+    private ItemStack dummyIcon;
+    private Server previousServer;
+    private Map<UUID, OfflinePlayer> offlinePlayers;
+
+    @BeforeEach
+    void setUp() {
+        offlinePlayers = new ConcurrentHashMap<>();
+        Server mockServer = mock(Server.class);
+        when(mockServer.getOfflinePlayer(Mockito.any(UUID.class))).thenAnswer(inv -> {
+            UUID id = inv.getArgument(0);
+            return offlinePlayers.computeIfAbsent(id, uid -> mockOfflinePlayer(uid, "Player_" + uid.toString().substring(0, 6)));
+        });
+        previousServer = swapBukkitServer(mockServer);
+        dummyIcon = mock(ItemStack.class);
+        when(dummyIcon.clone()).thenReturn(dummyIcon);
+        ItemCodec stubCodec = new ItemCodec() {
+            @Override
+            public byte[] serialize(ItemStack item) {
+                return "ITEM".getBytes(StandardCharsets.UTF_8);
+            }
+
+            @Override
+            public ItemStack deserialize(byte[] bytes) {
+                return dummyIcon;
+            }
+
+            @Override
+            public byte[] fallbackPreviewBytes() {
+                return "FALLBACK".getBytes(StandardCharsets.UTF_8);
+            }
+        };
+
+        StorageMapper mapper = new StorageMapper(stubCodec);
+        config = new Config();
+        config.cod.enabled = true;
+        config.cod.taxRate = 0.0;
+
+        executor = new AsyncExecutor("user-mgmt-test-", 2);
+        database = new H2DataStore(
+                "jdbc:h2:mem:user_mgmt_" + UUID.randomUUID() + ";mode=MySQL;DB_CLOSE_DELAY=-1",
+                Runnable::run);
+        database.initialize().join();
+        eventBus = new EventBusImpl();
+        evictedStats = new ArrayList<>();
+
+        MailServiceImpl.EconomyOperations economyOps = new MailServiceImpl.EconomyOperations() {
+            @Override
+            public boolean has(Player player, double amount) {
+                return true;
+            }
+
+            @Override
+            public boolean withdraw(Player player, double amount) {
+                return true;
+            }
+
+            @Override
+            public boolean deposit(Player player, double amount) {
+                return true;
+            }
+
+            @Override
+            public String format(double amount) {
+                return String.format("$%.2f", amount);
+            }
+        };
+
+        mailService = new MailServiceImpl(
+                database,
+                mapper,
+                executor,
+                () -> config,
+                () -> true,
+                eventBus::post,
+                (_, task) -> task.run(),
+                Messages::new,
+                economyOps,
+                MailServiceImpl.PayoutAttachmentFactory.vaultDefault(),
+                _ -> {});
+
+        userService = new UserServiceImpl(
+                database,
+                executor,
+                eventBus,
+                evictedStats::add,
+                (mailId, returnToSender) -> mailService.adminForceCancelCod("system:unregister", mailId, returnToSender).join(),
+                (id, name) -> {
+                    OfflinePlayer op = mockOfflinePlayer(id, name);
+                    offlinePlayers.put(id, op);
+                    return op;
+                });
+
+        templateService = new TemplateServiceImpl(
+                database,
+                mapper,
+                executor,
+                mailService,
+                () -> config,
+                () -> true,
+                _ -> {});
+    }
+
+    @AfterEach
+    void tearDown() {
+        executor.shutdown();
+        database.close();
+        swapBukkitServer(previousServer);
+    }
+
+    @Test
+    void registerDuplicateCancelAndSyncPlayerProfile() {
+        UUID aliceId = UUID.randomUUID();
+        assertFalse(userService.isPlayerRegistered(aliceId).join());
+
+        // syncPlayerProfile must NOT auto-register unregistered players
+        assertTrue(userService.syncPlayerProfile(aliceId, "Alice").join().isEmpty());
+        assertFalse(userService.isPlayerRegistered(aliceId).join());
+
+        // Cancelled PlayerRegisterEvent blocks registration
+        var cancelSub = eventBus.subscribe(PlayerRegisterEvent.class, e -> e.setCancelled(true));
+        MailException cancelledEx = assertThrowsMailException(
+                () -> userService.registerPlayer(aliceId, "Alice").join());
+        assertEquals(MailException.ErrorCode.CANCELLED, cancelledEx.errorCode());
+        assertFalse(userService.isPlayerRegistered(aliceId).join());
+        cancelSub.unsubscribe();
+
+        // Successful registration
+        AtomicReference<PlayerRegisterEvent> observedEvent = new AtomicReference<>();
+        eventBus.subscribe(PlayerRegisterEvent.class, observedEvent::set);
+
+        PlayerUser registered = userService.registerPlayer(aliceId, "Alice").join();
+        assertEquals(aliceId, registered.id());
+        assertEquals("Alice", registered.name());
+        assertEquals(UserStatus.ACTIVE, registered.status());
+        assertTrue(registered.isActive());
+        assertTrue(userService.isPlayerRegistered(aliceId).join());
+        assertNotNull(observedEvent.get());
+        assertEquals(PlayerRegisterEvent.Source.API, observedEvent.get().source());
+
+        // Duplicate registration fails with USER_ALREADY_EXISTS
+        MailException dupEx = assertThrowsMailException(
+                () -> userService.registerPlayer(aliceId, "Alice").join());
+        assertEquals(MailException.ErrorCode.USER_ALREADY_EXISTS, dupEx.errorCode());
+
+        // syncPlayerProfile updates name & address
+        PlayerUser synced = userService.syncPlayerProfile(aliceId, "AliceRenamed").join().orElseThrow();
+        assertEquals("AliceRenamed", synced.name());
+        assertEquals(Key.key("minecraft", "alicerenamed"), synced.key());
+        assertEquals(UserStatus.ACTIVE, synced.status());
+    }
+
+    @Test
+    void unregisteredAndDisabledUsersAreBlockedFromMailAndAnnouncements() {
+        UUID aliceId = UUID.randomUUID();
+        UUID bobId = UUID.randomUUID();
+        UUID unregisteredId = UUID.randomUUID();
+
+        PlayerUser alice = userService.registerPlayer(aliceId, "Alice").join();
+        PlayerUser bob = userService.registerPlayer(bobId, "Bob").join();
+        PlayerMailUser unregistered = new PlayerMailUser(
+                mockOfflinePlayer(unregisteredId, "Ghost"),
+                Key.key("minecraft", "ghost"));
+
+        // Sending to unregistered player fails with USER_NOT_FOUND
+        MailException unregReceiverEx = assertThrowsMailException(() -> mailService.send(MailDraft.builder()
+                .sender(alice)
+                .receiver(unregistered)
+                .subject("Hi")
+                .content("Hello")
+                .build()).join());
+        assertEquals(MailException.ErrorCode.USER_NOT_FOUND, unregReceiverEx.errorCode());
+
+        // Sending from unregistered player fails with USER_NOT_FOUND
+        MailException unregSenderEx = assertThrowsMailException(() -> mailService.send(MailDraft.builder()
+                .sender(unregistered)
+                .receiver(alice)
+                .subject("Hi")
+                .content("Hello")
+                .build()).join());
+        assertEquals(MailException.ErrorCode.USER_NOT_FOUND, unregSenderEx.errorCode());
+
+        // Cancelled UserStatusChangeEvent preserves ACTIVE status
+        var cancelSub = eventBus.subscribe(UserStatusChangeEvent.class, e -> e.setCancelled(true));
+        MailException cancelDisable = assertThrowsMailException(() -> userService.disableUser(bobId).join());
+        assertEquals(MailException.ErrorCode.CANCELLED, cancelDisable.errorCode());
+        assertTrue(userService.findById(bobId).join().orElseThrow().isActive());
+        cancelSub.unsubscribe();
+
+        // Disable Bob
+        AtomicReference<UserStatusChangeEvent> statusEvent = new AtomicReference<>();
+        eventBus.subscribe(UserStatusChangeEvent.class, statusEvent::set);
+        MailUser disabledBob = userService.disableUser(bobId).join();
+        assertEquals(UserStatus.DISABLED, disabledBob.status());
+        assertFalse(disabledBob.isActive());
+        assertNotNull(statusEvent.get());
+        assertEquals(UserStatus.ACTIVE, statusEvent.get().previousStatus());
+        assertEquals(UserStatus.DISABLED, statusEvent.get().newStatus());
+
+        // Disabled user excluded from active address enumeration
+        List<Key> addresses = database.users().getAllUserAddresses().join();
+        assertTrue(addresses.contains(alice.key()));
+        assertFalse(addresses.contains(bob.key()));
+
+        // syncPlayerProfile preserves DISABLED status
+        PlayerUser syncedDisabled = userService.syncPlayerProfile(bobId, "BobNew").join().orElseThrow();
+        assertEquals(UserStatus.DISABLED, syncedDisabled.status());
+
+        // Sending to/from disabled user fails with USER_DISABLED
+        MailException toDisabledEx = assertThrowsMailException(() -> mailService.send(MailDraft.builder()
+                .sender(alice)
+                .receiver(disabledBob)
+                .subject("Hi")
+                .content("Hello")
+                .build()).join());
+        assertEquals(MailException.ErrorCode.USER_DISABLED, toDisabledEx.errorCode());
+
+        MailException fromDisabledEx = assertThrowsMailException(() -> mailService.send(MailDraft.builder()
+                .sender(disabledBob)
+                .receiver(alice)
+                .subject("Hi")
+                .content("Hello")
+                .build()).join());
+        assertEquals(MailException.ErrorCode.USER_DISABLED, fromDisabledEx.errorCode());
+
+        // Announcements skip disabled users
+        var template = templateService.create(builder -> builder
+                .sender(SystemMailUser.SYSTEM_USER)
+                .subject("News")
+                .content("Body")).join();
+        var announcement = templateService.announce(template.id(), LocalDateTime.now().plusHours(1)).join();
+        assertEquals(1L, announcement.deliveredCount());
+        assertEquals(1L, database.mails().countMails(alice, TriState.NOT_SET).join().longValue());
+        assertEquals(0L, database.mails().countMails(disabledBob, TriState.NOT_SET).join().longValue());
+        assertEquals(0, templateService.deliverActiveAnnouncements((PlayerUser) disabledBob));
+
+        // Re-enable Bob restores mail sending/receiving
+        MailUser enabledBob = userService.enableUser(bobId).join();
+        assertTrue(enabledBob.isActive());
+        Mail delivered = mailService.send(MailDraft.builder()
+                .sender(alice)
+                .receiver(enabledBob)
+                .subject("Welcome back")
+                .content("Restored")
+                .build()).join();
+        assertEquals(bobId, delivered.receiver().id());
+
+        // SystemUser cannot be disabled or enabled
+        MailException sysEx = assertThrowsMailException(
+                () -> userService.disableUser(SystemMailUser.SYSTEM_UUID).join());
+        assertEquals(MailException.ErrorCode.UNSUPPORTED_OPERATION, sysEx.errorCode());
+    }
+
+    @Test
+    void unregisterUserDeletesDataEnforcesCodSafetyAndSupportsForce() {
+        UUID aliceId = UUID.randomUUID();
+        UUID bobId = UUID.randomUUID();
+
+        PlayerUser alice = userService.registerPlayer(aliceId, "Alice").join();
+        PlayerUser bob = userService.registerPlayer(bobId, "Bob").join();
+
+        // SystemUser cannot be unregistered
+        MailException sysEx = assertThrowsMailException(
+                () -> userService.unregisterUser(SystemMailUser.SYSTEM_UUID).join());
+        assertEquals(MailException.ErrorCode.UNSUPPORTED_OPERATION, sysEx.errorCode());
+
+        // Create a pending COD mail from Alice to Bob
+        ItemAttachment itemAttachment = new ItemAttachment(
+                UUID.randomUUID(), "Sword", false, dummyIcon, null, null, dummyIcon);
+        Mail codMail = mailService.send(MailDraft.builder()
+                .sender(alice)
+                .receiver(bob)
+                .subject("COD Sword")
+                .content("Pay 100")
+                .attachments(List.of(itemAttachment))
+                .codPrice(100.0)
+                .build()).join();
+        assertEquals(CodStatus.PENDING, codMail.codStatus());
+
+        // Non-force unregister fails with COD_STATE_INVALID for both receiver and sender
+        MailException bobCodEx = assertThrowsMailException(() -> userService.unregisterUser(bobId, false).join());
+        assertEquals(MailException.ErrorCode.COD_STATE_INVALID, bobCodEx.errorCode());
+        assertTrue(userService.isPlayerRegistered(bobId).join());
+
+        MailException aliceCodEx = assertThrowsMailException(() -> userService.unregisterUser(aliceId, false).join());
+        assertEquals(MailException.ErrorCode.COD_STATE_INVALID, aliceCodEx.errorCode());
+        assertTrue(userService.isPlayerRegistered(aliceId).join());
+
+        // Cancelled UserUnregisterEvent aborts force unregister
+        var cancelSub = eventBus.subscribe(UserUnregisterEvent.class, e -> e.setCancelled(true));
+        MailException cancelEx = assertThrowsMailException(() -> userService.unregisterUser(bobId, true).join());
+        assertEquals(MailException.ErrorCode.CANCELLED, cancelEx.errorCode());
+        assertTrue(userService.isPlayerRegistered(bobId).join());
+        cancelSub.unsubscribe();
+
+        // Save a notification preference for Bob to verify cleanup
+        database.notifications().setUserNotificationPreference(bobId, "chat", false).join();
+        assertFalse(database.notifications().getUserNotificationPreferences(bobId).join().isEmpty());
+
+        // Force unregister cancels pending COD (returning attachments to Alice) and deletes Bob
+        evictedStats.clear();
+        userService.unregisterUser(bobId, true).join();
+        assertFalse(userService.isPlayerRegistered(bobId).join());
+        assertTrue(userService.findById(bobId).join().isEmpty());
+        assertTrue(database.notifications().getUserNotificationPreferences(bobId).join().isEmpty());
+        assertTrue(evictedStats.contains(bobId));
+
+        // Alice should have received the COD return mail
+        assertEquals(1L, database.mails().countMails(alice, TriState.NOT_SET).join().longValue());
+
+        // Unregistering non-existent user fails with USER_NOT_FOUND
+        MailException missingEx = assertThrowsMailException(() -> userService.unregisterUser(bobId).join());
+        assertEquals(MailException.ErrorCode.USER_NOT_FOUND, missingEx.errorCode());
+    }
+
+    @Test
+    void slaveDataStoreWithoutGlobalEnumerationRejectsListAllAndAnnounce() {
+        DataStore slaveStore = mock(DataStore.class);
+        UserStore userStore = mock(UserStore.class);
+        TemplateStore templateStore = mock(TemplateStore.class);
+        MailStore mailStore = mock(MailStore.class);
+        NotificationStore notificationStore = mock(NotificationStore.class);
+
+        when(slaveStore.id()).thenReturn("slave-store");
+        when(slaveStore.capabilities()).thenReturn(
+                new DataStoreCapabilities(false, false, false, true, true, false, false));
+        when(slaveStore.users()).thenReturn(userStore);
+        when(slaveStore.mails()).thenReturn(mailStore);
+        when(slaveStore.notifications()).thenReturn(notificationStore);
+        when(slaveStore.templates()).thenReturn(Optional.of(templateStore));
+        when(slaveStore.announcements()).thenReturn(Optional.empty());
+
+        UserServiceImpl slaveUsers = new UserServiceImpl(
+                slaveStore, executor, eventBus, _ -> {}, (_, _) -> {}, (id, name) -> {
+                    OfflinePlayer op = mockOfflinePlayer(id, name);
+                    offlinePlayers.put(id, op);
+                    return op;
+                });
+        MailException listAllEx = assertThrowsMailException(() -> slaveUsers.listAll().join());
+        assertEquals(MailException.ErrorCode.UNSUPPORTED_OPERATION, listAllEx.errorCode());
+
+        TemplateServiceImpl slaveTemplates = new TemplateServiceImpl(
+                slaveStore, executor, mailService, () -> config, () -> true, _ -> {});
+        MailException countEx = assertThrowsMailException(() -> slaveTemplates.countRegisteredPlayers().join());
+        assertEquals(MailException.ErrorCode.UNSUPPORTED_OPERATION, countEx.errorCode());
+    }
+
+    @Test
+    void moduleRegistrationHandlersRespectPriorityIsolateErrorsAndCleanUpOnDisable(@TempDir Path tempDir) {
+        MailBoxAPI mockApi = mock(MailBoxAPI.class);
+        ModuleManagerImpl manager = new ModuleManagerImpl(
+                tempDir.resolve("modules"),
+                tempDir.resolve("modules.yml"),
+                "paper",
+                () -> mockApi,
+                eventBus,
+                getClass().getClassLoader());
+
+        List<String> calls = new ArrayList<>();
+        AtomicBoolean highShouldThrow = new AtomicBoolean(false);
+        AtomicBoolean highShouldHandle = new AtomicBoolean(true);
+
+        ModuleDescriptor lowDesc = ModuleDescriptor.builder("low-reg", "Low Reg", "1.0.0")
+                .platforms(List.of("paper")).build();
+        ModuleDescriptor highDesc = ModuleDescriptor.builder("high-reg", "High Reg", "1.0.0")
+                .platforms(List.of("paper")).build();
+
+        manager.registerBuiltin(lowDesc, new MailBoxModule() {
+            @Override
+            public void onEnable(ModuleContext<ModulePhase.Runtime> context) {
+                context.phase().registerPlayerRegistrationHandler(new PlayerRegistrationHandler() {
+                    @Override
+                    public int priority() {
+                        return 10;
+                    }
+
+                    @Override
+                    public boolean openRegistration(UUID playerId, String playerName, Runnable onRegistered) {
+                        calls.add("low");
+                        return true;
+                    }
+                });
+            }
+        });
+        manager.registerBuiltin(highDesc, new MailBoxModule() {
+            @Override
+            public void onEnable(ModuleContext<ModulePhase.Runtime> context) {
+                context.phase().registerPlayerRegistrationHandler(new PlayerRegistrationHandler() {
+                    @Override
+                    public int priority() {
+                        return 100;
+                    }
+
+                    @Override
+                    public boolean openRegistration(UUID playerId, String playerName, Runnable onRegistered) {
+                        calls.add("high");
+                        if (highShouldThrow.get()) {
+                            throw new IllegalStateException("boom");
+                        }
+                        return highShouldHandle.get();
+                    }
+                });
+            }
+        });
+
+        manager.loadAndEnableRemainingModules();
+
+        UUID playerId = UUID.randomUUID();
+        // High priority handles first
+        assertTrue(manager.openPlayerRegistration(playerId, "Tester", () -> {}));
+        assertEquals(List.of("high"), calls);
+
+        // If high throws, falls through to low
+        calls.clear();
+        highShouldThrow.set(true);
+        assertTrue(manager.openPlayerRegistration(playerId, "Tester", () -> {}));
+        assertEquals(List.of("high", "low"), calls);
+
+        // If high returns false, falls through to low
+        calls.clear();
+        highShouldThrow.set(false);
+        highShouldHandle.set(false);
+        assertTrue(manager.openPlayerRegistration(playerId, "Tester", () -> {}));
+        assertEquals(List.of("high", "low"), calls);
+
+        // Disabling high unregisters its handler automatically
+        calls.clear();
+        highShouldHandle.set(true);
+        manager.disable("high-reg");
+        assertTrue(manager.openPlayerRegistration(playerId, "Tester", () -> {}));
+        assertEquals(List.of("low"), calls);
+
+        // Disabling low leaves no handlers
+        calls.clear();
+        manager.disable("low-reg");
+        assertFalse(manager.openPlayerRegistration(playerId, "Tester", () -> {}));
+        assertTrue(calls.isEmpty());
+    }
+
+    private static OfflinePlayer mockOfflinePlayer(UUID id, String name) {
+        OfflinePlayer player = mock(OfflinePlayer.class);
+        when(player.getUniqueId()).thenReturn(id);
+        when(player.getName()).thenReturn(name);
+        when(player.hasPlayedBefore()).thenReturn(true);
+        return player;
+    }
+
+    private static MailException assertThrowsMailException(Runnable action) {
+        Throwable thrown = assertThrows(Throwable.class, action::run);
+        if (thrown instanceof CompletionException ce && ce.getCause() instanceof MailException me) {
+            return me;
+        }
+        if (thrown instanceof MailException me) {
+            return me;
+        }
+        fail("Expected MailException but got: " + thrown);
+        return null;
+    }
+
+    private static Server swapBukkitServer(Server replacement) {
+        try {
+            Field field = Bukkit.class.getDeclaredField("server");
+            field.setAccessible(true);
+            Server prev = (Server) field.get(null);
+            field.set(null, replacement);
+            return prev;
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("Failed to swap Bukkit.server for test", e);
+        }
+    }
+}
