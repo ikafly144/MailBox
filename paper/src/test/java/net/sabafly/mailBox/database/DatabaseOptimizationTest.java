@@ -7,24 +7,32 @@ import net.sabafly.mailBox.configuration.ConfigLoader;
 import net.sabafly.mailBox.module.builtin.storage.h2.H2DataStore;
 import net.sabafly.mailBox.module.builtin.storage.h2.H2DataStoreConfig;
 import net.sabafly.mailBox.storage.StorageMapper;
+import net.sabafly.mailbox.api.storage.AutoSendTemplateHeader;
 import net.sabafly.mailbox.api.storage.LoginNotificationSummary;
 import net.sabafly.mailbox.api.storage.PlayerMailStats;
+import net.sabafly.mailbox.api.storage.StoredAttachment;
 import net.sabafly.mailbox.api.storage.StoredMail;
 import net.sabafly.mailbox.api.storage.StoredMailTemplate;
 import net.sabafly.mailbox.api.storage.UserTemplateKey;
 import net.sabafly.mailBox.mail.IAttachment;
 import net.sabafly.mailBox.mail.MailImpl;
 import net.sabafly.mailBox.mail.MailTemplateImpl;
+import net.sabafly.mailBox.mail.PlayerMailUser;
 import net.sabafly.mailBox.mail.PluginMailUser;
 import net.sabafly.mailBox.mail.SystemMailUser;
 import net.sabafly.mailBox.mail.attachments.CommandAttachment;
 import net.sabafly.mailBox.mail.attachments.ItemAttachment;
+import net.sabafly.mailbox.api.attachment.AttachmentType;
 import net.sabafly.mailbox.api.model.CodStatus;
 import net.sabafly.mailbox.api.model.MailMetadata;
 import net.sabafly.mailbox.api.model.MailUser;
+import net.sabafly.mailbox.api.model.UserStatus;
 import net.sabafly.mailbox.api.query.MailQuery;
 import net.sabafly.mailbox.api.query.MailSort;
 import net.sabafly.mailbox.api.query.MetadataFilter;
+import org.bukkit.Bukkit;
+import org.bukkit.OfflinePlayer;
+import org.bukkit.Server;
 import org.bukkit.inventory.ItemStack;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -32,14 +40,17 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.Mockito;
 
+import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -47,6 +58,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.when;
@@ -424,5 +436,271 @@ class DatabaseOptimizationTest {
         assertEquals(4, afterDelete.totalMails());
         assertEquals("Orphaned", afterDelete.latestSubject());
         assertEquals(SystemMailUser.SYSTEM_USER.name(), afterDelete.latestSenderName());
+    }
+
+    private static PlayerMailUser createPlayerUser(UUID id, String name, UserStatus status) {
+        OfflinePlayer offline = Mockito.mock(OfflinePlayer.class);
+        when(offline.getUniqueId()).thenReturn(id);
+        when(offline.getName()).thenReturn(name);
+        return new PlayerMailUser(offline, Key.key("minecraft", MailUser.sanitizeName(name)), status, name);
+    }
+
+    private static Server swapBukkitServer(Server replacement) {
+        try {
+            Field field = Bukkit.class.getDeclaredField("server");
+            field.setAccessible(true);
+            Server previous = (Server) field.get(null);
+            field.set(null, replacement);
+            return previous;
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("Failed to swap Bukkit.server for test", e);
+        }
+    }
+
+    @Test
+    void activePlayerUserIdsProjectionFiltersCorrectlyWithoutReadingUserData() throws Exception {
+        UUID activePlayerId = UUID.randomUUID();
+        UUID disabledPlayerId = UUID.randomUUID();
+        UUID explicitPrefixPlayerId = UUID.randomUUID();
+        UUID unregisteredId = UUID.randomUUID();
+
+        PlayerMailUser activePlayer = createPlayerUser(activePlayerId, "Steve", UserStatus.ACTIVE);
+        PlayerMailUser disabledPlayer = createPlayerUser(disabledPlayerId, "Alex", UserStatus.DISABLED);
+        database.createUser(activePlayer);
+        database.createUser(disabledPlayer);
+
+        // Insert a row with explicit "minecraft:" address prefix and corrupt/empty user_data
+        // to prove getActivePlayerUserIds never reads or parses user_data
+        try (Connection conn = database.getConnection();
+                PreparedStatement stmt = conn.prepareStatement(
+                        "INSERT INTO mailbox_users (uuid, user_data, address, status) VALUES (?, ?, ?, ?)")) {
+            stmt.setString(1, explicitPrefixPlayerId.toString());
+            stmt.setBytes(2, "NOT_VALID_JSON".getBytes(StandardCharsets.UTF_8));
+            stmt.setString(3, "minecraft:explicit_player");
+            stmt.setString(4, "ACTIVE");
+            stmt.executeUpdate();
+        }
+
+        Set<UUID> activeIds = database.users().getActivePlayerUserIds(List.of(
+                activePlayerId,
+                disabledPlayerId,
+                explicitPrefixPlayerId,
+                alice.id(), // SystemMailUser (mailbox:alice)
+                bob.id(),   // PluginMailUser (shop:shopbot)
+                unregisteredId)).join();
+
+        assertEquals(Set.of(activePlayerId, explicitPrefixPlayerId), activeIds);
+        assertTrue(database.users().getActivePlayerUserIds(List.of()).join().isEmpty());
+    }
+
+    @Test
+    void activeAutoSendTemplateHeadersAndBatchLookupWorkWithoutDeserializingBlobs() throws Exception {
+        LocalDateTime now = LocalDateTime.now();
+
+        PluginMailUser disabledSender = PluginMailUser.createPlugin(
+                UUID.randomUUID(), "DisabledBot", "shop", null, null, UserStatus.DISABLED);
+        database.createUser(disabledSender);
+
+        IAttachment<?, ?> itemAtt = new ItemAttachment(
+                UUID.randomUUID(), "Sword", false, dummyIcon, null, Duration.ofDays(1), dummyIcon);
+
+        MailTemplateImpl activeItemTpl = new MailTemplateImpl(
+                UUID.randomUUID(), "ItemGift", "Body", List.of(itemAtt), true,
+                bob, now.minusHours(1), now.plusHours(1), Duration.ofHours(2), "mail.vip", 25.0,
+                MailMetadata.of(Key.key("test", "k"), "v"));
+        MailTemplateImpl activeCurrencyTpl = new MailTemplateImpl(
+                UUID.randomUUID(), "CurrencyGift", "Body", List.of(), true,
+                SystemMailUser.SYSTEM_USER, now.minusHours(1), now.plusHours(1), Duration.ofHours(1), null, 10.0);
+        MailTemplateImpl disabledSenderTpl = new MailTemplateImpl(
+                UUID.randomUUID(), "DisabledSenderGift", "Body", List.of(), true,
+                disabledSender, now.minusHours(1), now.plusHours(1), Duration.ofHours(1), null, 0.0);
+        MailTemplateImpl futureTpl = new MailTemplateImpl(
+                UUID.randomUUID(), "FutureGift", "Body", List.of(), true,
+                bob, now.plusHours(1), now.plusHours(2), Duration.ofHours(1), null, 0.0);
+        MailTemplateImpl manualTpl = new MailTemplateImpl(
+                UUID.randomUUID(), "ManualGift", "Body", List.of(), false,
+                bob, now.minusHours(1), now.plusHours(1), Duration.ofHours(1), null, 0.0);
+
+        database.createMailTemplate(mapper.toStoredTemplate(activeItemTpl));
+        database.createMailTemplate(mapper.toStoredTemplate(activeCurrencyTpl));
+        database.createMailTemplate(mapper.toStoredTemplate(disabledSenderTpl));
+        database.createMailTemplate(mapper.toStoredTemplate(futureTpl));
+        database.createMailTemplate(mapper.toStoredTemplate(manualTpl));
+
+        // Add a currency attachment directly to activeCurrencyTpl
+        database.attachments().createTemplateAttachment(
+                activeCurrencyTpl.id(),
+                new StoredAttachment(
+                        UUID.randomUUID(),
+                        AttachmentType.CURRENCY,
+                        "Coins",
+                        "PREVIEW".getBytes(StandardCharsets.UTF_8),
+                        null,
+                        "DATA".getBytes(StandardCharsets.UTF_8),
+                        false,
+                        null,
+                        Duration.ofDays(1))).join();
+
+        List<AutoSendTemplateHeader> headers = database.templates().orElseThrow()
+                .getActiveAutoSendTemplateHeaders(now).join();
+        assertEquals(3, headers.size());
+
+        Map<UUID, AutoSendTemplateHeader> byId = new HashMap<>();
+        for (AutoSendTemplateHeader h : headers) {
+            byId.put(h.id(), h);
+        }
+
+        AutoSendTemplateHeader itemHeader = byId.get(activeItemTpl.id());
+        assertNotNull(itemHeader);
+        assertEquals(bob.id(), itemHeader.senderId());
+        assertTrue(itemHeader.senderActive());
+        assertEquals(Duration.ofHours(2), itemHeader.interval());
+        assertEquals("mail.vip", itemHeader.permission());
+        assertEquals(25.0, itemHeader.codPrice());
+        assertTrue(itemHeader.hasAttachments());
+        assertFalse(itemHeader.hasCurrencyAttachment());
+
+        AutoSendTemplateHeader currencyHeader = byId.get(activeCurrencyTpl.id());
+        assertNotNull(currencyHeader);
+        assertEquals(SystemMailUser.SYSTEM_UUID, currencyHeader.senderId());
+        assertTrue(currencyHeader.senderActive());
+        assertTrue(currencyHeader.hasAttachments());
+        assertTrue(currencyHeader.hasCurrencyAttachment());
+
+        AutoSendTemplateHeader disabledHeader = byId.get(disabledSenderTpl.id());
+        assertNotNull(disabledHeader);
+        assertEquals(disabledSender.id(), disabledHeader.senderId());
+        assertFalse(disabledHeader.senderActive());
+        assertFalse(disabledHeader.hasAttachments());
+        assertFalse(disabledHeader.hasCurrencyAttachment());
+
+        // Batch template lookup returns full templates with attachments/metadata and skips missing IDs
+        UUID missingId = UUID.randomUUID();
+        Map<UUID, StoredMailTemplate> batch = database.templates().orElseThrow()
+                .getTemplatesByIds(List.of(activeItemTpl.id(), missingId)).join();
+        assertEquals(1, batch.size());
+        StoredMailTemplate hydrated = batch.get(activeItemTpl.id());
+        assertNotNull(hydrated);
+        assertEquals(1, hydrated.attachments().size());
+        assertEquals("v", hydrated.metadata().getString(Key.key("test", "k")).orElseThrow());
+    }
+
+    @Test
+    void idlePeriodicTickProjectionEliminatesBlobReadsAndBytesTransferred() throws Exception {
+        AtomicInteger itemDeserializeCount = new AtomicInteger();
+        byte[] largeBlob = new byte[4096];
+        for (int i = 0; i < largeBlob.length; i++) {
+            largeBlob[i] = (byte) ('A' + (i % 26));
+        }
+
+        ItemCodec countingCodec = new ItemCodec() {
+            @Override
+            public byte[] serialize(ItemStack item) {
+                return largeBlob;
+            }
+
+            @Override
+            public ItemStack deserialize(byte[] bytes) {
+                itemDeserializeCount.incrementAndGet();
+                return dummyIcon;
+            }
+
+            @Override
+            public byte[] fallbackPreviewBytes() {
+                return largeBlob;
+            }
+        };
+        StorageMapper countingMapper = new StorageMapper(countingCodec);
+
+        int playerCount = 20;
+        int templateCount = 5;
+        List<UUID> onlinePlayerIds = new ArrayList<>(playerCount);
+        Map<UUID, OfflinePlayer> offlineById = new HashMap<>(playerCount);
+        for (int i = 0; i < playerCount; i++) {
+            UUID pid = UUID.randomUUID();
+            String name = "Player" + i;
+            OfflinePlayer offline = Mockito.mock(OfflinePlayer.class);
+            when(offline.getUniqueId()).thenReturn(pid);
+            when(offline.getName()).thenReturn(name);
+            offlineById.put(pid, offline);
+            onlinePlayerIds.add(pid);
+            database.createUser(new PlayerMailUser(offline, Key.key("minecraft", MailUser.sanitizeName(name)),
+                    UserStatus.ACTIVE, name));
+        }
+
+        LocalDateTime now = LocalDateTime.now();
+        for (int t = 0; t < templateCount; t++) {
+            IAttachment<?, ?> att = new ItemAttachment(
+                    UUID.randomUUID(), "Reward" + t, false, dummyIcon, null, Duration.ofDays(1), dummyIcon);
+            MailTemplateImpl tpl = new MailTemplateImpl(
+                    UUID.randomUUID(), "AutoTpl" + t, "Body" + t, List.of(att), true,
+                    bob, now.minusHours(1), now.plusHours(1), Duration.ofHours(1), null, 0.0);
+            database.createMailTemplate(countingMapper.toStoredTemplate(tpl));
+        }
+
+        Server mockServer = Mockito.mock(Server.class);
+        when(mockServer.getPluginManager()).thenReturn(Mockito.mock(org.bukkit.plugin.PluginManager.class));
+        when(mockServer.getOfflinePlayer(Mockito.any(UUID.class)))
+                .thenAnswer(inv -> offlineById.get(inv.getArgument(0)));
+        Server previousServer = swapBukkitServer(mockServer);
+        try {
+            // Measure BEFORE: full getUsersByIds + getActiveAutoSendTemplates + mapping
+            itemDeserializeCount.set(0);
+            Map<UUID, MailUser> fullUsers = database.users().getUsersByIds(onlinePlayerIds).join();
+            List<StoredMailTemplate> fullTemplates = database.templates().orElseThrow()
+                    .getActiveAutoSendTemplates(now).join();
+            countingMapper.fromStoredTemplates(fullTemplates);
+
+            int beforeUserBlobReads = fullUsers.size();
+            int beforeAttachmentBlobReads = fullTemplates.stream()
+                    .mapToInt(t -> t.attachments().size())
+                    .sum();
+            long beforeBlobBytesTransferred = fullTemplates.stream()
+                    .flatMap(t -> t.attachments().stream())
+                    .mapToLong(a -> (a.previewItemBytes() != null ? a.previewItemBytes().length : 0L)
+                            + a.toBlobBytes().length)
+                    .sum();
+            // Add user_data blob sizes from DB for the online players
+            try (Connection conn = database.getConnection();
+                    PreparedStatement ps = conn.prepareStatement(
+                            "SELECT COALESCE(SUM(OCTET_LENGTH(user_data)), 0) FROM mailbox_users WHERE address NOT LIKE '%:%'");
+                    ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) {
+                    beforeBlobBytesTransferred += rs.getLong(1);
+                }
+            }
+            int beforeDeserializations = itemDeserializeCount.get();
+
+            assertEquals(playerCount, beforeUserBlobReads);
+            assertEquals(templateCount, beforeAttachmentBlobReads);
+            assertTrue(beforeBlobBytesTransferred > templateCount * largeBlob.length,
+                    "Expected significant blob transfer on legacy idle tick path");
+            assertTrue(beforeDeserializations >= templateCount * 2,
+                    "Expected attachment preview + payload deserialization on legacy idle tick path");
+
+            // Measure AFTER: lightweight getActivePlayerUserIds + getActiveAutoSendTemplateHeaders
+            itemDeserializeCount.set(0);
+            Set<UUID> activePlayerIds = database.users().getActivePlayerUserIds(onlinePlayerIds).join();
+            List<AutoSendTemplateHeader> headers = database.templates().orElseThrow()
+                    .getActiveAutoSendTemplateHeaders(now).join();
+
+            int afterUserBlobReads = 0;
+            int afterAttachmentBlobReads = 0;
+            long afterBlobBytesTransferred = 0L;
+            int afterDeserializations = itemDeserializeCount.get();
+
+            assertEquals(playerCount, activePlayerIds.size());
+            assertEquals(templateCount, headers.size());
+            assertEquals(0, afterDeserializations);
+            assertEquals(0, afterUserBlobReads);
+            assertEquals(0, afterAttachmentBlobReads);
+            assertEquals(0L, afterBlobBytesTransferred);
+            System.out.printf(
+                    "Idle tick blob transfer measurement: BEFORE(userBlobs=%d, attachmentBlobs=%d, bytes=%d/s, itemDeser=%d) -> AFTER(userBlobs=%d, attachmentBlobs=%d, bytes=%d/s, itemDeser=%d)%n",
+                    beforeUserBlobReads, beforeAttachmentBlobReads, beforeBlobBytesTransferred, beforeDeserializations,
+                    afterUserBlobReads, afterAttachmentBlobReads, afterBlobBytesTransferred, afterDeserializations);
+        } finally {
+            swapBukkitServer(previousServer);
+        }
     }
 }

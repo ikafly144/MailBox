@@ -7,6 +7,7 @@ import net.sabafly.mailBox.database.ItemCodec;
 import net.sabafly.mailBox.database.UserConverter;
 import net.sabafly.mailbox.api.storage.AnnouncementStore;
 import net.sabafly.mailbox.api.storage.AttachmentStore;
+import net.sabafly.mailbox.api.storage.AutoSendTemplateHeader;
 import net.sabafly.mailbox.api.storage.DataStore;
 import net.sabafly.mailbox.api.storage.DataStoreCapabilities;
 import net.sabafly.mailbox.api.storage.LoginNotificationSummary;
@@ -865,6 +866,35 @@ public abstract class JdbcDataStore implements DataStore {
         } catch (SQLException e) {
             LOGGER.error("Failed to batch load users", e);
             throw MailException.databaseError("Failed to batch load users", e);
+        }
+    }
+
+    public Set<UUID> getActivePlayerUserIds(Collection<UUID> ids) {
+        if (ids.isEmpty()) {
+            return Set.of();
+        }
+        List<UUID> uniqueIds = ids.stream().distinct().toList();
+        try (Connection conn = getConnection()) {
+            Set<UUID> result = new HashSet<>(uniqueIds.size());
+            for (List<UUID> chunk : partition(uniqueIds, IN_CLAUSE_CHUNK_SIZE)) {
+                Object[] params = chunk.stream().map(UUID::toString).toArray();
+                runner.query(conn,
+                        "SELECT uuid FROM mailbox_users WHERE status = 'ACTIVE' "
+                                + "AND address IS NOT NULL "
+                                + "AND (address LIKE 'minecraft:%' OR address NOT LIKE '%:%') "
+                                + "AND uuid IN (" + placeholders(chunk.size()) + ")",
+                        rs -> {
+                            while (rs.next()) {
+                                result.add(UUID.fromString(rs.getString("uuid")));
+                            }
+                            return null;
+                        },
+                        params);
+            }
+            return result;
+        } catch (SQLException e) {
+            LOGGER.error("Failed to load active player user IDs", e);
+            throw MailException.databaseError("Failed to load active player user IDs", e);
         }
     }
 
@@ -1810,6 +1840,18 @@ public abstract class JdbcDataStore implements DataStore {
         return result;
     }
 
+    public Map<UUID, StoredMailTemplate> getMailTemplatesByIds(Collection<UUID> ids) {
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+        try (Connection conn = getConnection()) {
+            return getMailTemplatesByIds(conn, ids);
+        } catch (SQLException e) {
+            LOGGER.error("Failed to batch load mail templates", e);
+            throw MailException.databaseError("Failed to batch load mail templates", e);
+        }
+    }
+
     public Optional<StoredMailTemplate> getMailTemplate(UUID id) {
         try (Connection conn = getConnection()) {
             List<StoredMailTemplate> templates = loadTemplates(
@@ -1953,6 +1995,67 @@ public abstract class JdbcDataStore implements DataStore {
         } catch (SQLException e) {
             LOGGER.error("Failed to load active auto-send mail templates", e);
             throw MailException.databaseError("Failed to load active auto-send mail templates", e);
+        }
+    }
+
+    public List<AutoSendTemplateHeader> getActiveAutoSendTemplateHeaders(LocalDateTime now) {
+        Timestamp nowTs = Timestamp.valueOf(now);
+        try (Connection conn = getConnection()) {
+            return runner.query(conn,
+                    "SELECT t.id, t.sender, u.status AS sender_status, u.address AS sender_address, "
+                            + "t.start_time, t.end_time, t.send_interval, t.permission, t.cod_price, "
+                            + "EXISTS (SELECT 1 FROM mailbox_template_attachments a WHERE a.template_id = t.id) AS has_attachments, "
+                            + "EXISTS (SELECT 1 FROM mailbox_template_attachments a WHERE a.template_id = t.id "
+                            + "AND LOWER(a.type) IN ('mailbox:currency', 'currency', 'vault_value')) AS has_currency_attachment "
+                            + "FROM mailbox_templates t "
+                            + "LEFT JOIN mailbox_users u ON t.sender = u.uuid "
+                            + "WHERE t.auto_send = TRUE AND t.start_time IS NOT NULL AND t.start_time < ? "
+                            + "AND (t.end_time IS NULL OR t.end_time > ?) "
+                            + "ORDER BY t.id",
+                    rs -> {
+                        List<AutoSendTemplateHeader> headers = new ArrayList<>();
+                        while (rs.next()) {
+                            UUID id = UUID.fromString(rs.getString("id"));
+                            UUID senderId = sanitizeUUID(parseNullableUuid(rs.getString("sender")));
+                            String senderStatus = rs.getString("sender_status");
+                            String senderAddress = rs.getString("sender_address");
+                            boolean senderActive = SystemMailUser.SYSTEM_UUID.equals(senderId)
+                                    || (senderAddress != null && senderAddress.startsWith("mailbox:"))
+                                    || parseUserStatus(senderStatus) == UserStatus.ACTIVE;
+                            @Nullable
+                            LocalDateTime startTime = Optional.ofNullable(rs.getTimestamp("start_time"))
+                                    .map(ts -> LocalDateTime.ofInstant(ts.toInstant(), ZoneId.systemDefault()))
+                                    .orElse(null);
+                            @Nullable
+                            LocalDateTime endTime = Optional.ofNullable(rs.getTimestamp("end_time"))
+                                    .map(ts -> LocalDateTime.ofInstant(ts.toInstant(), ZoneId.systemDefault()))
+                                    .orElse(null);
+                            long intervalRaw = rs.getLong("send_interval");
+                            @Nullable
+                            Duration interval = (!rs.wasNull() && intervalRaw > 0) ? Duration.ofSeconds(intervalRaw) : null;
+                            @Nullable
+                            String permission = rs.getString("permission");
+                            double codPrice = rs.getDouble("cod_price");
+                            boolean hasAttachments = rs.getBoolean("has_attachments");
+                            boolean hasCurrencyAttachment = rs.getBoolean("has_currency_attachment");
+                            headers.add(new AutoSendTemplateHeader(
+                                    id,
+                                    senderId,
+                                    senderActive,
+                                    startTime,
+                                    endTime,
+                                    interval,
+                                    permission,
+                                    codPrice,
+                                    hasAttachments,
+                                    hasCurrencyAttachment));
+                        }
+                        return headers;
+                    },
+                    nowTs, nowTs);
+        } catch (SQLException e) {
+            LOGGER.error("Failed to load active auto-send mail template headers", e);
+            throw MailException.databaseError("Failed to load active auto-send mail template headers", e);
         }
     }
 
@@ -3875,6 +3978,11 @@ public abstract class JdbcDataStore implements DataStore {
         }
 
         @Override
+        public CompletableFuture<Set<UUID>> getActivePlayerUserIds(Collection<UUID> ids) {
+            return supplyAsync(() -> JdbcDataStore.this.getActivePlayerUserIds(ids));
+        }
+
+        @Override
         public CompletableFuture<List<Key>> getAllUserAddresses() {
             return supplyAsync(JdbcDataStore.this::getAllUserAddresses);
         }
@@ -4240,6 +4348,16 @@ public abstract class JdbcDataStore implements DataStore {
         @Override
         public CompletableFuture<List<StoredMailTemplate>> getActiveAutoSendTemplates(LocalDateTime now) {
             return supplyAsync(() -> JdbcDataStore.this.getActiveAutoSendTemplates(now));
+        }
+
+        @Override
+        public CompletableFuture<List<AutoSendTemplateHeader>> getActiveAutoSendTemplateHeaders(LocalDateTime now) {
+            return supplyAsync(() -> JdbcDataStore.this.getActiveAutoSendTemplateHeaders(now));
+        }
+
+        @Override
+        public CompletableFuture<Map<UUID, StoredMailTemplate>> getTemplatesByIds(Collection<UUID> ids) {
+            return supplyAsync(() -> JdbcDataStore.this.getMailTemplatesByIds(ids));
         }
 
         @Override

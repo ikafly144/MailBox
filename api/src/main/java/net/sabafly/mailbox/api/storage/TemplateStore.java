@@ -1,13 +1,16 @@
 package net.sabafly.mailbox.api.storage;
 
+import net.sabafly.mailbox.api.attachment.AttachmentType;
 import net.sabafly.mailbox.api.model.MailMetadata;
 import net.sabafly.mailbox.api.model.MailUser;
+import net.sabafly.mailbox.api.model.SystemUser;
 
 import org.jspecify.annotations.Nullable;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -54,6 +57,55 @@ public interface TemplateStore {
     CompletableFuture<Boolean> existsTemplateBySubject(String subject);
 
     CompletableFuture<List<StoredMailTemplate>> getActiveAutoSendTemplates(LocalDateTime now);
+
+    /**
+     * Returns lightweight schedule headers for all active auto-send templates at
+     * {@code now} without requiring template content, metadata, sender payloads,
+     * or attachment blobs to be loaded.
+     *
+     * @param now current timestamp
+     * @return list of active auto-send template headers
+     */
+    default CompletableFuture<List<AutoSendTemplateHeader>> getActiveAutoSendTemplateHeaders(LocalDateTime now) {
+        return getActiveAutoSendTemplates(now).thenApply(templates -> templates.stream()
+                .map(t -> new AutoSendTemplateHeader(
+                        t.id(),
+                        t.sender().id(),
+                        t.sender() instanceof SystemUser || t.sender().isActive(),
+                        t.startTime(),
+                        t.endTime(),
+                        t.interval(),
+                        t.permission(),
+                        t.codPrice(),
+                        !t.attachments().isEmpty(),
+                        t.attachments().stream().anyMatch(a -> AttachmentType.CURRENCY.equals(a.type()))))
+                .toList());
+    }
+
+    /**
+     * Batch-loads full templates for the requested identifiers. Missing IDs are
+     * omitted from the returned map.
+     *
+     * @param ids template identifiers to load
+     * @return map of found template IDs to their full stored representations
+     */
+    default CompletableFuture<Map<UUID, StoredMailTemplate>> getTemplatesByIds(Collection<UUID> ids) {
+        if (ids.isEmpty()) {
+            return CompletableFuture.completedFuture(Map.of());
+        }
+        List<UUID> uniqueIds = ids.stream().distinct().toList();
+        List<CompletableFuture<Optional<StoredMailTemplate>>> futures = uniqueIds.stream()
+                .map(this::getTemplate)
+                .toList();
+        return CompletableFuture.allOf(futures.toArray(CompletableFuture[]::new))
+                .thenApply(_ -> {
+                    Map<UUID, StoredMailTemplate> result = new LinkedHashMap<>(uniqueIds.size());
+                    for (CompletableFuture<Optional<StoredMailTemplate>> future : futures) {
+                        future.join().ifPresent(t -> result.put(t.id(), t));
+                    }
+                    return result;
+                });
+    }
 
     CompletableFuture<Void> createUserTemplate(MailUser user, UUID templateId, int interval);
 
