@@ -6,6 +6,8 @@ import net.sabafly.mailBox.configuration.Config;
 import net.sabafly.mailBox.database.ItemCodec;
 import net.sabafly.mailBox.module.builtin.storage.h2.H2DataStore;
 import net.sabafly.mailBox.storage.StorageMapper;
+import net.sabafly.mailbox.api.model.UserStatus;
+import net.sabafly.mailbox.api.storage.AnnouncementStore;
 import net.sabafly.mailbox.api.storage.StoredMail;
 import net.sabafly.mailbox.api.storage.StoredMailTemplate;
 import net.sabafly.mailbox.api.storage.StoredTemplateAnnouncement;
@@ -36,8 +38,15 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.math.BigDecimal;
+import java.sql.BatchUpdateException;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -49,7 +58,9 @@ import java.util.UUID;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiPredicate;
+import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -408,9 +419,218 @@ class TemplateAnnouncementTest {
         assertEquals(1, database.mails().getAllMails(dave, TriState.NOT_SET).join().size());
     }
 
+    @Test
+    void countRegisteredPlayersUsesSqlCountWithoutDeserializingUsers() {
+        PlayerMailUser disabled = mockPlayerUser("DisabledPlayer");
+        database.createUser(disabled);
+        database.setUserStatus(disabled.id(), UserStatus.DISABLED);
+
+        database.resetMetrics();
+        int count = templateService.countRegisteredPlayers().join();
+
+        assertEquals(2, count, "Only active PlayerUsers (Alice, Bob) should be counted");
+        assertEquals(0, database.userRowsDeserialized(),
+                "countRegisteredPlayers must use SQL COUNT(*) without deserializing user_data");
+    }
+
+    @Test
+    void batchBroadcast500PlayersParityDuplicateSuppressionAndTransactionReduction() {
+        // Add 498 more active players (500 active total including Alice & Bob), plus 25 disabled players
+        List<PlayerMailUser> allActivePlayers = new ArrayList<>(500);
+        allActivePlayers.add(alice);
+        allActivePlayers.add(bob);
+        for (int i = 0; i < 498; i++) {
+            PlayerMailUser p = mockPlayerUser("Player" + i);
+            database.createUser(p);
+            allActivePlayers.add(p);
+        }
+        List<PlayerMailUser> disabledPlayers = new ArrayList<>(25);
+        for (int i = 0; i < 25; i++) {
+            PlayerMailUser p = mockPlayerUser("Inactive" + i);
+            database.createUser(p);
+            database.setUserStatus(p.id(), UserStatus.DISABLED);
+            disabledPlayers.add(p);
+        }
+
+        MailMetadata customMeta = MailMetadata.builder()
+                .put(Key.key("event", "scale"), "batch-500")
+                .build();
+        CommandAttachment cmdAtt = new CommandAttachment(
+                UUID.randomUUID(), "Bonus", false, dummyIcon, null, Duration.ofDays(3), "give {player} emerald 5");
+        MailTemplateImpl template = new MailTemplateImpl(
+                UUID.randomUUID(),
+                "News for {player}",
+                "Greetings {player}!",
+                List.of(cmdAtt),
+                false,
+                SystemMailUser.SYSTEM_USER,
+                null,
+                null,
+                null,
+                null,
+                0.0,
+                customMeta);
+        database.createMailTemplate(mapper.toStoredTemplate(template));
+
+        assertEquals(500, templateService.countRegisteredPlayers().join());
+        invalidatedPlayers.clear();
+        database.resetMetrics();
+
+        long announceStartNs = System.nanoTime();
+        TemplateAnnouncement announcement = templateService.announce(template.id(), LocalDateTime.now().plusHours(1)).join();
+        long announceElapsedMs = (System.nanoTime() - announceStartNs) / 1_000_000L;
+        int announceTransactions = database.transactionsOpened();
+        int announceDeserialized = database.userRowsDeserialized();
+
+        assertEquals(500L, announcement.deliveredCount());
+        assertEquals(500, invalidatedPlayers.size());
+        // 1 tx for createAnnouncement + ceil(500 / BROADCAST_CHUNK_SIZE) chunk txs = 6 transactions (vs 501 sequentially)
+        int expectedMaxTxs = 1 + (500 + TemplateServiceImpl.BROADCAST_CHUNK_SIZE - 1) / TemplateServiceImpl.BROADCAST_CHUNK_SIZE;
+        assertTrue(announceTransactions <= expectedMaxTxs,
+                "Expected O(N/B) transactions (<= " + expectedMaxTxs + "), got " + announceTransactions);
+        // Only the 500 active players (+ 1 system sender load during announcement reload) should be deserialized,
+        // NOT the 25 disabled players or plugin user
+        assertTrue(announceDeserialized <= 505,
+                "Expected only active players to be deserialized (<= 505), got " + announceDeserialized);
+
+        // Spot-check delivery parity across first, middle, and last players
+        for (int idx : new int[] { 0, 1, 123, 345, 499 }) {
+            PlayerMailUser target = allActivePlayers.get(idx);
+            List<StoredMail> mails = database.mails().getAllMails(target, TriState.NOT_SET).join();
+            assertEquals(1, mails.size(), "Expected exactly 1 mail for " + target.name());
+            MailImpl mail = mapper.fromStoredMail(mails.getFirst());
+            assertEquals("News for " + target.name(), mail.subject());
+            assertEquals("Greetings " + target.name() + "!", mail.content());
+            assertEquals(1, mail.attachmentsInternal().size());
+            assertEquals(MailMetadataKeys.SOURCE_TEMPLATE_ANNOUNCE,
+                    mail.metadata().getString(MailMetadataKeys.SOURCE).orElseThrow());
+            assertEquals(announcement.id(),
+                    mail.metadata().getUuid(MailMetadataKeys.ANNOUNCEMENT_ID).orElseThrow());
+            assertEquals("batch-500",
+                    mail.metadata().getString(Key.key("event", "scale")).orElseThrow());
+            assertEquals(1, database.getAllUserNotification(target).size());
+        }
+        assertTrue(database.mails().getAllMails(disabledPlayers.getFirst(), TriState.NOT_SET).join().isEmpty());
+        assertTrue(database.mails().getAllMails(pluginUser, TriState.NOT_SET).join().isEmpty());
+
+        // Resume when all 500 are already delivered: 0 delivery transactions, 0 user rows deserialized (except sender lookup on announcement load)
+        invalidatedPlayers.clear();
+        database.resetMetrics();
+        long resumeStartNs = System.nanoTime();
+        TemplateAnnouncement resumed = templateService.resumeAnnouncement(announcement.id()).join();
+        long resumeElapsedMs = (System.nanoTime() - resumeStartNs) / 1_000_000L;
+        int resumeTransactions = database.transactionsOpened();
+        int resumeDeserialized = database.userRowsDeserialized();
+
+        assertEquals(500L, resumed.deliveredCount());
+        assertEquals(0, invalidatedPlayers.size());
+        assertEquals(0, resumeTransactions, "Resume with 0 undelivered players should open 0 delivery transactions");
+        // Only getAnnouncement loads sender (<= 2 calls); 0 player rows deserialized by recipient paging
+        assertTrue(resumeDeserialized <= 2,
+                "Resume with all players already delivered should deserialize 0 player rows, got " + resumeDeserialized);
+        // Verify no duplicate mail created
+        assertEquals(1, database.mails().getAllMails(allActivePlayers.getFirst(), TriState.NOT_SET).join().size());
+
+        System.out.printf(
+                "500-player benchmark -> announce: %d ms (%d txs, %d user rows deserialized) | resume: %d ms (%d txs, %d user rows deserialized)%n",
+                announceElapsedMs, announceTransactions, announceDeserialized,
+                resumeElapsedMs, resumeTransactions, resumeDeserialized);
+    }
+
+    @Test
+    void midBroadcastCancellationStopsRemainingChunks() {
+        for (int i = 0; i < 248; i++) {
+            database.createUser(mockPlayerUser("CancelTest" + i));
+        }
+        MailTemplateImpl template = MailTemplateImpl.createNow(
+                SystemMailUser.SYSTEM_USER, "Cancel Mid-Flight", "Body", List.of());
+        database.createMailTemplate(mapper.toStoredTemplate(template));
+
+        AtomicInteger batchCalls = new AtomicInteger();
+        database.setAfterBatchHook(ann -> {
+            if (batchCalls.incrementAndGet() == 1) {
+                database.cancelTemplateAnnouncement(ann.id(), LocalDateTime.now());
+            }
+        });
+
+        TemplateAnnouncement result = templateService.announce(template.id(), LocalDateTime.now().plusHours(1)).join();
+        // Chunk 1 (100 players) delivered; chunk 2 sees cancelled_at != null and stops before chunk 3
+        assertEquals(TemplateServiceImpl.BROADCAST_CHUNK_SIZE, result.deliveredCount());
+        assertEquals(2, batchCalls.get(), "Paging must stop after the first chunk that observes cancellation");
+        assertTrue(result.isCancelled());
+    }
+
+    @Test
+    void disabledSenderRecipientAndUnregisteringRecipientHandling() {
+        PlayerMailUser sender = mockPlayerUser("AnnounceSender");
+        PlayerMailUser unregistering = mockPlayerUser("UnregisteringPlayer");
+        PlayerMailUser disabled = mockPlayerUser("DisabledRecipient");
+        database.createUser(sender);
+        database.createUser(unregistering);
+        database.createUser(disabled);
+        database.setUserStatus(disabled.id(), UserStatus.DISABLED);
+
+        MailTemplateImpl template = MailTemplateImpl.createNow(
+                sender, "Player Sent Announcement", "Body", List.of());
+        database.createMailTemplate(mapper.toStoredTemplate(template));
+
+        UserLifecycleGuard guard = new UserLifecycleGuard();
+        templateService.setLifecycleGuard(guard);
+        UserLifecycleGuard.UnregisterTicket ticket = guard.beginUnregister(unregistering.id());
+        try {
+            TemplateAnnouncement ann = templateService.announce(template.id(), null).join();
+            // Active non-unregistering players: alice, bob, sender (3); disabled & unregistering skipped
+            assertEquals(3L, ann.deliveredCount());
+            assertEquals(1, database.mails().getAllMails(alice, TriState.NOT_SET).join().size());
+            assertEquals(1, database.mails().getAllMails(bob, TriState.NOT_SET).join().size());
+            assertEquals(0, database.mails().getAllMails(unregistering, TriState.NOT_SET).join().size());
+            assertEquals(0, database.mails().getAllMails(disabled, TriState.NOT_SET).join().size());
+        } finally {
+            guard.endUnregister(unregistering.id(), ticket.token());
+        }
+
+        // Now disable the sender and verify announce fails with USER_DISABLED
+        database.setUserStatus(sender.id(), UserStatus.DISABLED);
+        CompletionException err = assertThrows(CompletionException.class,
+                () -> templateService.announce(template.id(), null).join());
+        assertInstanceOf(MailException.class, err.getCause());
+        assertEquals(MailException.ErrorCode.USER_DISABLED, ((MailException) err.getCause()).errorCode());
+    }
+
+    @Test
+    void batchConstraintViolationFallsBackToPerRecipientDelivery() {
+        MailTemplateImpl template = MailTemplateImpl.createNow(
+                SystemMailUser.SYSTEM_USER, "Concurrent Fallback", "Body", List.of());
+        database.createMailTemplate(mapper.toStoredTemplate(template));
+
+        TemplateAnnouncementImpl snapshot = TemplateAnnouncementImpl.fromTemplate(
+                template, LocalDateTime.now(), LocalDateTime.now().plusHours(1));
+        StoredTemplateAnnouncement storedAnn = mapper.toStoredAnnouncement(snapshot);
+        database.createTemplateAnnouncement(storedAnn);
+
+        // Simulate concurrent login delivery for Alice right before batch insert triggers SQLState 23505
+        MailImpl aliceMail = snapshot.createMail(alice);
+        MailImpl bobMail = snapshot.createMail(bob);
+        database.injectBatchConstraintViolationOnce();
+        AnnouncementStore.BatchDeliveryResult result = database.tryDeliverAnnouncementMailBatch(
+                storedAnn,
+                List.of(
+                        new AnnouncementStore.DeliveryEntry(alice, mapper.toStoredMail(aliceMail)),
+                        new AnnouncementStore.DeliveryEntry(bob, mapper.toStoredMail(bobMail))));
+
+        assertTrue(result.announcementActive());
+        assertEquals(Set.of(alice.id(), bob.id()), result.deliveredUserIds());
+        assertEquals(1, database.mails().getAllMails(alice, TriState.NOT_SET).join().size());
+        assertEquals(1, database.mails().getAllMails(bob, TriState.NOT_SET).join().size());
+    }
+
     private static final class TestH2 extends H2DataStore {
         private final Map<UUID, StoredMailTemplate> inMemoryTemplates = new ConcurrentHashMap<>();
         private volatile BiPredicate<MailUser, StoredTemplateAnnouncement> deliveryFailurePredicate = (_, _) -> false;
+        private volatile Consumer<StoredTemplateAnnouncement> afterBatchHook = _ -> {};
+        private final AtomicInteger transactionsOpened = new AtomicInteger();
+        private final AtomicInteger userRowsDeserialized = new AtomicInteger();
+        private final AtomicBoolean failNextUserAnnouncementBatchWithConstraintViolation = new AtomicBoolean(false);
 
         TestH2(String jdbcUrl) {
             super(jdbcUrl, Runnable::run, 4);
@@ -422,6 +642,78 @@ class TemplateAnnouncementTest {
 
         void setDeliveryFailurePredicate(BiPredicate<MailUser, StoredTemplateAnnouncement> predicate) {
             this.deliveryFailurePredicate = predicate;
+        }
+
+        void setAfterBatchHook(Consumer<StoredTemplateAnnouncement> hook) {
+            this.afterBatchHook = hook;
+        }
+
+        void resetMetrics() {
+            transactionsOpened.set(0);
+            userRowsDeserialized.set(0);
+        }
+
+        int transactionsOpened() {
+            return transactionsOpened.get();
+        }
+
+        int userRowsDeserialized() {
+            return userRowsDeserialized.get();
+        }
+
+        void injectBatchConstraintViolationOnce() {
+            failNextUserAnnouncementBatchWithConstraintViolation.set(true);
+        }
+
+        @Override
+        public Connection getConnection() {
+            Connection delegate = super.getConnection();
+            return (Connection) Proxy.newProxyInstance(
+                    Connection.class.getClassLoader(),
+                    new Class<?>[] { Connection.class },
+                    (_, method, args) -> {
+                        if ("setAutoCommit".equals(method.getName())
+                                && args != null && args.length == 1
+                                && Boolean.FALSE.equals(args[0])) {
+                            transactionsOpened.incrementAndGet();
+                        }
+                        try {
+                            Object result = method.invoke(delegate, args);
+                            if ("prepareStatement".equals(method.getName())
+                                    && args != null && args.length >= 1
+                                    && args[0] instanceof String sql
+                                    && sql.startsWith("INSERT INTO mailbox_user_announcements")
+                                    && result instanceof PreparedStatement ps) {
+                                return wrapPreparedStatement(ps);
+                            }
+                            return result;
+                        } catch (InvocationTargetException e) {
+                            throw e.getTargetException();
+                        }
+                    });
+        }
+
+        private PreparedStatement wrapPreparedStatement(PreparedStatement delegate) {
+            return (PreparedStatement) Proxy.newProxyInstance(
+                    PreparedStatement.class.getClassLoader(),
+                    new Class<?>[] { PreparedStatement.class },
+                    (_, method, args) -> {
+                        if ("executeBatch".equals(method.getName())
+                                && failNextUserAnnouncementBatchWithConstraintViolation.compareAndSet(true, false)) {
+                            throw new BatchUpdateException("Simulated concurrent duplicate key", "23505", new int[0]);
+                        }
+                        try {
+                            return method.invoke(delegate, args);
+                        } catch (InvocationTargetException e) {
+                            throw e.getTargetException();
+                        }
+                    });
+        }
+
+        @Override
+        protected <U extends MailUser> U readUser(ResultSet rs) throws SQLException {
+            userRowsDeserialized.incrementAndGet();
+            return super.readUser(rs);
         }
 
         @Override
@@ -442,6 +734,29 @@ class TemplateAnnouncementTest {
                 throw MailException.databaseError("Injected delivery failure", new RuntimeException("boom"));
             }
             return super.tryDeliverAnnouncementMail(user, announcement, mail);
+        }
+
+        @Override
+        public AnnouncementStore.BatchDeliveryResult tryDeliverAnnouncementMailBatch(
+                StoredTemplateAnnouncement announcement,
+                List<AnnouncementStore.DeliveryEntry> deliveries) {
+            List<AnnouncementStore.DeliveryEntry> ok = new ArrayList<>(deliveries.size());
+            boolean hadFailure = false;
+            for (AnnouncementStore.DeliveryEntry entry : deliveries) {
+                if (deliveryFailurePredicate.test(entry.user(), announcement)) {
+                    hadFailure = true;
+                } else {
+                    ok.add(entry);
+                }
+            }
+            AnnouncementStore.BatchDeliveryResult result = ok.isEmpty()
+                    ? new AnnouncementStore.BatchDeliveryResult(Set.of(), true)
+                    : super.tryDeliverAnnouncementMailBatch(announcement, ok);
+            afterBatchHook.accept(announcement);
+            if (hadFailure) {
+                throw MailException.databaseError("Injected delivery failure", new RuntimeException("boom"));
+            }
+            return result;
         }
     }
 }
