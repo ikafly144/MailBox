@@ -48,6 +48,7 @@ public final class QuickActionsModule implements MailBoxModule {
                 .description("Built-in Paper dialog menu for Quick Actions and Pause Screen shortcuts")
                 .authors(authors)
                 .platforms(List.of("paper"))
+                .restartRequired(true)
                 .build();
     }
 

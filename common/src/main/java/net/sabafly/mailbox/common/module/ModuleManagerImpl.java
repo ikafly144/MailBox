@@ -41,6 +41,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 
@@ -69,7 +70,26 @@ public final class ModuleManagerImpl implements ModuleManager {
     private final List<String> enableOrder = new ArrayList<>();
     private final Map<String, RegisteredDataStoreProvider> dataStoreProviders = new LinkedHashMap<>();
     private final List<RegisteredRegistrationHandler> registrationHandlers = new ArrayList<>();
+    /**
+     * Transactional per-module platform extension whose registrations are
+     * committed only when {@link MailBoxModule#onPlatformInit(ModuleContext)}
+     * succeeds and discarded on failure.
+     */
+    public record ScopedPlatformExtension<T>(T extension, Runnable onCommit, Runnable onRollback) {
+        public ScopedPlatformExtension {
+            Objects.requireNonNull(extension, "extension");
+            Objects.requireNonNull(onCommit, "onCommit");
+            Objects.requireNonNull(onRollback, "onRollback");
+        }
+    }
+
+    @FunctionalInterface
+    public interface ScopedPlatformExtensionFactory<T> {
+        ScopedPlatformExtension<T> create(ModuleDescriptor descriptor);
+    }
+
     private final Map<Class<?>, Object> platformExtensions = new LinkedHashMap<>();
+    private final Map<Class<?>, ScopedPlatformExtensionFactory<?>> platformExtensionFactories = new LinkedHashMap<>();
     private RuntimeExtensionRegistrar runtimeExtensionRegistrar = RuntimeExtensionRegistrar.UNSUPPORTED;
     private final Set<String> reservedBuiltinIds = new HashSet<>();
     private @Nullable String activeDataStoreModuleId;
@@ -154,12 +174,28 @@ public final class ModuleManagerImpl implements ModuleManager {
     }
 
     /**
+     * Registers a scoped platform extension factory whose per-module
+     * {@link ScopedPlatformExtension#onCommit()} runs only if
+     * {@link MailBoxModule#onPlatformInit(ModuleContext)} completes without
+     * throwing, and {@link ScopedPlatformExtension#onRollback()} runs on failure.
+     */
+    public <T> void registerScopedPlatformExtension(
+            Class<T> type, ScopedPlatformExtensionFactory<T> factory) {
+        Objects.requireNonNull(type, "type");
+        Objects.requireNonNull(factory, "factory");
+        synchronized (lock) {
+            platformExtensionFactories.put(type, factory);
+        }
+    }
+
+    /**
      * Removes a previously registered platform extension.
      */
     public void unregisterPlatformExtension(Class<?> type) {
         Objects.requireNonNull(type, "type");
         synchronized (lock) {
             platformExtensions.remove(type);
+            platformExtensionFactories.remove(type);
         }
     }
 
@@ -181,22 +217,49 @@ public final class ModuleManagerImpl implements ModuleManager {
                 if (managed.platformInitialized || managed.state == ModuleState.FAILED) {
                     continue;
                 }
-                if (configStore.isDisabled(managed.descriptor.id())) {
+                if (isEffectivelyDisabled(managed)) {
+                    // Keep the JAR classloader available for soft-dependents even when hooks are skipped.
+                    if (managed.jarPath != null && managed.classLoader == null) {
+                        try {
+                            ensureClassLoader(managed);
+                        } catch (Throwable t) {
+                            LOGGER.warn("Failed to prepare class loader for disabled module '{}'",
+                                    managed.descriptor.id(), t);
+                        }
+                    }
                     LOGGER.info("Skipping onPlatformInit for disabled module '{}'", managed.descriptor.id());
                     continue;
                 }
                 ScopedEventBus platformBus = new ScopedEventBus(rootEventBus);
+                List<ScopedPlatformExtension<?>> scopedExtensions = new ArrayList<>();
+                boolean succeeded = false;
                 try {
                     instantiateModule(managed);
-                    ModuleContext<ModulePhase.Platform> context = createPlatformContext(managed, platformBus);
+                    ModuleContext<ModulePhase.Platform> context =
+                            createPlatformContext(managed, platformBus, scopedExtensions);
                     managed.instance.onPlatformInit(context);
+                    for (ScopedPlatformExtension<?> ext : scopedExtensions) {
+                        ext.onCommit().run();
+                    }
+                    managed.platformEventBus = platformBus;
                     managed.platformInitialized = true;
+                    succeeded = true;
                 } catch (Throwable t) {
+                    for (int i = scopedExtensions.size() - 1; i >= 0; i--) {
+                        try {
+                            scopedExtensions.get(i).onRollback().run();
+                        } catch (Throwable rollbackErr) {
+                            LOGGER.warn("Failed to rollback platform extension for module '{}'",
+                                    managed.descriptor.id(), rollbackErr);
+                        }
+                    }
                     managed.fail(t);
                     closeClassLoader(managed);
                     LOGGER.error("Failed during onPlatformInit for module '{}'", managed.descriptor.id(), t);
                 } finally {
-                    platformBus.close();
+                    if (!succeeded) {
+                        platformBus.close();
+                    }
                 }
             }
         }
@@ -386,7 +449,7 @@ public final class ModuleManagerImpl implements ModuleManager {
             if (managed.state != ModuleState.LOADED) {
                 continue;
             }
-            if (configStore.isDisabled(managed.descriptor.id())) {
+            if (isEffectivelyDisabled(managed)) {
                 cleanupModuleResources(managed);
                 managed.state = ModuleState.DISABLED;
                 LOGGER.info("Storage module '{}' is disabled in modules.yml", managed.descriptor.id());
@@ -435,7 +498,7 @@ public final class ModuleManagerImpl implements ModuleManager {
             if (managed.state != ModuleState.LOADED) {
                 continue;
             }
-            if (configStore.isDisabled(managed.descriptor.id())) {
+            if (isEffectivelyDisabled(managed)) {
                 cleanupModuleResources(managed);
                 managed.state = ModuleState.DISABLED;
                 LOGGER.info("Module '{}' is disabled in modules.yml", managed.descriptor.id());
@@ -518,6 +581,15 @@ public final class ModuleManagerImpl implements ModuleManager {
                 throw new IllegalStateException("Cannot enable non-storage module '"
                         + managed.descriptor.id() + "' before Stage 2 runtime initialization");
             }
+            if (managed.descriptor.restartRequired()) {
+                if (!configStore.isDisabled(managed.descriptor.id())) {
+                    return false;
+                }
+                configStore.setDisabled(managed.descriptor.id(), false);
+                LOGGER.info("Scheduled restart-required module '{}' to be enabled on next restart",
+                        managed.descriptor.id());
+                return true;
+            }
             if (managed.state == ModuleState.ENABLED && !managed.disabling) {
                 if (configStore.isDisabled(managed.descriptor.id()) || configStore.isDirty()) {
                     configStore.setDisabled(managed.descriptor.id(), false);
@@ -566,6 +638,10 @@ public final class ModuleManagerImpl implements ModuleManager {
         Objects.requireNonNull(id, "id");
         synchronized (lock) {
             ManagedModule managed = requireModule(id);
+            if (managed.descriptor.required()) {
+                throw new IllegalStateException("Cannot disable required module '"
+                        + managed.descriptor.id() + "'");
+            }
             if (managed.transitioning || managed.disabling) {
                 throw new IllegalStateException("Module '" + managed.descriptor.id()
                         + "' is currently transitioning");
@@ -579,6 +655,15 @@ public final class ModuleManagerImpl implements ModuleManager {
                 throw new IllegalStateException("Cannot disable module '" + managed.descriptor.id()
                         + "' while enabled or bootstrapping modules depend on it: "
                         + String.join(", ", enabledDependents));
+            }
+            if (managed.descriptor.restartRequired()) {
+                if (configStore.isDisabled(managed.descriptor.id())) {
+                    return false;
+                }
+                configStore.setDisabled(managed.descriptor.id(), true);
+                LOGGER.info("Scheduled restart-required module '{}' to be disabled on next restart",
+                        managed.descriptor.id());
+                return true;
             }
             boolean wasEnabled = managed.state == ModuleState.ENABLED && !managed.disabling;
             if (wasEnabled) {
@@ -682,7 +767,7 @@ public final class ModuleManagerImpl implements ModuleManager {
         if (managed.descriptor.storageProvider()) {
             loadStorageModule(managed);
             if (managed.state == ModuleState.LOADED) {
-                if (configStore.isDisabled(managed.descriptor.id())
+                if (isEffectivelyDisabled(managed)
                         || hasUnavailableDependency(managed.descriptor)) {
                     cleanupModuleResources(managed);
                     managed.state = ModuleState.DISABLED;
@@ -697,7 +782,7 @@ public final class ModuleManagerImpl implements ModuleManager {
         }
         loadModule(managed);
         if (managed.state == ModuleState.LOADED) {
-            if (configStore.isDisabled(managed.descriptor.id())
+            if (isEffectivelyDisabled(managed)
                     || findNotEnabledDependency(managed.descriptor) != null) {
                 cleanupModuleResources(managed);
                 managed.state = ModuleState.DISABLED;
@@ -726,7 +811,7 @@ public final class ModuleManagerImpl implements ModuleManager {
                         && candidate.descriptor.storageProvider()
                         && candidate.state == ModuleState.LOADED
                         && !candidate.transitioning
-                        && !configStore.isDisabled(candidate.descriptor.id())
+                        && !isEffectivelyDisabled(candidate)
                         && !hasUnavailableDependency(candidate.descriptor)
                         && findNotEnabledDependency(candidate.descriptor) == null) {
                     bootstrapStorageModule(candidate, false);
@@ -756,7 +841,7 @@ public final class ModuleManagerImpl implements ModuleManager {
                     continue;
                 }
                 if (candidate.state == ModuleState.LOADED && candidate.source == ModuleSource.API) {
-                    if (configStore.isDisabled(candidate.descriptor.id())
+                    if (isEffectivelyDisabled(candidate)
                             || hasUnavailableDependency(candidate.descriptor)) {
                         cleanupModuleResources(candidate);
                         candidate.state = ModuleState.DISABLED;
@@ -1086,9 +1171,9 @@ public final class ModuleManagerImpl implements ModuleManager {
         return false;
     }
 
-    private void instantiateModule(ManagedModule managed) throws Exception {
-        if (managed.instance != null) {
-            return;
+    private ModuleClassLoader ensureClassLoader(ManagedModule managed) throws Exception {
+        if (managed.classLoader != null) {
+            return managed.classLoader;
         }
         if (managed.jarPath == null) {
             throw new IllegalStateException("JAR path missing for module " + managed.descriptor.id());
@@ -1100,6 +1185,14 @@ public final class ModuleManagerImpl implements ModuleManager {
                 parentClassLoader,
                 depLoaders);
         managed.classLoader = classLoader;
+        return classLoader;
+    }
+
+    private void instantiateModule(ManagedModule managed) throws Exception {
+        if (managed.instance != null) {
+            return;
+        }
+        ModuleClassLoader classLoader = ensureClassLoader(managed);
         Class<?> rawClass = Class.forName(managed.descriptor.mainClass(), true, classLoader);
         if (!MailBoxModule.class.isAssignableFrom(rawClass)) {
             throw new IllegalArgumentException(
@@ -1242,29 +1335,130 @@ public final class ModuleManagerImpl implements ModuleManager {
     }
 
     private List<ManagedModule> orderForPlatformInit() {
+        // 1. Fail modules with missing (non-reserved) or already-failed required dependencies.
+        boolean changed = true;
+        while (changed) {
+            changed = false;
+            for (ManagedModule managed : modules.values()) {
+                if (managed.state == ModuleState.FAILED) {
+                    continue;
+                }
+                for (String depId : managed.descriptor.depends()) {
+                    if (depId.equals(managed.descriptor.id())) {
+                        managed.fail(new IllegalStateException(
+                                "Cyclic required dependency detected for module '" + managed.descriptor.id() + "'"));
+                        LOGGER.error("Module '{}' failed during platform init: self-dependency",
+                                managed.descriptor.id());
+                        changed = true;
+                        break;
+                    }
+                    ManagedModule dep = modules.get(depId);
+                    if (dep == null) {
+                        if (reservedBuiltinIds.contains(depId)) {
+                            // Built-in module will be registered in a later stage.
+                            continue;
+                        }
+                        managed.fail(new IllegalStateException(
+                                "Missing required dependency '" + depId + "' for module '"
+                                        + managed.descriptor.id() + "'"));
+                        LOGGER.error("Module '{}' failed during platform init: missing required dependency '{}'",
+                                managed.descriptor.id(), depId);
+                        changed = true;
+                        break;
+                    }
+                    if (dep.state == ModuleState.FAILED) {
+                        managed.fail(new IllegalStateException(
+                                "Required dependency '" + depId + "' failed"));
+                        LOGGER.error("Module '{}' failed during platform init: required dependency '{}' failed",
+                                managed.descriptor.id(), depId);
+                        changed = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        // 2. Build hard dependency graph to detect and fail cycles before running any platform hooks.
         List<ManagedModule> candidates = new ArrayList<>();
-        Map<String, Integer> inDegree = new HashMap<>();
-        Map<String, Set<String>> adj = new HashMap<>();
+        Map<String, Integer> hardInDegree = new HashMap<>();
+        Map<String, Set<String>> hardAdj = new HashMap<>();
         for (ManagedModule managed : modules.values()) {
             if (managed.state != ModuleState.FAILED) {
                 candidates.add(managed);
-                inDegree.put(managed.descriptor.id(), 0);
-                adj.put(managed.descriptor.id(), new LinkedHashSet<>());
+                hardInDegree.put(managed.descriptor.id(), 0);
+                hardAdj.put(managed.descriptor.id(), new LinkedHashSet<>());
             }
         }
-        Set<String> presentIds = inDegree.keySet();
+        Set<String> presentIds = hardInDegree.keySet();
         for (ManagedModule managed : candidates) {
             String id = managed.descriptor.id();
             for (String depId : managed.descriptor.depends()) {
-                if (presentIds.contains(depId) && !depId.equals(id) && adj.get(depId).add(id)) {
+                if (presentIds.contains(depId) && hardAdj.get(depId).add(id)) {
+                    hardInDegree.merge(id, 1, Integer::sum);
+                }
+            }
+        }
+
+        Deque<String> hardQueue = new ArrayDeque<>();
+        for (ManagedModule managed : candidates) {
+            if (hardInDegree.get(managed.descriptor.id()) == 0) {
+                hardQueue.add(managed.descriptor.id());
+            }
+        }
+        Set<String> validIds = new LinkedHashSet<>();
+        while (!hardQueue.isEmpty()) {
+            String id = hardQueue.poll();
+            validIds.add(id);
+            for (String dependentId : hardAdj.getOrDefault(id, Set.of())) {
+                if (hardInDegree.merge(dependentId, -1, Integer::sum) == 0) {
+                    hardQueue.add(dependentId);
+                }
+            }
+        }
+        if (validIds.size() < candidates.size()) {
+            Set<String> unresolved = new LinkedHashSet<>();
+            for (ManagedModule managed : candidates) {
+                if (!validIds.contains(managed.descriptor.id())) {
+                    unresolved.add(managed.descriptor.id());
+                }
+            }
+            Set<String> cycleMembers = findHardCycleMembers(unresolved);
+            for (String id : unresolved) {
+                ManagedModule managed = modules.get(id);
+                if (managed == null) {
+                    continue;
+                }
+                if (cycleMembers.contains(id)) {
+                    managed.fail(new IllegalStateException(
+                            "Cyclic required dependency detected involving module '" + id + "'"));
+                    LOGGER.error("Module '{}' failed during platform init: cyclic required dependency", id);
+                } else {
+                    managed.fail(new IllegalStateException(
+                            "Required dependency failed due to cyclic dependencies"));
+                    LOGGER.error("Module '{}' failed during platform init: depends on cyclic module", id);
+                }
+            }
+        }
+
+        // 3. Order remaining valid modules using hard + acyclic soft dependencies.
+        Map<String, Integer> inDegree = new HashMap<>();
+        Map<String, Set<String>> adj = new HashMap<>();
+        for (String id : validIds) {
+            inDegree.put(id, 0);
+            adj.put(id, new LinkedHashSet<>());
+        }
+        for (String id : validIds) {
+            ManagedModule managed = Objects.requireNonNull(modules.get(id));
+            for (String depId : managed.descriptor.depends()) {
+                if (validIds.contains(depId) && adj.get(depId).add(id)) {
                     inDegree.merge(id, 1, Integer::sum);
                 }
             }
         }
-        for (ManagedModule managed : candidates) {
-            String id = managed.descriptor.id();
+        for (String id : validIds) {
+            ManagedModule managed = Objects.requireNonNull(modules.get(id));
             for (String softDepId : managed.descriptor.softDepends()) {
-                if (presentIds.contains(softDepId) && !softDepId.equals(id)
+                if (validIds.contains(softDepId) && !softDepId.equals(id)
                         && !adj.get(softDepId).contains(id)
                         && !isReachable(id, softDepId, adj)) {
                     adj.get(softDepId).add(id);
@@ -1273,28 +1467,22 @@ public final class ModuleManagerImpl implements ModuleManager {
             }
         }
         Deque<String> queue = new ArrayDeque<>();
-        for (ManagedModule managed : candidates) {
-            if (inDegree.get(managed.descriptor.id()) == 0) {
-                queue.add(managed.descriptor.id());
+        for (String id : validIds) {
+            if (inDegree.get(id) == 0) {
+                queue.add(id);
             }
         }
-        List<ManagedModule> ordered = new ArrayList<>(candidates.size());
-        Set<String> emitted = new HashSet<>();
+        List<ManagedModule> ordered = new ArrayList<>(validIds.size());
         while (!queue.isEmpty()) {
             String id = queue.poll();
             ManagedModule current = modules.get(id);
-            if (current != null && emitted.add(id)) {
+            if (current != null) {
                 ordered.add(current);
             }
             for (String dependentId : adj.getOrDefault(id, Set.of())) {
                 if (inDegree.merge(dependentId, -1, Integer::sum) == 0) {
                     queue.add(dependentId);
                 }
-            }
-        }
-        for (ManagedModule managed : candidates) {
-            if (emitted.add(managed.descriptor.id())) {
-                ordered.add(managed);
             }
         }
         return ordered;
@@ -1316,14 +1504,35 @@ public final class ModuleManagerImpl implements ModuleManager {
         }
     }
 
+    @SuppressWarnings("unchecked")
+    private <T> Optional<T> findScopedPlatformExtension(
+            Class<T> type,
+            ModuleDescriptor requester,
+            List<ScopedPlatformExtension<?>> scopedExtensions) {
+        Objects.requireNonNull(type, "type");
+        synchronized (lock) {
+            ScopedPlatformExtensionFactory<?> exactFactory = platformExtensionFactories.get(type);
+            if (exactFactory != null) {
+                ScopedPlatformExtension<?> created = exactFactory.create(requester);
+                if (type.isInstance(created.extension())) {
+                    scopedExtensions.add(created);
+                    return Optional.of(type.cast(created.extension()));
+                }
+            }
+            return findPlatformExtension(type);
+        }
+    }
+
     private ModuleContext<ModulePhase.Platform> createPlatformContext(
-            ManagedModule managed, ScopedEventBus platformBus) {
+            ManagedModule managed,
+            ScopedEventBus platformBus,
+            List<ScopedPlatformExtension<?>> scopedExtensions) {
         Path dataDir = modulesDirectory.resolve(managed.descriptor.id());
         Logger moduleLogger = LoggerFactory.getLogger("MailBox/Module/" + managed.descriptor.id());
         ModulePhase.Platform phase = new ModulePhase.Platform() {
             @Override
             public <T> Optional<T> extension(Class<T> type) {
-                return findPlatformExtension(type);
+                return findScopedPlatformExtension(type, managed.descriptor, scopedExtensions);
             }
         };
         return new ModuleContextImpl<>(
@@ -1481,23 +1690,38 @@ public final class ModuleManagerImpl implements ModuleManager {
         dataStoreProviders.entrySet().removeIf(entry -> entry.getValue().moduleId().equals(moduleId));
     }
 
+    private boolean isRuntimeScopeActive(@Nullable ManagedModule owner, ScopedEventBus callerScope) {
+        return owner != null
+                && !owner.disabling
+                && !owner.cleaningUp
+                && owner.scopedEventBus == callerScope
+                && !callerScope.isClosed()
+                && (owner.state == ModuleState.ENABLED
+                        || owner.state == ModuleState.LOADED
+                        || owner.transitioning);
+    }
+
     private void registerRuntimeExtension(
             String moduleId, ScopedEventBus callerScope, Supplier<AutoCloseable> registration) {
         synchronized (lock) {
             ManagedModule owner = modules.get(moduleId);
-            boolean activeScope = owner != null
-                    && !owner.disabling
-                    && owner.scopedEventBus == callerScope
-                    && !callerScope.isClosed()
-                    && (owner.state == ModuleState.ENABLED
-                            || owner.state == ModuleState.LOADED
-                            || owner.transitioning);
-            if (!activeScope) {
+            if (!isRuntimeScopeActive(owner, callerScope)) {
                 throw new IllegalStateException("Module '" + moduleId
                         + "' cannot register runtime extensions while not active");
             }
             AutoCloseable handle = Objects.requireNonNull(
                     registration.get(), "RuntimeExtensionRegistrar returned null handle");
+            // Re-verify scope in case registration callback re-entrantly disabled/closed this module.
+            if (!isRuntimeScopeActive(modules.get(moduleId), callerScope)) {
+                try {
+                    handle.close();
+                } catch (Throwable t) {
+                    LOGGER.warn("Failed to close runtime extension handle after scope invalidation for module '{}'",
+                            moduleId, t);
+                }
+                throw new IllegalStateException("Module '" + moduleId
+                        + "' registration scope became inactive during extension registration");
+            }
             owner.extensionCleanups.add(handle);
         }
     }
@@ -1523,10 +1747,16 @@ public final class ModuleManagerImpl implements ModuleManager {
     }
 
     private void cleanupModuleResources(ManagedModule managed) {
-        unregisterDataStoreProviders(managed.descriptor.id());
-        unregisterRegistrationHandlers(managed.descriptor.id());
-        closeRuntimeExtensions(managed);
-        closeScopedEventBus(managed);
+        managed.cleaningUp = true;
+        try {
+            closeScopedEventBus(managed);
+            closePlatformEventBus(managed);
+            unregisterDataStoreProviders(managed.descriptor.id());
+            unregisterRegistrationHandlers(managed.descriptor.id());
+            closeRuntimeExtensions(managed);
+        } finally {
+            managed.cleaningUp = false;
+        }
     }
 
     private static void closeScopedEventBus(ManagedModule managed) {
@@ -1535,6 +1765,25 @@ public final class ModuleManagerImpl implements ModuleManager {
             managed.scopedEventBus = null;
         }
         managed.runtimeContext = null;
+    }
+
+    private static void closePlatformEventBus(ManagedModule managed) {
+        if (managed.platformEventBus != null) {
+            managed.platformEventBus.close();
+            managed.platformEventBus = null;
+        }
+    }
+
+    private boolean isEffectivelyDisabled(ManagedModule managed) {
+        if (!configStore.isDisabled(managed.descriptor.id())) {
+            return false;
+        }
+        if (managed.descriptor.required()) {
+            LOGGER.warn("Module '{}' is required and cannot be disabled; ignoring disabled setting in modules.yml",
+                    managed.descriptor.id());
+            return false;
+        }
+        return true;
     }
 
     private @Nullable String findNonStorageDependency(ModuleDescriptor descriptor) {
@@ -1579,7 +1828,7 @@ public final class ModuleManagerImpl implements ModuleManager {
             if (dep.transitioning) {
                 continue;
             }
-            if (dep.state == ModuleState.DISABLED || configStore.isDisabled(depId)) {
+            if (dep.state == ModuleState.DISABLED || isEffectivelyDisabled(dep)) {
                 return true;
             }
         }
@@ -1633,6 +1882,7 @@ public final class ModuleManagerImpl implements ModuleManager {
         final @Nullable Path jarPath;
         @Nullable MailBoxModule instance;
         @Nullable ModuleClassLoader classLoader;
+        @Nullable ScopedEventBus platformEventBus;
         @Nullable ScopedEventBus scopedEventBus;
         @Nullable ModuleContext<ModulePhase.Runtime> runtimeContext;
         final List<AutoCloseable> extensionCleanups = new ArrayList<>();
@@ -1640,6 +1890,7 @@ public final class ModuleManagerImpl implements ModuleManager {
         boolean loaded;
         boolean transitioning;
         boolean disabling;
+        boolean cleaningUp;
         ModuleState state = ModuleState.DISCOVERED;
         @Nullable Throwable failureCause;
 

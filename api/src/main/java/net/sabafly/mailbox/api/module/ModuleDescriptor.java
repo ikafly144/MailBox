@@ -34,6 +34,12 @@ import java.util.regex.Pattern;
  *                        via {@link MailBoxModule#onBootstrap(ModuleContext)} and do
  *                        not receive {@link MailBoxModule#onLoad(ModuleContext)} or
  *                        {@link MailBoxModule#onEnable(ModuleContext)}.
+ * @param required        {@code true} if this module is mandatory for core operation
+ *                        and cannot be disabled via {@link ModuleManager#disable(String)}
+ *                        or {@code modules.yml}
+ * @param restartRequired {@code true} if toggling this module only takes effect after
+ *                        a server restart (for example, modules whose hooks register
+ *                        immutable startup-only platform resources)
  */
 public record ModuleDescriptor(
         String id,
@@ -45,7 +51,9 @@ public record ModuleDescriptor(
         List<String> depends,
         List<String> softDepends,
         Set<String> platforms,
-        boolean storageProvider) {
+        boolean storageProvider,
+        boolean required,
+        boolean restartRequired) {
 
     public static final Pattern ID_PATTERN = Pattern.compile("[a-z0-9][a-z0-9_-]{0,63}");
 
@@ -59,7 +67,22 @@ public record ModuleDescriptor(
             List<String> depends,
             List<String> softDepends,
             Set<String> platforms) {
-        this(id, name, version, mainClass, description, authors, depends, softDepends, platforms, false);
+        this(id, name, version, mainClass, description, authors, depends, softDepends, platforms, false, false, false);
+    }
+
+    public ModuleDescriptor(
+            String id,
+            String name,
+            String version,
+            String mainClass,
+            String description,
+            List<String> authors,
+            List<String> depends,
+            List<String> softDepends,
+            Set<String> platforms,
+            boolean storageProvider) {
+        this(id, name, version, mainClass, description, authors, depends, softDepends, platforms,
+                storageProvider, false, false);
     }
 
     public ModuleDescriptor {
@@ -137,6 +160,8 @@ public record ModuleDescriptor(
         private final List<String> softDepends = new ArrayList<>();
         private final Set<String> platforms = new LinkedHashSet<>();
         private boolean storageProvider = false;
+        private boolean required = false;
+        private boolean restartRequired = false;
 
         private Builder(String id, String name, String version) {
             this.id = Objects.requireNonNull(id, "id");
@@ -203,10 +228,21 @@ public record ModuleDescriptor(
             return this;
         }
 
+        public Builder required(boolean required) {
+            this.required = required;
+            return this;
+        }
+
+        public Builder restartRequired(boolean restartRequired) {
+            this.restartRequired = restartRequired;
+            return this;
+        }
+
         public ModuleDescriptor build() {
             return new ModuleDescriptor(
                     id, name, version, mainClass, description,
-                    authors, depends, softDepends, platforms, storageProvider);
+                    authors, depends, softDepends, platforms,
+                    storageProvider, required, restartRequired);
         }
     }
 }

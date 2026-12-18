@@ -160,6 +160,7 @@ public class NotificationService {
         }
 
         record ExternalFlowPending(
+                NotificationChannel targetChannel,
                 CompletableFuture<NotificationChannel.ActivationResult> flow,
                 long requestGeneration,
                 ActivationSaveTracker saveTracker) implements ToggleQueueOutcome {
@@ -425,7 +426,7 @@ public class NotificationService {
             ActivationSaveTracker saveTracker = new ActivationSaveTracker();
             CompletableFuture<NotificationChannel.ActivationResult> flow = invokeRequestEnable(
                     player, playerId, latestChannel, canonicalId, navigator, state, effectiveGeneration, saveTracker);
-            return finalizeActivationFlow(player, playerId, canonicalId, state, effectiveGeneration, saveTracker, flow, false);
+            return finalizeActivationFlow(player, playerId, latestChannel, canonicalId, state, effectiveGeneration, saveTracker, flow, false);
         });
     }
 
@@ -534,7 +535,7 @@ public class NotificationService {
                     NotificationChannel.ActivationResult immediate = flow.getNow(null);
                     if (immediate == null || immediate.status() != NotificationChannel.ActivationResult.Status.ACTIVATED) {
                         return finalizeActivationFlow(
-                                        player, playerId, canonicalId, state, enableGeneration, saveTracker, flow, true)
+                                        player, playerId, latestChannel, canonicalId, state, enableGeneration, saveTracker, flow, true)
                                 .thenApply(res -> new ToggleQueueOutcome.Completed(ToggleResult.enableAttempt(res)));
                     }
                     // Try claiming direct in-queue persistence atomically; if another thread already
@@ -543,7 +544,8 @@ public class NotificationService {
                     CompletableFuture<Boolean> claimedFuture = saveTracker.saveOnce(() -> {
                         claimedDirect[0] = true;
                         if (state.currentGeneration() != enableGeneration
-                                || !NotificationPermissions.hasPermission(player, canonicalId)) {
+                                || !NotificationPermissions.hasPermission(player, canonicalId)
+                                || !isChannelStillSelected(canonicalId, latestChannel)) {
                             return CompletableFuture.completedFuture(false);
                         }
                         return preferenceStore.setPreference(playerId, canonicalId, true)
@@ -561,15 +563,15 @@ public class NotificationService {
                     }
                 }
                 return CompletableFuture.completedFuture(
-                        new ToggleQueueOutcome.ExternalFlowPending(flow, enableGeneration, saveTracker));
+                        new ToggleQueueOutcome.ExternalFlowPending(latestChannel, flow, enableGeneration, saveTracker));
             });
         });
 
         return queued.thenCompose(outcome -> switch (outcome) {
             case ToggleQueueOutcome.Completed completed -> CompletableFuture.completedFuture(completed.result());
             case ToggleQueueOutcome.ExternalFlowPending pending -> finalizeActivationFlow(
-                    player, playerId, canonicalId, state, pending.requestGeneration(), pending.saveTracker(),
-                    pending.flow(), false)
+                    player, playerId, pending.targetChannel(), canonicalId, state, pending.requestGeneration(),
+                    pending.saveTracker(), pending.flow(), false)
                     .thenApply(ToggleResult::enableAttempt);
         });
     }
@@ -598,7 +600,8 @@ public class NotificationService {
             public CompletableFuture<Boolean> completeActivation() {
                 return saveTracker.saveOnce(() -> state.enqueueActivateIfValid(
                         requestGeneration,
-                        () -> NotificationPermissions.hasPermission(player, canonicalId),
+                        () -> NotificationPermissions.hasPermission(player, canonicalId)
+                                && isChannelStillSelected(canonicalId, channel),
                         () -> preferenceStore.setPreference(playerId, canonicalId, true)));
             }
         };
@@ -616,9 +619,16 @@ public class NotificationService {
         }
     }
 
+    private boolean isChannelStillSelected(String canonicalId, NotificationChannel expectedChannel) {
+        return findChannel(canonicalId)
+                .map(current -> current == expectedChannel)
+                .orElse(false);
+    }
+
     private CompletableFuture<NotificationChannel.ActivationResult> finalizeActivationFlow(
             Player player,
             UUID playerId,
+            NotificationChannel targetChannel,
             String canonicalId,
             ChannelMutationState state,
             long requestGeneration,
@@ -633,14 +643,17 @@ public class NotificationService {
                 CompletableFuture<Boolean> existingSave = saveTracker.existingSave();
                 if (existingSave != null) {
                     return existingSave.thenApply(applied ->
-                            Boolean.TRUE.equals(applied) && state.currentGeneration() == requestGeneration
+                            Boolean.TRUE.equals(applied)
+                                    && state.currentGeneration() == requestGeneration
+                                    && isChannelStillSelected(canonicalId, targetChannel)
                                     ? result
                                     : NotificationChannel.ActivationResult.denied(null));
                 }
                 if (alreadySerialized) {
                     CompletableFuture<Boolean> save = saveTracker.saveOnce(() -> {
                         if (state.currentGeneration() != requestGeneration
-                                || !NotificationPermissions.hasPermission(player, canonicalId)) {
+                                || !NotificationPermissions.hasPermission(player, canonicalId)
+                                || !isChannelStillSelected(canonicalId, targetChannel)) {
                             return CompletableFuture.completedFuture(false);
                         }
                         return preferenceStore.setPreference(playerId, canonicalId, true)
@@ -652,14 +665,16 @@ public class NotificationService {
                 }
                 return saveTracker.saveOnce(() -> state.enqueueActivateIfValid(
                                 requestGeneration,
-                                () -> NotificationPermissions.hasPermission(player, canonicalId),
+                                () -> NotificationPermissions.hasPermission(player, canonicalId)
+                                        && isChannelStillSelected(canonicalId, targetChannel),
                                 () -> preferenceStore.setPreference(playerId, canonicalId, true)))
                         .thenApply(applied -> Boolean.TRUE.equals(applied)
                                 ? result
                                 : NotificationChannel.ActivationResult.denied(null));
             }
             if (result.status() == NotificationChannel.ActivationResult.Status.PENDING
-                    && state.currentGeneration() != requestGeneration) {
+                    && (state.currentGeneration() != requestGeneration
+                            || !isChannelStillSelected(canonicalId, targetChannel))) {
                 return CompletableFuture.completedFuture(NotificationChannel.ActivationResult.denied(null));
             }
             return CompletableFuture.completedFuture(result);

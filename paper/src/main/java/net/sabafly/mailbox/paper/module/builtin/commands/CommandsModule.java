@@ -37,6 +37,7 @@ public final class CommandsModule implements MailBoxModule {
                 .description("Built-in Paper Brigadier command registration for MailBox")
                 .authors(authors)
                 .platforms(List.of("paper"))
+                .required(true)
                 .build();
     }
 

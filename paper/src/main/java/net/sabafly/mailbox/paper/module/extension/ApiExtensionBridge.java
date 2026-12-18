@@ -379,7 +379,7 @@ public final class ApiExtensionBridge implements RuntimeExtensionRegistrar {
 
         @Override
         public Component getName() {
-            return Component.text(plainName);
+            return delegate.displayName();
         }
 
         @Override
@@ -394,7 +394,11 @@ public final class ApiExtensionBridge implements RuntimeExtensionRegistrar {
 
         @Override
         public void apply(Player player) {
-            handler.claim(player.getUniqueId(), delegate);
+            if (!handler.claim(player.getUniqueId(), delegate)) {
+                throw new IllegalStateException(
+                        "Attachment handler declined claim for attachment '" + id
+                                + "' of type '" + delegate.type() + "'");
+            }
         }
 
         @Override

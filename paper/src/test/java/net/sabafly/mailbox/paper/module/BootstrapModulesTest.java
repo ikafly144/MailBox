@@ -1,6 +1,20 @@
 package net.sabafly.mailbox.paper.module;
 
+import io.papermc.paper.plugin.bootstrap.BootstrapContext;
+import io.papermc.paper.plugin.lifecycle.event.LifecycleEventManager;
+import io.papermc.paper.plugin.lifecycle.event.handler.LifecycleEventHandler;
+import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEventType;
+import net.kyori.adventure.nbt.CompoundBinaryTag;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
+import net.sabafly.mailbox.api.attachment.Attachment;
+import net.sabafly.mailbox.api.attachment.AttachmentType;
+import net.sabafly.mailbox.api.extension.AttachmentHandler;
+import net.sabafly.mailbox.api.paper.PaperBootstrapExtension;
+import net.sabafly.mailbox.paper.mail.IAttachment;
+import org.bukkit.inventory.ItemStack;
+import java.time.Duration;
+import java.time.LocalDateTime;
 import net.sabafly.mailbox.api.MailBoxAPI;
 import net.sabafly.mailbox.api.extension.EconomyProvider;
 import net.sabafly.mailbox.api.extension.MailNotification;
@@ -47,6 +61,8 @@ class BootstrapModulesTest {
         assertEquals(QuickActionsModule.ID, desc.id());
         assertTrue(desc.supportsPlatform("paper"));
         assertFalse(desc.supportsPlatform("velocity"));
+        assertTrue(desc.restartRequired());
+        assertFalse(desc.required());
 
         ModuleManagerImpl manager = new ModuleManagerImpl(
                 tempDir.resolve("modules"),
@@ -90,8 +106,9 @@ class BootstrapModulesTest {
         assertTrue(manager.isEnabled(CommandsModule.ID));
         verify(mailCommands, times(1)).registerCommands();
 
-        assertTrue(manager.disable(CommandsModule.ID));
-        assertFalse(manager.isEnabled(CommandsModule.ID));
+        assertTrue(desc.required());
+        assertThrows(IllegalStateException.class, () -> manager.disable(CommandsModule.ID));
+        assertTrue(manager.isEnabled(CommandsModule.ID));
     }
 
     @Test
@@ -218,5 +235,117 @@ class BootstrapModulesTest {
         assertFalse(extensions.hasAvailableEconomy());
         assertFalse(extensions.hasAvailablePlaceholderResolver());
         assertTrue(extensions.notificationChannel("api-chan").isEmpty());
+    }
+
+    @Test
+    void apiAttachmentBridgeUsesDisplayNameAndThrowsOnFailedClaim() {
+        ModuleExtensions extensions = new ModuleExtensions();
+        ApiExtensionBridge bridge = new ApiExtensionBridge(extensions);
+        AttachmentType customType = AttachmentType.parse("test:token");
+        AtomicBoolean claimResult = new AtomicBoolean(false);
+        Component richDisplay = Component.text("Token", NamedTextColor.GOLD);
+
+        Attachment<?> mockAttachment = mock(Attachment.class);
+        when(mockAttachment.type()).thenReturn(customType);
+        when(mockAttachment.name()).thenReturn("<gold>Token</gold>");
+        when(mockAttachment.displayName()).thenReturn(richDisplay);
+
+        AutoCloseable handle = bridge.registerAttachmentHandler(new AttachmentHandler() {
+            @Override
+            public AttachmentType type() {
+                return customType;
+            }
+
+            @Override
+            public Attachment<?> deserializeNbt(
+                    UUID id,
+                    String name,
+                    boolean received,
+                    CompoundBinaryTag payload,
+                    net.sabafly.mailbox.api.attachment.MailItem previewItem,
+                    LocalDateTime receivedTime,
+                    Duration expireDuration) {
+                return mockAttachment;
+            }
+
+            @Override
+            public boolean claim(UUID playerId, Attachment<?> attachment) {
+                return claimResult.get();
+            }
+        });
+
+        try {
+            var paperHandler = extensions.attachmentHandler(customType).orElseThrow();
+            IAttachment<?, ?> restored = paperHandler.deserializeNbt(
+                    UUID.randomUUID(),
+                    "<gold>Token</gold>",
+                    false,
+                    CompoundBinaryTag.empty(),
+                    mock(ItemStack.class),
+                    null,
+                    null,
+                    mock(net.sabafly.mailbox.paper.database.ItemCodec.class));
+            assertEquals(richDisplay, restored.getName());
+            assertEquals("<gold>Token</gold>", restored.getPlainName());
+
+            Player player = mock(Player.class);
+            when(player.getUniqueId()).thenReturn(UUID.randomUUID());
+
+            claimResult.set(false);
+            assertThrows(IllegalStateException.class, () -> restored.apply(player));
+
+            claimResult.set(true);
+            assertDoesNotThrow(() -> restored.apply(player));
+        } finally {
+            assertDoesNotThrow(handle::close);
+        }
+    }
+
+    @Test
+    @SuppressWarnings({"UnstableApiUsage", "unchecked"})
+    void scopedPaperBootstrapExtensionCommitsOnSuccessAndDiscardsOnFailure() {
+        BootstrapContext bootstrapContext = mock(BootstrapContext.class);
+        LifecycleEventManager<BootstrapContext> realLifecycle = mock(LifecycleEventManager.class);
+        when(bootstrapContext.getLifecycleManager()).thenReturn(realLifecycle);
+
+        LifecycleEventType<BootstrapContext, ?, ?> eventType = mock(LifecycleEventType.class);
+        LifecycleEventHandler<?> okHandler = mock(LifecycleEventHandler.class);
+        LifecycleEventHandler<?> badHandler = mock(LifecycleEventHandler.class);
+
+        ModuleManagerImpl manager = new ModuleManagerImpl(
+                tempDir.resolve("modules-scoped"),
+                tempDir.resolve("modules-scoped.yml"),
+                "paper",
+                () -> mock(MailBoxAPI.class),
+                new EventBusImpl(),
+                getClass().getClassLoader());
+        manager.registerScopedPlatformExtension(
+                PaperBootstrapExtension.class, ScopedPaperBootstrapExtension.factory(bootstrapContext));
+
+        manager.registerBuiltin(
+                ModuleDescriptor.builder("ok-bootstrap", "OK", "1.0.0").build(),
+                new MailBoxModule() {
+                    @Override
+                    public void onPlatformInit(ModuleContext<ModulePhase.Platform> context) {
+                        context.phase().extension(PaperBootstrapExtension.class).orElseThrow()
+                                .lifecycleManager().registerEventHandler((LifecycleEventType) eventType, okHandler);
+                    }
+                });
+        manager.registerBuiltin(
+                ModuleDescriptor.builder("bad-bootstrap", "Bad", "1.0.0").build(),
+                new MailBoxModule() {
+                    @Override
+                    public void onPlatformInit(ModuleContext<ModulePhase.Platform> context) {
+                        context.phase().extension(PaperBootstrapExtension.class).orElseThrow()
+                                .context().getLifecycleManager()
+                                .registerEventHandler((LifecycleEventType) eventType, badHandler);
+                        throw new RuntimeException("boom during platform init");
+                    }
+                });
+
+        manager.runPlatformInit();
+
+        verify(realLifecycle, times(1)).registerEventHandler((LifecycleEventType) eventType, okHandler);
+        verify(realLifecycle, never()).registerEventHandler((LifecycleEventType) eventType, badHandler);
     }
 }

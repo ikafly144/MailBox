@@ -977,4 +977,281 @@ import net.sabafly.mailbox.api.module.ModulePhase;
         }
         return jarPath;
     }
+
+    @Test
+    void requiredModuleCannotBeDisabledAndIgnoresDisabledConfig() throws IOException {
+        new ModuleConfigStore(tempDir.resolve("modules.yml")).setDisabled("core-req", true);
+        ModuleManagerImpl manager = createManager(new EventBusImpl());
+        AtomicBoolean platformRan = new AtomicBoolean(false);
+        manager.registerBuiltin(
+                ModuleDescriptor.builder("core-req", "Core Required", "1.0.0").required(true).build(),
+                new MailBoxModule() {
+                    @Override
+                    public void onPlatformInit(ModuleContext<ModulePhase.Platform> context) {
+                        platformRan.set(true);
+                    }
+                });
+
+        manager.runPlatformInit();
+        manager.loadAndEnableAll();
+
+        assertTrue(platformRan.get());
+        assertTrue(manager.isEnabled("core-req"));
+        assertThrows(IllegalStateException.class, () -> manager.disable("core-req"));
+        assertTrue(manager.isEnabled("core-req"));
+    }
+
+    @Test
+    void restartRequiredModuleUpdatesConfigWithoutChangingCurrentState() throws IOException {
+        ModuleManagerImpl manager = createManager(new EventBusImpl());
+        manager.registerBuiltin(
+                ModuleDescriptor.builder("boot-fixed", "Boot Fixed", "1.0.0").restartRequired(true).build(),
+                new MailBoxModule() {});
+
+        manager.runPlatformInit();
+        manager.loadAndEnableAll();
+        assertTrue(manager.isEnabled("boot-fixed"));
+
+        // Disabling schedules next restart but keeps current ENABLED state
+        assertTrue(manager.disable("boot-fixed"));
+        assertTrue(manager.isEnabled("boot-fixed"));
+        assertFalse(manager.disable("boot-fixed"));
+        assertTrue(Files.readString(tempDir.resolve("modules.yml")).contains("boot-fixed"));
+
+        // Re-enabling clears the scheduled disable
+        assertTrue(manager.enable("boot-fixed"));
+        assertTrue(manager.isEnabled("boot-fixed"));
+        assertFalse(manager.enable("boot-fixed"));
+    }
+
+    @Test
+    void platformInitPreservesEventSubscriptionsUntilDisableAndClosesOnFailure() {
+        EventBusImpl bus = new EventBusImpl();
+        ModuleManagerImpl manager = createManager(bus);
+        AtomicInteger okCount = new AtomicInteger();
+        AtomicInteger failCount = new AtomicInteger();
+
+        manager.registerBuiltin(
+                ModuleDescriptor.builder("plat-ok", "Plat OK", "1.0.0").build(),
+                new MailBoxModule() {
+                    @Override
+                    public void onPlatformInit(ModuleContext<ModulePhase.Platform> context) {
+                        context.events().subscribe(TestEvent.class, _ -> okCount.incrementAndGet());
+                    }
+                });
+        manager.registerBuiltin(
+                ModuleDescriptor.builder("plat-fail", "Plat Fail", "1.0.0").build(),
+                new MailBoxModule() {
+                    @Override
+                    public void onPlatformInit(ModuleContext<ModulePhase.Platform> context) {
+                        context.events().subscribe(TestEvent.class, _ -> failCount.incrementAndGet());
+                        throw new RuntimeException("boom");
+                    }
+                });
+
+        manager.runPlatformInit();
+        manager.loadAndEnableAll();
+
+        bus.post(new TestEvent("one"));
+        assertEquals(1, okCount.get());
+        assertEquals(0, failCount.get());
+
+        manager.disable("plat-ok");
+        bus.post(new TestEvent("two"));
+        assertEquals(1, okCount.get());
+    }
+
+    @Test
+    void platformInitFailsMissingAndCyclicHardDependenciesWithoutRunningHooks() {
+        ModuleManagerImpl manager = createManager(new EventBusImpl());
+        manager.reserveBuiltinIds(List.of("later-builtin"));
+
+        AtomicBoolean missingRan = new AtomicBoolean(false);
+        AtomicBoolean cycleARan = new AtomicBoolean(false);
+        AtomicBoolean cycleBRan = new AtomicBoolean(false);
+        AtomicBoolean reservedDepRan = new AtomicBoolean(false);
+        AtomicBoolean independentRan = new AtomicBoolean(false);
+
+        manager.registerBuiltin(
+                ModuleDescriptor.builder("missing-dep", "Missing", "1.0.0").depend("nonexistent").build(),
+                new MailBoxModule() {
+                    @Override public void onPlatformInit(ModuleContext<ModulePhase.Platform> context) { missingRan.set(true); }
+                });
+        manager.registerBuiltin(
+                ModuleDescriptor.builder("cyc-a", "Cycle A", "1.0.0").depend("cyc-b").build(),
+                new MailBoxModule() {
+                    @Override public void onPlatformInit(ModuleContext<ModulePhase.Platform> context) { cycleARan.set(true); }
+                });
+        manager.registerBuiltin(
+                ModuleDescriptor.builder("cyc-b", "Cycle B", "1.0.0").depend("cyc-a").build(),
+                new MailBoxModule() {
+                    @Override public void onPlatformInit(ModuleContext<ModulePhase.Platform> context) { cycleBRan.set(true); }
+                });
+        manager.registerBuiltin(
+                ModuleDescriptor.builder("uses-reserved", "Uses Reserved", "1.0.0").depend("later-builtin").build(),
+                new MailBoxModule() {
+                    @Override public void onPlatformInit(ModuleContext<ModulePhase.Platform> context) { reservedDepRan.set(true); }
+                });
+        manager.registerBuiltin(
+                ModuleDescriptor.builder("independent", "Independent", "1.0.0").build(),
+                new MailBoxModule() {
+                    @Override public void onPlatformInit(ModuleContext<ModulePhase.Platform> context) { independentRan.set(true); }
+                });
+
+        manager.runPlatformInit();
+
+        assertFalse(missingRan.get());
+        assertFalse(cycleARan.get());
+        assertFalse(cycleBRan.get());
+        assertEquals(ModuleState.FAILED, manager.find("missing-dep").orElseThrow().state());
+        assertEquals(ModuleState.FAILED, manager.find("cyc-a").orElseThrow().state());
+        assertEquals(ModuleState.FAILED, manager.find("cyc-b").orElseThrow().state());
+        assertTrue(reservedDepRan.get());
+        assertTrue(independentRan.get());
+    }
+
+    @Test
+    void platformInitPreparesClassLoaderForDisabledSoftDependency() throws IOException {
+        Path modulesDir = tempDir.resolve("modules");
+        Files.createDirectories(modulesDir);
+        new ModuleConfigStore(tempDir.resolve("modules.yml")).setDisabled("soft-lib", true);
+
+        Path libJar = buildModuleJar(
+                "soft-lib",
+                "com.example.softlib.SoftLibModule",
+                """
+                {
+                  "id": "soft-lib",
+                  "name": "Soft Lib",
+                  "version": "1.0.0",
+                  "main": "com.example.softlib.SoftLibModule"
+                }
+                """,
+                List.of(
+                        new SourceFile("com/example/softlib/LibHelper.java",
+                                "package com.example.softlib; public class LibHelper { public static String hello() { return \"ok\"; } }"),
+                        new SourceFile("com/example/softlib/SoftLibModule.java",
+                                "package com.example.softlib; import net.sabafly.mailbox.api.module.*; "
+                                        + "public class SoftLibModule implements MailBoxModule { "
+                                        + "  @Override public void onPlatformInit(ModuleContext<ModulePhase.Platform> c) { throw new AssertionError(\"should not run\"); } "
+                                        + "}")),
+                List.of());
+
+        buildModuleJar(
+                "soft-consumer",
+                "com.example.consumer.ConsumerModule",
+                """
+                {
+                  "id": "soft-consumer",
+                  "name": "Soft Consumer",
+                  "version": "1.0.0",
+                  "main": "com.example.consumer.ConsumerModule",
+                  "softDepends": ["soft-lib"]
+                }
+                """,
+                List.of(new SourceFile("com/example/consumer/ConsumerModule.java",
+                        "package com.example.consumer; import com.example.softlib.LibHelper; import net.sabafly.mailbox.api.module.*; "
+                                + "public class ConsumerModule implements MailBoxModule { "
+                                + "  private final String greeting = LibHelper.hello(); "
+                                + "  @Override public void onEnable(ModuleContext<ModulePhase.Runtime> c) { if (!\"ok\".equals(greeting)) throw new IllegalStateException(); } "
+                                + "}")),
+                List.of(libJar));
+
+        ModuleManagerImpl manager = createManager(new EventBusImpl());
+        manager.runPlatformInit();
+        manager.loadAndEnableAll();
+
+        assertEquals(ModuleState.DISABLED, manager.find("soft-lib").orElseThrow().state());
+        assertEquals(ModuleState.ENABLED, manager.find("soft-consumer").orElseThrow().state());
+    }
+
+    @Test
+    void runtimeExtensionRegistrationReChecksScopeAndBlocksReEntrantRegistrationDuringCleanup() {
+        ModuleManagerImpl manager = createManager(new EventBusImpl());
+        AtomicBoolean handleClosedAfterDisable = new AtomicBoolean(false);
+        AtomicBoolean cleanupReEntryRejected = new AtomicBoolean(false);
+        AtomicReference<ModuleContext<ModulePhase.Runtime>> capturedCtx = new AtomicReference<>();
+
+        manager.setRuntimeExtensionRegistrar(new RuntimeExtensionRegistrar() {
+            @Override
+            public AutoCloseable registerPlaceholderResolver(
+                    net.sabafly.mailbox.api.extension.PlaceholderResolver resolver) {
+                if ("reenter-disable".equals(resolver.id())) {
+                    // Disable owner while inside registrar callback
+                    manager.disable("reentrant-mod");
+                    return () -> handleClosedAfterDisable.set(true);
+                }
+                return () -> {
+                    // Attempt to register another extension during cleanup of failed onLoad
+                    try {
+                        capturedCtx.get().phase().registerPlaceholderResolver(
+                                new net.sabafly.mailbox.api.extension.PlaceholderResolver() {
+                                    @Override public String id() { return "during-cleanup"; }
+                                    @Override public String resolve(java.util.UUID p, String t) { return t; }
+                                });
+                    } catch (IllegalStateException expected) {
+                        cleanupReEntryRejected.set(true);
+                    }
+                };
+            }
+        });
+
+        manager.registerBuiltin(
+                ModuleDescriptor.builder("reentrant-mod", "Reentrant", "1.0.0").build(),
+                new MailBoxModule() {
+                    @Override
+                    public void onEnable(ModuleContext<ModulePhase.Runtime> context) {
+                        capturedCtx.set(context);
+                    }
+                });
+        manager.registerBuiltin(
+                ModuleDescriptor.builder("fail-onload", "Fail OnLoad", "1.0.0").build(),
+                new MailBoxModule() {
+                    @Override
+                    public void onLoad(ModuleContext<ModulePhase.Runtime> context) {
+                        capturedCtx.set(context);
+                        context.phase().registerPlaceholderResolver(
+                                new net.sabafly.mailbox.api.extension.PlaceholderResolver() {
+                                    @Override public String id() { return "before-fail"; }
+                                    @Override public String resolve(java.util.UUID p, String t) { return t; }
+                                });
+                        throw new RuntimeException("onLoad failure");
+                    }
+                });
+
+        manager.loadAndEnableAll();
+        assertTrue(cleanupReEntryRejected.get());
+        assertEquals(ModuleState.FAILED, manager.find("fail-onload").orElseThrow().state());
+
+        // Now trigger re-entrant disable during registration on the enabled module
+        manager.registerBuiltin(
+                ModuleDescriptor.builder("reenter-trigger", "Trigger", "1.0.0").build(),
+                new MailBoxModule() {});
+        ModuleContext<ModulePhase.Runtime> activeCtx = capturedCtx.get();
+        // Re-fetch context of reentrant-mod by re-enabling a fresh module
+        AtomicReference<ModuleContext<ModulePhase.Runtime>> modCtx = new AtomicReference<>();
+        manager.register(
+                ModuleDescriptor.builder("reentrant-mod-2", "Reentrant 2", "1.0.0").build(),
+                new MailBoxModule() {
+                    @Override
+                    public void onEnable(ModuleContext<ModulePhase.Runtime> context) {
+                        modCtx.set(context);
+                    }
+                });
+        manager.setRuntimeExtensionRegistrar(new RuntimeExtensionRegistrar() {
+            @Override
+            public AutoCloseable registerPlaceholderResolver(
+                    net.sabafly.mailbox.api.extension.PlaceholderResolver resolver) {
+                manager.disable("reentrant-mod-2");
+                return () -> handleClosedAfterDisable.set(true);
+            }
+        });
+        assertThrows(IllegalStateException.class, () -> modCtx.get().phase().registerPlaceholderResolver(
+                new net.sabafly.mailbox.api.extension.PlaceholderResolver() {
+                    @Override public String id() { return "reenter-disable"; }
+                    @Override public String resolve(java.util.UUID p, String t) { return t; }
+                }));
+        assertTrue(handleClosedAfterDisable.get());
+    }
+
 }

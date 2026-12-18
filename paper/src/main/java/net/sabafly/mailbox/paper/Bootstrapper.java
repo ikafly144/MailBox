@@ -10,6 +10,7 @@ import net.sabafly.mailbox.common.module.ModuleManagerImpl;
 import net.sabafly.mailbox.common.module.builtin.storage.h2.H2DataStoreModule;
 import net.sabafly.mailbox.common.module.builtin.storage.mysql.MySqlDataStoreModule;
 import net.sabafly.mailbox.paper.configuration.ConfigLoader;
+import net.sabafly.mailbox.paper.module.ScopedPaperBootstrapExtension;
 import net.sabafly.mailbox.paper.module.builtin.attachments.BuiltinAttachmentsModule;
 import net.sabafly.mailbox.paper.module.builtin.commands.CommandsModule;
 import net.sabafly.mailbox.paper.module.builtin.packetevents.PacketEventsModule;
@@ -48,7 +49,8 @@ public final class Bootstrapper implements PluginBootstrap {
                 this.eventBus,
                 getClass().getClassLoader());
 
-        this.moduleManager.registerPlatformExtension(PaperBootstrapExtension.class, () -> context);
+        this.moduleManager.registerScopedPlatformExtension(
+                PaperBootstrapExtension.class, ScopedPaperBootstrapExtension.factory(context));
 
         // Reserve Stage 1 & Stage 2 built-in IDs before Stage 0 JAR discovery.
         this.moduleManager.reserveBuiltinIds(List.of(
