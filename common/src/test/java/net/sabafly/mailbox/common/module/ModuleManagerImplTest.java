@@ -21,6 +21,10 @@ import java.io.StringReader;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import net.sabafly.mailbox.api.event.EventBus;
+import net.sabafly.mailbox.api.extension.AttachmentHandler;
+import net.sabafly.mailbox.api.extension.EconomyProvider;
+import net.sabafly.mailbox.api.extension.NotificationChannel;
+import net.sabafly.mailbox.api.extension.PlaceholderResolver;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -711,6 +715,183 @@ import net.sabafly.mailbox.api.module.ModulePhase;
         ModuleDescriptor desc = ModuleManifestParser.parse(new StringReader(emptyPlatforms), true);
         assertTrue(desc.supportsPlatform("paper"));
         assertTrue(desc.supportsPlatform("fabric"));
+    }
+
+    @Test
+    void platformInitRunsBeforeStage1AndStage2AndExposesPlatformExtension() {
+        List<String> events = new ArrayList<>();
+        record FakePlatformExt(String tag) {
+        }
+
+        ModuleManagerImpl manager = createManager(new EventBusImpl());
+        manager.registerPlatformExtension(FakePlatformExt.class, new FakePlatformExt("paper-bootstrap"));
+
+        manager.registerBuiltin(
+                ModuleDescriptor.builder("store-mod", "Store Mod", "1.0.0").storageProvider(true).build(),
+                new MailBoxModule() {
+                    @Override
+                    public void onPlatformInit(ModuleContext<ModulePhase.Platform> context) {
+                        String tag = context.phase().extension(FakePlatformExt.class)
+                                .map(FakePlatformExt::tag).orElse("missing");
+                        events.add("platform:store-mod:" + tag);
+                    }
+
+                    @Override
+                    public void onBootstrap(ModuleContext<ModulePhase.Bootstrap> context) {
+                        String tag = context.phase().extension(FakePlatformExt.class)
+                                .map(FakePlatformExt::tag).orElse("missing");
+                        events.add("bootstrap:store-mod:" + tag);
+                    }
+                });
+
+        manager.registerBuiltin(
+                ModuleDescriptor.builder("rt-mod", "Runtime Mod", "1.0.0").build(),
+                new MailBoxModule() {
+                    @Override
+                    public void onPlatformInit(ModuleContext<ModulePhase.Platform> context) {
+                        String tag = context.phase().extension(FakePlatformExt.class)
+                                .map(FakePlatformExt::tag).orElse("missing");
+                        events.add("platform:rt-mod:" + tag);
+                    }
+
+                    @Override
+                    public void onLoad(ModuleContext<ModulePhase.Runtime> context) {
+                        events.add("load:rt-mod");
+                    }
+
+                    @Override
+                    public void onEnable(ModuleContext<ModulePhase.Runtime> context) {
+                        String tag = context.phase().extension(FakePlatformExt.class)
+                                .map(FakePlatformExt::tag).orElse("missing");
+                        events.add("enable:rt-mod:" + tag);
+                    }
+                });
+
+        manager.runPlatformInit();
+        // Calling runPlatformInit() again must be idempotent
+        manager.runPlatformInit();
+        assertEquals(ModuleState.DISCOVERED, manager.find("store-mod").orElseThrow().state());
+        assertEquals(ModuleState.DISCOVERED, manager.find("rt-mod").orElseThrow().state());
+
+        manager.loadAndEnableStorageModules();
+        assertEquals(ModuleState.ENABLED, manager.find("store-mod").orElseThrow().state());
+        assertEquals(ModuleState.DISCOVERED, manager.find("rt-mod").orElseThrow().state());
+
+        manager.loadAndEnableRemainingModules();
+        assertEquals(ModuleState.ENABLED, manager.find("rt-mod").orElseThrow().state());
+
+        assertEquals(List.of(
+                "platform:store-mod:paper-bootstrap",
+                "platform:rt-mod:paper-bootstrap",
+                "bootstrap:store-mod:paper-bootstrap",
+                "load:rt-mod",
+                "enable:rt-mod:paper-bootstrap"), events);
+    }
+
+    @Test
+    void platformInitSkipsDisabledModulesAndIsolatesFailures() throws IOException {
+        new ModuleConfigStore(tempDir.resolve("modules.yml")).setDisabled("disabled-mod", true);
+
+        List<String> events = new ArrayList<>();
+        ModuleManagerImpl manager = createManager(new EventBusImpl());
+
+        manager.registerBuiltin(
+                ModuleDescriptor.builder("disabled-mod", "Disabled Mod", "1.0.0").build(),
+                new MailBoxModule() {
+                    @Override
+                    public void onPlatformInit(ModuleContext<ModulePhase.Platform> context) {
+                        events.add("platform:disabled-mod");
+                    }
+                });
+
+        manager.registerBuiltin(
+                ModuleDescriptor.builder("failing-mod", "Failing Mod", "1.0.0").build(),
+                new MailBoxModule() {
+                    @Override
+                    public void onPlatformInit(ModuleContext<ModulePhase.Platform> context) {
+                        throw new IllegalStateException("boom in platform init");
+                    }
+                });
+
+        manager.registerBuiltin(
+                ModuleDescriptor.builder("healthy-mod", "Healthy Mod", "1.0.0").build(),
+                new MailBoxModule() {
+                    @Override
+                    public void onPlatformInit(ModuleContext<ModulePhase.Platform> context) {
+                        events.add("platform:healthy-mod");
+                    }
+
+                    @Override
+                    public void onEnable(ModuleContext<ModulePhase.Runtime> context) {
+                        events.add("enable:healthy-mod");
+                    }
+                });
+
+        manager.runPlatformInit();
+        assertFailed(manager, "failing-mod");
+
+        manager.loadAndEnableAll();
+        assertEquals(ModuleState.DISABLED, manager.find("disabled-mod").orElseThrow().state());
+        assertEquals(ModuleState.FAILED, manager.find("failing-mod").orElseThrow().state());
+        assertEquals(ModuleState.ENABLED, manager.find("healthy-mod").orElseThrow().state());
+        assertEquals(List.of("platform:healthy-mod", "enable:healthy-mod"), events);
+    }
+
+    @Test
+    void runtimeExtensionRegistrationsAreAutomaticallyCleanedUpOnDisable() {
+        List<String> log = new ArrayList<>();
+        ModuleManagerImpl manager = createManager(new EventBusImpl());
+        manager.setRuntimeExtensionRegistrar(new RuntimeExtensionRegistrar() {
+            @Override
+            public AutoCloseable registerEconomyProvider(EconomyProvider provider) {
+                log.add("reg:econ");
+                return () -> log.add("unreg:econ");
+            }
+
+            @Override
+            public AutoCloseable registerPlaceholderResolver(PlaceholderResolver resolver) {
+                log.add("reg:placeholder");
+                return () -> log.add("unreg:placeholder");
+            }
+
+            @Override
+            public AutoCloseable registerNotificationChannel(NotificationChannel channel) {
+                log.add("reg:notify");
+                return () -> log.add("unreg:notify");
+            }
+
+            @Override
+            public AutoCloseable registerAttachmentHandler(AttachmentHandler handler) {
+                log.add("reg:attach");
+                return () -> log.add("unreg:attach");
+            }
+        });
+
+        EconomyProvider econ = Mockito.mock(EconomyProvider.class);
+        PlaceholderResolver placeholder = Mockito.mock(PlaceholderResolver.class);
+        NotificationChannel channel = Mockito.mock(NotificationChannel.class);
+        AttachmentHandler attachment = Mockito.mock(AttachmentHandler.class);
+
+        manager.registerBuiltin(
+                ModuleDescriptor.builder("ext-mod", "Ext Mod", "1.0.0").build(),
+                new MailBoxModule() {
+                    @Override
+                    public void onEnable(ModuleContext<ModulePhase.Runtime> context) {
+                        context.phase().registerEconomyProvider(econ);
+                        context.phase().registerPlaceholderResolver(placeholder);
+                        context.phase().registerNotificationChannel(channel);
+                        context.phase().registerAttachmentHandler(attachment);
+                    }
+                });
+
+        manager.loadAndEnableAll();
+        assertTrue(manager.isEnabled("ext-mod"));
+        assertEquals(List.of("reg:econ", "reg:placeholder", "reg:notify", "reg:attach"), log);
+
+        assertTrue(manager.disable("ext-mod"));
+        assertEquals(List.of(
+                "reg:econ", "reg:placeholder", "reg:notify", "reg:attach",
+                "unreg:attach", "unreg:notify", "unreg:placeholder", "unreg:econ"), log);
     }
 
     private static void assertFailed(ModuleManagerImpl manager, String id) {

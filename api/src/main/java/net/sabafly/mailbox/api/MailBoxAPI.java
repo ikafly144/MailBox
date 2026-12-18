@@ -8,6 +8,8 @@ import net.sabafly.mailbox.api.service.MailService;
 import net.sabafly.mailbox.api.service.TemplateService;
 import net.sabafly.mailbox.api.service.UserService;
 
+import java.util.Optional;
+
 /**
  * Root entry point for the platform-independent MailBox public API.
  * Obtain an instance via {@link MailBoxProvider#get()}.
@@ -35,9 +37,10 @@ public interface MailBoxAPI {
     AttachmentFactory attachments();
 
     /**
-     * @return service for opening MailBox user interfaces for players
+     * @return service for opening MailBox user interfaces for players, or
+     *         {@link Optional#empty()} on headless or proxy platforms
      */
-    MailBoxUI ui();
+    Optional<MailBoxUI> ui();
 
     /**
      * @return platform-independent event bus for MailBox lifecycle events

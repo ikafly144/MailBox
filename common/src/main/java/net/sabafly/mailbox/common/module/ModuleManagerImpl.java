@@ -2,6 +2,10 @@ package net.sabafly.mailbox.common.module;
 
 import net.sabafly.mailbox.api.MailBoxAPI;
 import net.sabafly.mailbox.api.event.EventBus;
+import net.sabafly.mailbox.api.extension.AttachmentHandler;
+import net.sabafly.mailbox.api.extension.EconomyProvider;
+import net.sabafly.mailbox.api.extension.NotificationChannel;
+import net.sabafly.mailbox.api.extension.PlaceholderResolver;
 import net.sabafly.mailbox.api.module.MailBoxModule;
 import net.sabafly.mailbox.api.module.ModuleContainer;
 import net.sabafly.mailbox.api.module.ModuleContext;
@@ -56,7 +60,7 @@ public final class ModuleManagerImpl implements ModuleManager {
     private final Path modulesDirectory;
     private final ModuleConfigStore configStore;
     private final String platform;
-    private final Supplier<MailBoxAPI> apiSupplier;
+    private volatile Supplier<MailBoxAPI> apiSupplier;
     private final EventBus rootEventBus;
     private final ClassLoader parentClassLoader;
 
@@ -65,6 +69,8 @@ public final class ModuleManagerImpl implements ModuleManager {
     private final List<String> enableOrder = new ArrayList<>();
     private final Map<String, RegisteredDataStoreProvider> dataStoreProviders = new LinkedHashMap<>();
     private final List<RegisteredRegistrationHandler> registrationHandlers = new ArrayList<>();
+    private final Map<Class<?>, Object> platformExtensions = new LinkedHashMap<>();
+    private RuntimeExtensionRegistrar runtimeExtensionRegistrar = RuntimeExtensionRegistrar.UNSUPPORTED;
     private final Set<String> reservedBuiltinIds = new HashSet<>();
     private @Nullable String activeDataStoreModuleId;
     private boolean jarsDiscovered;
@@ -109,6 +115,90 @@ public final class ModuleManagerImpl implements ModuleManager {
             }
             reservedBuiltinIds.remove(descriptor.id());
             modules.put(descriptor.id(), new ManagedModule(descriptor, ModuleSource.BUILTIN, null, module));
+        }
+    }
+
+    /**
+     * Updates the {@link MailBoxAPI} supplier (useful when this manager is
+     * constructed during platform bootstrap before the plugin runtime creates
+     * the API instance).
+     */
+    public void setApiSupplier(Supplier<MailBoxAPI> apiSupplier) {
+        Objects.requireNonNull(apiSupplier, "apiSupplier");
+        synchronized (lock) {
+            this.apiSupplier = apiSupplier;
+        }
+    }
+
+    /**
+     * Configures the host {@link RuntimeExtensionRegistrar} used by
+     * {@link ModulePhase.Runtime} extension registration methods.
+     */
+    public void setRuntimeExtensionRegistrar(RuntimeExtensionRegistrar registrar) {
+        Objects.requireNonNull(registrar, "registrar");
+        synchronized (lock) {
+            this.runtimeExtensionRegistrar = registrar;
+        }
+    }
+
+    /**
+     * Registers a platform-specific extension object exposed via
+     * {@link ModulePhase#extension(Class)}.
+     */
+    public <T> void registerPlatformExtension(Class<T> type, T instance) {
+        Objects.requireNonNull(type, "type");
+        Objects.requireNonNull(instance, "instance");
+        synchronized (lock) {
+            platformExtensions.put(type, instance);
+        }
+    }
+
+    /**
+     * Removes a previously registered platform extension.
+     */
+    public void unregisterPlatformExtension(Class<?> type) {
+        Objects.requireNonNull(type, "type");
+        synchronized (lock) {
+            platformExtensions.remove(type);
+        }
+    }
+
+    /**
+     * Stage 0 (host platform pre-initialization): discovers JAR modules
+     * idempotently and invokes {@link MailBoxModule#onPlatformInit(ModuleContext)}
+     * once per eligible enabled module with per-module error isolation.
+     *
+     * <p>Modules that complete {@code onPlatformInit} remain in
+     * {@link ModuleState#DISCOVERED} so they still proceed normally through
+     * Stage 1 ({@link #loadAndEnableStorageModules()}) or Stage 2
+     * ({@link #loadAndEnableRemainingModules()}).</p>
+     */
+    public void runPlatformInit() {
+        synchronized (lock) {
+            ensureJarsDiscovered();
+            List<ManagedModule> ordered = orderForPlatformInit();
+            for (ManagedModule managed : ordered) {
+                if (managed.platformInitialized || managed.state == ModuleState.FAILED) {
+                    continue;
+                }
+                if (configStore.isDisabled(managed.descriptor.id())) {
+                    LOGGER.info("Skipping onPlatformInit for disabled module '{}'", managed.descriptor.id());
+                    continue;
+                }
+                ScopedEventBus platformBus = new ScopedEventBus(rootEventBus);
+                try {
+                    instantiateModule(managed);
+                    ModuleContext<ModulePhase.Platform> context = createPlatformContext(managed, platformBus);
+                    managed.instance.onPlatformInit(context);
+                    managed.platformInitialized = true;
+                } catch (Throwable t) {
+                    managed.fail(t);
+                    closeClassLoader(managed);
+                    LOGGER.error("Failed during onPlatformInit for module '{}'", managed.descriptor.id(), t);
+                } finally {
+                    platformBus.close();
+                }
+            }
         }
     }
 
@@ -1151,14 +1241,119 @@ public final class ModuleManagerImpl implements ModuleManager {
         }
     }
 
+    private List<ManagedModule> orderForPlatformInit() {
+        List<ManagedModule> candidates = new ArrayList<>();
+        Map<String, Integer> inDegree = new HashMap<>();
+        Map<String, Set<String>> adj = new HashMap<>();
+        for (ManagedModule managed : modules.values()) {
+            if (managed.state != ModuleState.FAILED) {
+                candidates.add(managed);
+                inDegree.put(managed.descriptor.id(), 0);
+                adj.put(managed.descriptor.id(), new LinkedHashSet<>());
+            }
+        }
+        Set<String> presentIds = inDegree.keySet();
+        for (ManagedModule managed : candidates) {
+            String id = managed.descriptor.id();
+            for (String depId : managed.descriptor.depends()) {
+                if (presentIds.contains(depId) && !depId.equals(id) && adj.get(depId).add(id)) {
+                    inDegree.merge(id, 1, Integer::sum);
+                }
+            }
+        }
+        for (ManagedModule managed : candidates) {
+            String id = managed.descriptor.id();
+            for (String softDepId : managed.descriptor.softDepends()) {
+                if (presentIds.contains(softDepId) && !softDepId.equals(id)
+                        && !adj.get(softDepId).contains(id)
+                        && !isReachable(id, softDepId, adj)) {
+                    adj.get(softDepId).add(id);
+                    inDegree.merge(id, 1, Integer::sum);
+                }
+            }
+        }
+        Deque<String> queue = new ArrayDeque<>();
+        for (ManagedModule managed : candidates) {
+            if (inDegree.get(managed.descriptor.id()) == 0) {
+                queue.add(managed.descriptor.id());
+            }
+        }
+        List<ManagedModule> ordered = new ArrayList<>(candidates.size());
+        Set<String> emitted = new HashSet<>();
+        while (!queue.isEmpty()) {
+            String id = queue.poll();
+            ManagedModule current = modules.get(id);
+            if (current != null && emitted.add(id)) {
+                ordered.add(current);
+            }
+            for (String dependentId : adj.getOrDefault(id, Set.of())) {
+                if (inDegree.merge(dependentId, -1, Integer::sum) == 0) {
+                    queue.add(dependentId);
+                }
+            }
+        }
+        for (ManagedModule managed : candidates) {
+            if (emitted.add(managed.descriptor.id())) {
+                ordered.add(managed);
+            }
+        }
+        return ordered;
+    }
+
+    private <T> Optional<T> findPlatformExtension(Class<T> type) {
+        Objects.requireNonNull(type, "type");
+        synchronized (lock) {
+            Object exact = platformExtensions.get(type);
+            if (type.isInstance(exact)) {
+                return Optional.of(type.cast(exact));
+            }
+            for (Object candidate : platformExtensions.values()) {
+                if (type.isInstance(candidate)) {
+                    return Optional.of(type.cast(candidate));
+                }
+            }
+            return Optional.empty();
+        }
+    }
+
+    private ModuleContext<ModulePhase.Platform> createPlatformContext(
+            ManagedModule managed, ScopedEventBus platformBus) {
+        Path dataDir = modulesDirectory.resolve(managed.descriptor.id());
+        Logger moduleLogger = LoggerFactory.getLogger("MailBox/Module/" + managed.descriptor.id());
+        ModulePhase.Platform phase = new ModulePhase.Platform() {
+            @Override
+            public <T> Optional<T> extension(Class<T> type) {
+                return findPlatformExtension(type);
+            }
+        };
+        return new ModuleContextImpl<>(
+                managed.descriptor,
+                phase,
+                platformBus,
+                this,
+                dataDir,
+                moduleLogger,
+                platform);
+    }
+
     private ModuleContext<ModulePhase.Bootstrap> createBootstrapContext(
             ManagedModule managed, BootstrapScope bootstrapScope) {
         ScopedEventBus scoped = new ScopedEventBus(rootEventBus);
         managed.scopedEventBus = scoped;
         Path dataDir = modulesDirectory.resolve(managed.descriptor.id());
         Logger moduleLogger = LoggerFactory.getLogger("MailBox/Module/" + managed.descriptor.id());
-        ModulePhase.Bootstrap phase = provider -> registerDataStoreProvider(
-                managed.descriptor.id(), bootstrapScope, provider);
+        ModulePhase.Bootstrap phase = new ModulePhase.Bootstrap() {
+            @Override
+            public void registerDataStoreProvider(DataStoreProvider provider) {
+                ModuleManagerImpl.this.registerDataStoreProvider(
+                        managed.descriptor.id(), bootstrapScope, provider);
+            }
+
+            @Override
+            public <T> Optional<T> extension(Class<T> type) {
+                return findPlatformExtension(type);
+            }
+        };
         return new ModuleContextImpl<>(
                 managed.descriptor,
                 phase,
@@ -1181,8 +1376,41 @@ public final class ModuleManagerImpl implements ModuleManager {
             }
 
             @Override
+            public <T> Optional<T> extension(Class<T> type) {
+                return findPlatformExtension(type);
+            }
+
+            @Override
             public void registerPlayerRegistrationHandler(PlayerRegistrationHandler handler) {
                 ModuleManagerImpl.this.registerPlayerRegistrationHandler(managed.descriptor.id(), scoped, handler);
+            }
+
+            @Override
+            public void registerEconomyProvider(EconomyProvider provider) {
+                Objects.requireNonNull(provider, "provider");
+                registerRuntimeExtension(managed.descriptor.id(), scoped,
+                        () -> runtimeExtensionRegistrar.registerEconomyProvider(provider));
+            }
+
+            @Override
+            public void registerPlaceholderResolver(PlaceholderResolver resolver) {
+                Objects.requireNonNull(resolver, "resolver");
+                registerRuntimeExtension(managed.descriptor.id(), scoped,
+                        () -> runtimeExtensionRegistrar.registerPlaceholderResolver(resolver));
+            }
+
+            @Override
+            public void registerNotificationChannel(NotificationChannel channel) {
+                Objects.requireNonNull(channel, "channel");
+                registerRuntimeExtension(managed.descriptor.id(), scoped,
+                        () -> runtimeExtensionRegistrar.registerNotificationChannel(channel));
+            }
+
+            @Override
+            public void registerAttachmentHandler(AttachmentHandler handler) {
+                Objects.requireNonNull(handler, "handler");
+                registerRuntimeExtension(managed.descriptor.id(), scoped,
+                        () -> runtimeExtensionRegistrar.registerAttachmentHandler(handler));
             }
         };
         return new ModuleContextImpl<>(
@@ -1253,13 +1481,51 @@ public final class ModuleManagerImpl implements ModuleManager {
         dataStoreProviders.entrySet().removeIf(entry -> entry.getValue().moduleId().equals(moduleId));
     }
 
+    private void registerRuntimeExtension(
+            String moduleId, ScopedEventBus callerScope, Supplier<AutoCloseable> registration) {
+        synchronized (lock) {
+            ManagedModule owner = modules.get(moduleId);
+            boolean activeScope = owner != null
+                    && !owner.disabling
+                    && owner.scopedEventBus == callerScope
+                    && !callerScope.isClosed()
+                    && (owner.state == ModuleState.ENABLED
+                            || owner.state == ModuleState.LOADED
+                            || owner.transitioning);
+            if (!activeScope) {
+                throw new IllegalStateException("Module '" + moduleId
+                        + "' cannot register runtime extensions while not active");
+            }
+            AutoCloseable handle = Objects.requireNonNull(
+                    registration.get(), "RuntimeExtensionRegistrar returned null handle");
+            owner.extensionCleanups.add(handle);
+        }
+    }
+
     private void unregisterRegistrationHandlers(String moduleId) {
         registrationHandlers.removeIf(entry -> entry.moduleId().equals(moduleId));
+    }
+
+    private void closeRuntimeExtensions(ManagedModule managed) {
+        if (managed.extensionCleanups.isEmpty()) {
+            return;
+        }
+        for (int i = managed.extensionCleanups.size() - 1; i >= 0; i--) {
+            AutoCloseable handle = managed.extensionCleanups.get(i);
+            try {
+                handle.close();
+            } catch (Throwable t) {
+                LOGGER.warn("Failed to unregister runtime extension for module '{}'",
+                        managed.descriptor.id(), t);
+            }
+        }
+        managed.extensionCleanups.clear();
     }
 
     private void cleanupModuleResources(ManagedModule managed) {
         unregisterDataStoreProviders(managed.descriptor.id());
         unregisterRegistrationHandlers(managed.descriptor.id());
+        closeRuntimeExtensions(managed);
         closeScopedEventBus(managed);
     }
 
@@ -1369,6 +1635,8 @@ public final class ModuleManagerImpl implements ModuleManager {
         @Nullable ModuleClassLoader classLoader;
         @Nullable ScopedEventBus scopedEventBus;
         @Nullable ModuleContext<ModulePhase.Runtime> runtimeContext;
+        final List<AutoCloseable> extensionCleanups = new ArrayList<>();
+        boolean platformInitialized;
         boolean loaded;
         boolean transitioning;
         boolean disabling;
