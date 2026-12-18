@@ -1,7 +1,7 @@
 package net.sabafly.mailbox.paper.module.builtin.packetevents;
 
 import net.sabafly.mailbox.common.configuration.LegacyConfigMigrator;
-import net.sabafly.mailbox.paper.notification.NotificationKind;
+import net.sabafly.mailbox.api.extension.NotificationKind;
 import org.jspecify.annotations.NullMarked;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;

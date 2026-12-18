@@ -5,7 +5,7 @@ import io.papermc.paper.registry.data.dialog.body.DialogBody;
 import io.papermc.paper.registry.data.dialog.input.DialogInput;
 import io.papermc.paper.registry.data.dialog.type.DialogType;
 import net.kyori.adventure.text.Component;
-import net.sabafly.mailbox.paper.configuration.Messages;
+import net.sabafly.mailbox.common.configuration.Messages;
 import net.sabafly.mailbox.paper.mail.attachments.CommandAttachment;
 import net.sabafly.mailbox.paper.ui.core.ScreenNavigator;
 import net.sabafly.mailbox.paper.ui.dialog.DialogBuilderHelper;
@@ -25,7 +25,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 
 import static net.kyori.adventure.text.minimessage.MiniMessage.miniMessage;
-import static net.sabafly.mailbox.paper.MailBox.messages;
+import static net.sabafly.mailbox.paper.MailBoxPaper.messages;
 
 @SuppressWarnings("UnstableApiUsage")
 @NullMarked

@@ -1,6 +1,6 @@
 package net.sabafly.mailbox.paper.utils;
 
-import net.sabafly.mailbox.paper.MailBox;
+import net.sabafly.mailbox.paper.MailBoxPaper;
 import net.sabafly.mailbox.paper.module.extension.EconomyProvider;
 import net.sabafly.mailbox.paper.module.extension.ModuleExtensions;
 import net.sabafly.mailbox.paper.module.extension.ResolvedCurrency;
@@ -22,15 +22,15 @@ public final class EconomyUtils {
     }
 
     public static boolean isAvailable() {
-        return MailBox.tryExtensions().map(ModuleExtensions::hasAvailableEconomy).orElse(false);
+        return MailBoxPaper.tryExtensions().map(ModuleExtensions::hasAvailableEconomy).orElse(false);
     }
 
     public static EconomyProvider primary() {
-        return MailBox.tryExtensions().map(ModuleExtensions::primaryEconomy).orElse(EconomyProvider.NO_OP);
+        return MailBoxPaper.tryExtensions().map(ModuleExtensions::primaryEconomy).orElse(EconomyProvider.NO_OP);
     }
 
     public static Optional<ResolvedCurrency> resolve(@Nullable CurrencyId currencyId) {
-        return MailBox.tryExtensions().flatMap(ext -> ext.resolveCurrency(currencyId));
+        return MailBoxPaper.tryExtensions().flatMap(ext -> ext.resolveCurrency(currencyId));
     }
 
     public static String currencyNamePlural() {

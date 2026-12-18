@@ -1,6 +1,5 @@
-package net.sabafly.mailbox.paper.service;
+package net.sabafly.mailbox.common.service;
 
-import net.sabafly.mailbox.paper.mail.attachments.AttachmentFactoryImpl;
 import net.sabafly.mailbox.api.MailBoxAPI;
 import net.sabafly.mailbox.api.attachment.AttachmentFactory;
 import net.sabafly.mailbox.api.event.EventBus;
@@ -30,13 +29,14 @@ public final class MailBoxApiImpl implements MailBoxAPI {
             UserService users,
             MailService mails,
             TemplateService templates,
+            AttachmentFactory attachments,
             @Nullable MailBoxUI ui,
             EventBus events,
             ModuleManager modules) {
         this.users = Objects.requireNonNull(users, "users");
         this.mails = Objects.requireNonNull(mails, "mails");
         this.templates = Objects.requireNonNull(templates, "templates");
-        this.attachments = new AttachmentFactoryImpl();
+        this.attachments = Objects.requireNonNull(attachments, "attachments");
         this.ui = ui;
         this.events = Objects.requireNonNull(events, "events");
         this.modules = Objects.requireNonNull(modules, "modules");

@@ -1,6 +1,6 @@
 package net.sabafly.mailbox.paper.module.builtin.packetevents;
 
-import net.sabafly.mailbox.paper.MailBox;
+import net.sabafly.mailbox.paper.MailBoxPaper;
 import net.sabafly.mailbox.common.configuration.LegacyConfigMigrator;
 import net.sabafly.mailbox.paper.module.extension.ExtensionRegistration;
 import net.sabafly.mailbox.paper.module.extension.ModuleExtensions;
@@ -26,7 +26,7 @@ public final class PacketEventsModule implements MailBoxModule {
 
     public static final String ID = "packetevents";
 
-    private final MailBox plugin;
+    private final MailBoxPaper plugin;
     private final ModuleExtensions extensions;
     private final LegacyConfigMigrator legacyConfigMigrator;
     private final Object stateLock = new Object();
@@ -35,12 +35,12 @@ public final class PacketEventsModule implements MailBoxModule {
     private @Nullable PacketEventsToastChannel channel;
     private @Nullable ExtensionRegistration channelRegistration;
 
-    public PacketEventsModule(MailBox plugin, ModuleExtensions extensions) {
+    public PacketEventsModule(MailBoxPaper plugin, ModuleExtensions extensions) {
         this(plugin, extensions, LegacyConfigMigrator.NO_OP);
     }
 
     public PacketEventsModule(
-            MailBox plugin,
+            MailBoxPaper plugin,
             ModuleExtensions extensions,
             LegacyConfigMigrator legacyConfigMigrator) {
         this.plugin = Objects.requireNonNull(plugin, "plugin");
@@ -75,7 +75,7 @@ public final class PacketEventsModule implements MailBoxModule {
             }
             try {
                 PacketEventsToastChannel toastChannel =
-                        new PacketEventsToastChannel(plugin, MailBox::messages, toastConfig);
+                        new PacketEventsToastChannel(plugin, MailBoxPaper::messages, toastConfig);
                 if (toastChannel.isAvailable()) {
                     synchronized (stateLock) {
                         if (!active) {

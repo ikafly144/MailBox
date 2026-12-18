@@ -12,7 +12,7 @@ import io.papermc.paper.command.brigadier.argument.ArgumentTypes;
 import io.papermc.paper.command.brigadier.argument.CustomArgumentType;
 import net.kyori.adventure.key.Key;
 import net.kyori.adventure.util.TriState;
-import net.sabafly.mailbox.paper.MailBox;
+import net.sabafly.mailbox.paper.MailBoxPaper;
 import net.sabafly.mailbox.paper.mail.PlayerMailUser;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
@@ -30,7 +30,7 @@ import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Predicate;
 
-import static net.sabafly.mailbox.paper.MailBox.dataStore;
+import static net.sabafly.mailbox.paper.MailBoxPaper.dataStore;
 import static net.sabafly.mailbox.common.storage.StorageFutures.await;
 
 public class MailUserArgumentType implements CustomArgumentType<MailUserRef, Key> {
@@ -88,7 +88,7 @@ public class MailUserArgumentType implements CustomArgumentType<MailUserRef, Key
         final @Nullable Predicate<Key> filter = !perm
                 ? null
                 : (sender == null ? _ -> false : key -> checkPermission(sender, key));
-        return MailBox.executor().supplyAsync(() -> {
+        return MailBoxPaper.executor().supplyAsync(() -> {
             List<Key> candidates = resolveSuggestionAddresses(prefix, filter);
             candidates.stream()
                     .map(Key::asMinimalString)

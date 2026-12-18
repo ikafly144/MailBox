@@ -1,7 +1,7 @@
-package net.sabafly.mailbox.paper.configuration;
+package net.sabafly.mailbox.common.configuration;
 
-import net.sabafly.mailbox.paper.configuration.type.DurationOrDisabledSerializer;
-import net.sabafly.mailbox.paper.configuration.type.DurationSerializer;
+import net.sabafly.mailbox.common.configuration.type.DurationOrDisabledSerializer;
+import net.sabafly.mailbox.common.configuration.type.DurationSerializer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.spongepowered.configurate.CommentedConfigurationNode;

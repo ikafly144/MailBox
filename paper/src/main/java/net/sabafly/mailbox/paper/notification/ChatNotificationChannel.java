@@ -1,11 +1,15 @@
 package net.sabafly.mailbox.paper.notification;
 
+import net.sabafly.mailbox.api.extension.NotificationKind;
+
+import net.sabafly.mailbox.api.extension.MailNotification;
+
 import net.kyori.adventure.key.Key;
 import net.kyori.adventure.sound.Sound;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.tag.Tag;
 import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;
-import net.sabafly.mailbox.paper.configuration.Messages;
+import net.sabafly.mailbox.common.configuration.Messages;
 import net.sabafly.mailbox.paper.utils.PlaceholderUtils;
 import net.sabafly.mailbox.paper.utils.ThreadUtils;
 import org.bukkit.entity.Player;

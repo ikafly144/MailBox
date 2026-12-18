@@ -2,7 +2,7 @@ package net.sabafly.mailbox.paper.module.extension;
 
 import net.sabafly.mailbox.paper.mail.attachments.CurrencyAttachment;
 import net.kyori.adventure.text.Component;
-import net.sabafly.mailbox.paper.notification.MailNotification;
+import net.sabafly.mailbox.api.extension.MailNotification;
 import net.sabafly.mailbox.paper.notification.NotificationChannel;
 import net.sabafly.mailbox.common.storage.jdbc.JdbcDataStore;
 import net.sabafly.mailbox.api.attachment.AttachmentType;

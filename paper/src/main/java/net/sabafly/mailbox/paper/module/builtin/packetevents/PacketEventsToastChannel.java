@@ -14,11 +14,11 @@ import io.papermc.paper.registry.RegistryKey;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.tag.Tag;
 import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;
-import net.sabafly.mailbox.paper.MailBox;
-import net.sabafly.mailbox.paper.configuration.Messages;
-import net.sabafly.mailbox.paper.notification.MailNotification;
+import net.sabafly.mailbox.paper.MailBoxPaper;
+import net.sabafly.mailbox.common.configuration.Messages;
+import net.sabafly.mailbox.api.extension.MailNotification;
 import net.sabafly.mailbox.paper.notification.NotificationChannel;
-import net.sabafly.mailbox.paper.notification.NotificationKind;
+import net.sabafly.mailbox.api.extension.NotificationKind;
 import net.sabafly.mailbox.paper.utils.PlaceholderUtils;
 import net.sabafly.mailbox.paper.utils.ThreadUtils;
 import org.bukkit.Material;
@@ -209,7 +209,7 @@ public final class PacketEventsToastChannel implements NotificationChannel {
             user.sendPacket(grantPacket);
             user.sendPacket(revokePacket);
         } catch (Throwable t) {
-            MailBox.logger().warn("Failed to send PacketEvents toast notification to {}", player.getName(), t);
+            MailBoxPaper.logger().warn("Failed to send PacketEvents toast notification to {}", player.getName(), t);
         }
     }
 

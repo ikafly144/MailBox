@@ -8,7 +8,7 @@ import net.kyori.adventure.key.Key;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
-import net.sabafly.mailbox.paper.configuration.Messages;
+import net.sabafly.mailbox.common.configuration.Messages;
 import net.sabafly.mailbox.paper.service.MailServiceImpl;
 import net.sabafly.mailbox.paper.ui.core.DialogClickScope;
 import net.sabafly.mailbox.paper.ui.core.ScreenNavigator;
@@ -32,7 +32,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
 import static net.kyori.adventure.text.minimessage.MiniMessage.miniMessage;
-import static net.sabafly.mailbox.paper.MailBox.messages;
+import static net.sabafly.mailbox.paper.MailBoxPaper.messages;
 
 @SuppressWarnings("UnstableApiUsage")
 @NullMarked

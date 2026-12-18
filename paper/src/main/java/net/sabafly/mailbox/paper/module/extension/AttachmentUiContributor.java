@@ -2,8 +2,8 @@ package net.sabafly.mailbox.paper.module.extension;
 
 import io.papermc.paper.registry.data.dialog.ActionButton;
 import net.kyori.adventure.text.Component;
-import net.sabafly.mailbox.paper.configuration.Config;
-import net.sabafly.mailbox.paper.configuration.Messages;
+import net.sabafly.mailbox.common.configuration.Config;
+import net.sabafly.mailbox.common.configuration.Messages;
 import net.sabafly.mailbox.paper.mail.IAttachment;
 import net.sabafly.mailbox.paper.ui.core.ScreenNavigator;
 import org.bukkit.entity.Player;

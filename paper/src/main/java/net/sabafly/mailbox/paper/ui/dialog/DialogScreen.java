@@ -1,7 +1,7 @@
 package net.sabafly.mailbox.paper.ui.dialog;
 
 import io.papermc.paper.dialog.Dialog;
-import net.sabafly.mailbox.paper.MailBox;
+import net.sabafly.mailbox.paper.MailBoxPaper;
 import net.sabafly.mailbox.paper.ui.core.DialogClickScope;
 import net.sabafly.mailbox.paper.ui.core.Screen;
 import net.sabafly.mailbox.paper.ui.core.ScreenNavigator;
@@ -48,12 +48,12 @@ public abstract class DialogScreen implements Screen {
         buildDialog(clicks).whenComplete((dialog, error) -> {
             if (error != null) {
                 clicks.invalidate();
-                MailBox.logger().error("Failed to build dialog {}", getClass().getSimpleName(), error);
+                MailBoxPaper.logger().error("Failed to build dialog {}", getClass().getSimpleName(), error);
                 ThreadUtils.runSync(viewer, () -> {
                     if (navigator.current().orElse(null) == this) {
                         navigator.closeAll();
                     }
-                    MailBox.tryMessages()
+                    MailBoxPaper.tryMessages()
                             .ifPresent(m -> viewer.sendMessage(miniMessage().deserialize(m.uiErrorGeneric)));
                 });
                 return;

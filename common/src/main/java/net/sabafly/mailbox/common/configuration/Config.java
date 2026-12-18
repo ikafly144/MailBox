@@ -1,10 +1,10 @@
-package net.sabafly.mailbox.paper.configuration;
+package net.sabafly.mailbox.common.configuration;
 
-import net.sabafly.mailbox.paper.configuration.type.Duration;
-import net.sabafly.mailbox.paper.configuration.type.DurationOrDisabled;
+import net.sabafly.mailbox.common.configuration.type.Duration;
+import net.sabafly.mailbox.common.configuration.type.DurationOrDisabled;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import net.sabafly.mailbox.paper.notification.NotificationKind;
+import net.sabafly.mailbox.api.extension.NotificationKind;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.Range;
 import org.spongepowered.configurate.objectmapping.ConfigSerializable;

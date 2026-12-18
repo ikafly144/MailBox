@@ -19,7 +19,7 @@ import java.util.Objects;
 import java.util.function.Consumer;
 
 import static net.kyori.adventure.text.minimessage.MiniMessage.miniMessage;
-import static net.sabafly.mailbox.paper.MailBox.messages;
+import static net.sabafly.mailbox.paper.MailBoxPaper.messages;
 
 @NullMarked
 public final class ItemPickerScreen extends InventoryScreen {

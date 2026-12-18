@@ -1,5 +1,9 @@
 package net.sabafly.mailbox.paper.configuration;
 
+import net.sabafly.mailbox.common.configuration.Config;
+import net.sabafly.mailbox.common.configuration.ConfigLoader;
+import net.sabafly.mailbox.common.configuration.Locale;
+
 import net.sabafly.mailbox.paper.module.builtin.packetevents.ToastChannelConfig;
 import net.sabafly.mailbox.paper.module.builtin.packetevents.ToastFrame;
 import org.junit.jupiter.api.Test;
@@ -154,7 +158,7 @@ class ConfigMigrationTest {
 
         ConfigLoader loader = new ConfigLoader(tempDir) {
             @Override
-            void saveConfigNode(YamlConfigurationLoader yamlLoader, CommentedConfigurationNode node) throws Exception {
+            protected void saveConfigNode(YamlConfigurationLoader yamlLoader, CommentedConfigurationNode node) throws Exception {
                 throw new java.io.IOException("simulated save failure");
             }
         };
@@ -192,7 +196,7 @@ class ConfigMigrationTest {
         java.util.concurrent.atomic.AtomicBoolean failCoreSave = new java.util.concurrent.atomic.AtomicBoolean(true);
         ConfigLoader loader = new ConfigLoader(tempDir) {
             @Override
-            void saveConfigNode(YamlConfigurationLoader yamlLoader, CommentedConfigurationNode node) throws Exception {
+            protected void saveConfigNode(YamlConfigurationLoader yamlLoader, CommentedConfigurationNode node) throws Exception {
                 if (failCoreSave.get()) {
                     throw new java.io.IOException("simulated core save failure");
                 }

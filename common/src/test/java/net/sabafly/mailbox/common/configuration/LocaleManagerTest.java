@@ -1,4 +1,4 @@
-package net.sabafly.mailbox.paper.configuration;
+package net.sabafly.mailbox.common.configuration;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;

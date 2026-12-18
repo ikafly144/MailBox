@@ -9,7 +9,7 @@ import net.sabafly.mailbox.common.event.EventBusImpl;
 import net.sabafly.mailbox.common.module.ModuleManagerImpl;
 import net.sabafly.mailbox.common.module.builtin.storage.h2.H2DataStoreModule;
 import net.sabafly.mailbox.common.module.builtin.storage.mysql.MySqlDataStoreModule;
-import net.sabafly.mailbox.paper.configuration.ConfigLoader;
+import net.sabafly.mailbox.common.configuration.ConfigLoader;
 import net.sabafly.mailbox.paper.module.ScopedPaperBootstrapExtension;
 import net.sabafly.mailbox.paper.module.builtin.attachments.BuiltinAttachmentsModule;
 import net.sabafly.mailbox.paper.module.builtin.commands.CommandsModule;
@@ -79,6 +79,6 @@ public final class Bootstrapper implements PluginBootstrap {
 
     @Override
     public @NotNull JavaPlugin createPlugin(@NotNull PluginProviderContext context) {
-        return new MailBox(config, eventBus, moduleManager, commandsModule);
+        return new MailBoxPaper(config, eventBus, moduleManager, commandsModule);
     }
 }

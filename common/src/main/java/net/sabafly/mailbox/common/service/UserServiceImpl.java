@@ -1,11 +1,8 @@
-package net.sabafly.mailbox.paper.service;
+package net.sabafly.mailbox.common.service;
 
 import net.sabafly.mailbox.common.concurrent.AsyncExecutor;
-import net.sabafly.mailbox.common.service.UserLifecycleGuard;
 
 import net.kyori.adventure.key.Key;
-import net.sabafly.mailbox.paper.mail.PlayerMailUser;
-import net.sabafly.mailbox.paper.mail.PluginMailUser;
 import net.sabafly.mailbox.common.model.SimplePlayerMailUser;
 import net.sabafly.mailbox.common.model.SimplePluginMailUser;
 import net.sabafly.mailbox.common.model.SystemMailUser;
@@ -26,8 +23,6 @@ import net.sabafly.mailbox.api.query.UserQuery;
 import net.sabafly.mailbox.api.service.UserService;
 import net.sabafly.mailbox.api.storage.DataStore;
 import net.sabafly.mailbox.api.storage.StoredMail;
-import org.bukkit.Bukkit;
-import org.bukkit.OfflinePlayer;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -64,6 +59,38 @@ public class UserServiceImpl implements UserService {
         void onUserUnavailable(UUID userId, InboxCloseReason reason, long lifecycleGeneration);
     }
 
+    /**
+     * Platform hook for instantiating concrete {@link PlayerUser} and
+     * {@link PluginUser} implementations.
+     */
+    public interface UserFactory {
+        UserFactory PLATFORM_INDEPENDENT = new UserFactory() {
+            @Override
+            public PlayerUser createPlayer(UUID playerId, Key address, UserStatus status, String name) {
+                return new SimplePlayerMailUser(playerId, address, status, name);
+            }
+
+            @Override
+            public PluginUser createPlugin(String name, String pluginId, @Nullable String skinId) {
+                return SimplePluginMailUser.create(name, pluginId, skinId);
+            }
+        };
+
+        PlayerUser createPlayer(UUID playerId, Key address, UserStatus status, String name);
+
+        PluginUser createPlugin(String name, String pluginId, @Nullable String skinId);
+
+        default MailUser withStatus(MailUser user, UserStatus status) {
+            if (user instanceof SimplePlayerMailUser simplePlayer) {
+                return simplePlayer.withStatus(status);
+            }
+            if (user instanceof SimplePluginMailUser simplePlugin) {
+                return simplePlugin.withStatus(status);
+            }
+            return user;
+        }
+    }
+
     private static final Logger LOGGER = LoggerFactory.getLogger(UserServiceImpl.class);
     private static final int PENDING_COD_BATCH_SIZE = 100;
 
@@ -72,7 +99,7 @@ public class UserServiceImpl implements UserService {
     private final EventBus eventBus;
     private final Consumer<UUID> statsEvictor;
     private final BiFunction<UUID, Boolean, CompletableFuture<?>> forceCancelCodHook;
-    private final BiFunction<UUID, String, OfflinePlayer> offlinePlayerResolver;
+    private final UserFactory userFactory;
     private final UserLifecycleGuard lifecycleGuard;
     private final ConcurrentHashMap<UUID, AtomicLong> lifecycleGenerations = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<UUID, Object> userLifecycleLocks = new ConcurrentHashMap<>();
@@ -91,7 +118,7 @@ public class UserServiceImpl implements UserService {
                 eventBus,
                 statsEvictor,
                 forceCancelCodHook,
-                (id, _) -> Bukkit.getOfflinePlayer(id),
+                UserFactory.PLATFORM_INDEPENDENT,
                 new UserLifecycleGuard());
     }
 
@@ -108,24 +135,24 @@ public class UserServiceImpl implements UserService {
                 eventBus,
                 statsEvictor,
                 forceCancelCodHook,
-                (id, _) -> Bukkit.getOfflinePlayer(id),
+                UserFactory.PLATFORM_INDEPENDENT,
                 lifecycleGuard);
     }
 
-    UserServiceImpl(
+    public UserServiceImpl(
             DataStore dataStore,
             AsyncExecutor executor,
             EventBus eventBus,
             Consumer<UUID> statsEvictor,
             BiFunction<UUID, Boolean, CompletableFuture<?>> forceCancelCodHook,
-            BiFunction<UUID, String, OfflinePlayer> offlinePlayerResolver,
+            UserFactory userFactory,
             UserLifecycleGuard lifecycleGuard) {
         this.dataStore = Objects.requireNonNull(dataStore, "dataStore");
         this.executor = Objects.requireNonNull(executor, "executor");
         this.eventBus = Objects.requireNonNull(eventBus, "eventBus");
         this.statsEvictor = Objects.requireNonNull(statsEvictor, "statsEvictor");
         this.forceCancelCodHook = Objects.requireNonNull(forceCancelCodHook, "forceCancelCodHook");
-        this.offlinePlayerResolver = Objects.requireNonNull(offlinePlayerResolver, "offlinePlayerResolver");
+        this.userFactory = Objects.requireNonNull(userFactory, "userFactory");
         this.lifecycleGuard = Objects.requireNonNull(lifecycleGuard, "lifecycleGuard");
     }
 
@@ -189,16 +216,6 @@ public class UserServiceImpl implements UserService {
         return registerPlayer(playerId, name, PlayerRegisterEvent.Source.API);
     }
 
-    public CompletableFuture<PlayerUser> registerPlayer(OfflinePlayer player, PlayerRegisterEvent.Source source) {
-        Objects.requireNonNull(player, "player");
-        Objects.requireNonNull(source, "source");
-        String name = player.getName();
-        if (name == null || name.isBlank()) {
-            return CompletableFuture.failedFuture(new IllegalArgumentException("player name must not be blank"));
-        }
-        return executor.supplyAsync(() -> registerPlayerSync(player.getUniqueId(), name, player, source));
-    }
-
     public CompletableFuture<PlayerUser> registerPlayer(
             UUID playerId,
             String name,
@@ -209,17 +226,13 @@ public class UserServiceImpl implements UserService {
         if (name.isBlank()) {
             return CompletableFuture.failedFuture(new IllegalArgumentException("playerName must not be blank"));
         }
-        return executor.supplyAsync(() -> {
-            OfflinePlayer offlinePlayer = offlinePlayerResolver.apply(playerId, name);
-            return registerPlayerSync(playerId, name, offlinePlayer, source);
-        });
+        return executor.supplyAsync(() -> registerPlayerSync(playerId, name, source));
     }
 
     @SuppressWarnings("PatternValidation")
     private PlayerUser registerPlayerSync(
             UUID playerId,
             String name,
-            OfflinePlayer offlinePlayer,
             PlayerRegisterEvent.Source source) {
         if (await(dataStore.users().isUserExists(playerId))) {
             throw MailException.userAlreadyExists(playerId.toString());
@@ -229,7 +242,7 @@ public class UserServiceImpl implements UserService {
         if (event.isCancelled()) {
             throw MailException.cancelled("Player registration cancelled: " + playerId);
         }
-        PlayerMailUser mailUser = new PlayerMailUser(offlinePlayer, address, UserStatus.ACTIVE, name);
+        PlayerUser mailUser = userFactory.createPlayer(playerId, address, UserStatus.ACTIVE, name);
         synchronized (lifecycleLock(playerId)) {
             boolean created = await(dataStore.users().createUser(mailUser));
             if (!created) {
@@ -252,29 +265,17 @@ public class UserServiceImpl implements UserService {
         if (name.isBlank()) {
             return CompletableFuture.failedFuture(new IllegalArgumentException("playerName must not be blank"));
         }
-        return executor.supplyAsync(() -> {
-            OfflinePlayer offlinePlayer = offlinePlayerResolver.apply(playerId, name);
-            return syncPlayerProfileSync(playerId, name, offlinePlayer);
-        });
-    }
-
-    public CompletableFuture<Optional<PlayerUser>> syncPlayerProfile(OfflinePlayer player) {
-        Objects.requireNonNull(player, "player");
-        String name = player.getName();
-        if (name == null || name.isBlank()) {
-            return CompletableFuture.completedFuture(Optional.empty());
-        }
-        return executor.supplyAsync(() -> syncPlayerProfileSync(player.getUniqueId(), name, player));
+        return executor.supplyAsync(() -> syncPlayerProfileSync(playerId, name));
     }
 
     @SuppressWarnings("PatternValidation")
-    private Optional<PlayerUser> syncPlayerProfileSync(UUID playerId, String name, OfflinePlayer offlinePlayer) {
+    private Optional<PlayerUser> syncPlayerProfileSync(UUID playerId, String name) {
         Optional<MailUser> existingOpt = await(dataStore.users().getUser(playerId));
         if (existingOpt.isEmpty() || !(existingOpt.get() instanceof PlayerUser existingPlayer)) {
             return Optional.empty();
         }
         Key address = Key.key("minecraft", MailUser.sanitizeName(name));
-        PlayerMailUser updated = new PlayerMailUser(offlinePlayer, address, existingPlayer.status(), name);
+        PlayerUser updated = userFactory.createPlayer(playerId, address, existingPlayer.status(), name);
         boolean saved = await(dataStore.users().updateUser(updated));
         if (!saved) {
             return Optional.empty();
@@ -332,24 +333,8 @@ public class UserServiceImpl implements UserService {
                     LOGGER.warn("Post-disable hook failed for user {}", userId, e);
                 }
             }
-            return withStatus(existing, targetStatus);
+            return userFactory.withStatus(existing, targetStatus);
         });
-    }
-
-    private static MailUser withStatus(MailUser user, UserStatus status) {
-        if (user instanceof PlayerMailUser playerMailUser) {
-            return playerMailUser.withStatus(status);
-        }
-        if (user instanceof SimplePlayerMailUser simplePlayer) {
-            return simplePlayer.withStatus(status);
-        }
-        if (user instanceof PluginMailUser pluginMailUser) {
-            return pluginMailUser.withStatus(status);
-        }
-        if (user instanceof SimplePluginMailUser simplePlugin) {
-            return simplePlugin.withStatus(status);
-        }
-        return user;
     }
 
     @Override
@@ -485,7 +470,7 @@ public class UserServiceImpl implements UserService {
         if (pluginId.isBlank()) {
             return CompletableFuture.failedFuture(new IllegalArgumentException("pluginId must not be blank"));
         }
-        PluginMailUser pluginUser = PluginMailUser.createPlugin(name, pluginId, skinId);
+        PluginUser pluginUser = userFactory.createPlugin(name, pluginId, skinId);
         return dataStore.users().createUser(pluginUser).thenApply(created -> {
             if (!created) {
                 throw MailException.userAlreadyExists(pluginUser.key().asMinimalString());

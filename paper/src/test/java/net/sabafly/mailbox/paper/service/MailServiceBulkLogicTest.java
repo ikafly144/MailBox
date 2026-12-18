@@ -2,7 +2,7 @@ package net.sabafly.mailbox.paper.service;
 
 import net.sabafly.mailbox.common.concurrent.AsyncExecutor;
 
-import net.sabafly.mailbox.paper.configuration.Config;
+import net.sabafly.mailbox.common.configuration.Config;
 import net.sabafly.mailbox.paper.database.ItemCodec;
 import net.sabafly.mailbox.common.storage.h2.H2DataStore;
 import net.sabafly.mailbox.paper.storage.StorageMapper;
@@ -76,7 +76,7 @@ class MailServiceBulkLogicTest {
                     }
                 },
                 (_, task) -> task.run(),
-                net.sabafly.mailbox.paper.configuration.Messages::new,
+                net.sabafly.mailbox.common.configuration.Messages::new,
                 MailServiceImpl.EconomyOperations.vaultDefault(),
                 MailServiceImpl.PayoutAttachmentFactory.vaultDefault(),
                 _ -> {});

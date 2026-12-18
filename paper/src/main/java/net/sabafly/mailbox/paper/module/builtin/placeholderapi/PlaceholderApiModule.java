@@ -1,9 +1,9 @@
 package net.sabafly.mailbox.paper.module.builtin.placeholderapi;
 
-import net.sabafly.mailbox.paper.MailBox;
+import net.sabafly.mailbox.paper.MailBoxPaper;
 import net.sabafly.mailbox.paper.module.extension.ExtensionRegistration;
 import net.sabafly.mailbox.paper.module.extension.ModuleExtensions;
-import net.sabafly.mailbox.paper.service.PlayerMailStatsCache;
+import net.sabafly.mailbox.common.service.PlayerMailStatsCache;
 import net.sabafly.mailbox.paper.utils.ThreadUtils;
 import net.sabafly.mailbox.api.module.MailBoxModule;
 import net.sabafly.mailbox.api.module.ModuleContext;
@@ -26,7 +26,7 @@ public final class PlaceholderApiModule implements MailBoxModule {
 
     public static final String ID = "placeholderapi";
 
-    private final MailBox plugin;
+    private final MailBoxPaper plugin;
     private final PlayerMailStatsCache statsCache;
     private final ModuleExtensions extensions;
     private final Object stateLock = new Object();
@@ -35,7 +35,7 @@ public final class PlaceholderApiModule implements MailBoxModule {
     private @Nullable ExtensionRegistration resolverRegistration;
 
     public PlaceholderApiModule(
-            MailBox plugin,
+            MailBoxPaper plugin,
             PlayerMailStatsCache statsCache,
             ModuleExtensions extensions) {
         this.plugin = Objects.requireNonNull(plugin, "plugin");
@@ -81,7 +81,7 @@ public final class PlaceholderApiModule implements MailBoxModule {
                 String authors = String.join(", ", plugin.getPluginMeta().getAuthors());
                 String version = plugin.getPluginMeta().getVersion();
                 var expansion = new MailBoxPlaceholderExpansion(
-                        authors, version, statsCache, MailBox::config, MailBox::messages);
+                        authors, version, statsCache, MailBoxPaper::config, MailBoxPaper::messages);
                 if (expansion.register()) {
                     Runnable unregister = expansion::unregister;
                     Runnable previous;
@@ -127,7 +127,7 @@ public final class PlaceholderApiModule implements MailBoxModule {
             try {
                 unregisterExpansion.run();
             } catch (Throwable t) {
-                MailBox.logger().warn("Failed to unregister PlaceholderAPI expansion", t);
+                MailBoxPaper.logger().warn("Failed to unregister PlaceholderAPI expansion", t);
             }
         }
     }

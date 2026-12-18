@@ -8,12 +8,12 @@ import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.suggestion.Suggestions;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
 import io.papermc.paper.command.brigadier.argument.CustomArgumentType;
-import net.sabafly.mailbox.paper.MailBox;
+import net.sabafly.mailbox.paper.MailBoxPaper;
 import org.jspecify.annotations.NonNull;
 
 import java.util.concurrent.CompletableFuture;
 
-import static net.sabafly.mailbox.paper.MailBox.dataStore;
+import static net.sabafly.mailbox.paper.MailBoxPaper.dataStore;
 import static net.sabafly.mailbox.common.storage.StorageFutures.await;
 
 public class MailTemplateArgumentType implements CustomArgumentType<MailTemplateRef, String> {
@@ -28,7 +28,7 @@ public class MailTemplateArgumentType implements CustomArgumentType<MailTemplate
     public <S> @NonNull CompletableFuture<Suggestions> listSuggestions(@NonNull CommandContext<S> context,
             SuggestionsBuilder builder) {
         var input = builder.getRemainingLowerCase();
-        return MailBox.executor().supplyAsync(() -> {
+        return MailBoxPaper.executor().supplyAsync(() -> {
             dataStore().templates().map(ts -> await(ts.getAllTemplateSubjects())).orElse(java.util.List.of()).stream()
                     .filter(title -> title.toLowerCase().startsWith(input))
                     .map(StringArgumentType::escapeIfRequired)

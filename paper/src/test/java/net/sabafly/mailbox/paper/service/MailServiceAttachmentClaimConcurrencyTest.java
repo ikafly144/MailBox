@@ -3,8 +3,8 @@ package net.sabafly.mailbox.paper.service;
 import net.sabafly.mailbox.common.concurrent.AsyncExecutor;
 
 import net.kyori.adventure.key.Key;
-import net.sabafly.mailbox.paper.configuration.Config;
-import net.sabafly.mailbox.paper.configuration.Messages;
+import net.sabafly.mailbox.common.configuration.Config;
+import net.sabafly.mailbox.common.configuration.Messages;
 import net.sabafly.mailbox.paper.database.ItemCodec;
 import net.sabafly.mailbox.paper.mail.IAttachment;
 import net.sabafly.mailbox.paper.mail.MailImpl;

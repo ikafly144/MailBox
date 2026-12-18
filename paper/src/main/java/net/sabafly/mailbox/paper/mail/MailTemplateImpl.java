@@ -1,8 +1,8 @@
 package net.sabafly.mailbox.paper.mail;
 
 import lombok.Setter;
-import net.sabafly.mailbox.paper.MailBox;
-import net.sabafly.mailbox.paper.configuration.Config;
+import net.sabafly.mailbox.paper.MailBoxPaper;
+import net.sabafly.mailbox.common.configuration.Config;
 import net.sabafly.mailbox.api.attachment.Attachment;
 import net.sabafly.mailbox.api.model.CodStatus;
 import net.sabafly.mailbox.api.model.MailMetadata;
@@ -258,7 +258,7 @@ public class MailTemplateImpl implements Comparable<MailTemplateImpl>, MailTempl
         List<IAttachment<?, ?>> newAttachments = attachments.stream()
                 .map(IAttachment::create)
                 .collect(Collectors.toList());
-        String dateFormat = MailBox.tryConfig()
+        String dateFormat = MailBoxPaper.tryConfig()
                 .map(c -> c.mail.dateFormat)
                 .orElse(Config.MailConfig.DEFAULT_DATE_FORMAT);
         String formattedDate = LocalDateTime.now().format(DateTimeFormatter.ofPattern(dateFormat));
@@ -273,7 +273,7 @@ public class MailTemplateImpl implements Comparable<MailTemplateImpl>, MailTempl
                 .replaceAll("\\{date}", Matcher.quoteReplacement(formattedDate));
         CodStatus codStatus = codPrice > 0.0 ? CodStatus.PENDING : CodStatus.NONE;
         LocalDateTime codExpiresAt = codPrice > 0.0
-                ? MailBox.tryConfig()
+                ? MailBoxPaper.tryConfig()
                         .map(c -> c.cod.getExpirationDuration())
                         .map(d -> LocalDateTime.now().plus(d))
                         .orElse(null)

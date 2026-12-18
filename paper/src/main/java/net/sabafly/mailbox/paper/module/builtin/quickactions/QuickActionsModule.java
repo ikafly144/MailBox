@@ -17,7 +17,7 @@ import net.sabafly.mailbox.api.module.ModuleContext;
 import net.sabafly.mailbox.api.module.ModuleDescriptor;
 import net.sabafly.mailbox.api.module.ModulePhase;
 import net.sabafly.mailbox.api.paper.PaperBootstrapExtension;
-import net.sabafly.mailbox.paper.configuration.ConfigLoader;
+import net.sabafly.mailbox.common.configuration.ConfigLoader;
 import org.jspecify.annotations.NullMarked;
 
 import java.util.List;

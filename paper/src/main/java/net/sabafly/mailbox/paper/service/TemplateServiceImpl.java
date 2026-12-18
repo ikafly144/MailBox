@@ -3,9 +3,9 @@ package net.sabafly.mailbox.paper.service;
 import net.sabafly.mailbox.common.concurrent.AsyncExecutor;
 import net.sabafly.mailbox.common.service.UserLifecycleGuard;
 
-import net.sabafly.mailbox.paper.MailBox;
+import net.sabafly.mailbox.paper.MailBoxPaper;
 import net.sabafly.mailbox.paper.utils.EconomyUtils;
-import net.sabafly.mailbox.paper.configuration.Config;
+import net.sabafly.mailbox.common.configuration.Config;
 import net.sabafly.mailbox.paper.storage.StorageMapper;
 import net.sabafly.mailbox.api.storage.AnnouncementStore;
 import net.sabafly.mailbox.api.storage.DataStore;
@@ -67,7 +67,7 @@ public class TemplateServiceImpl implements TemplateService {
                 dataStore,
                 executor,
                 mailService,
-                () -> MailBox.tryConfig().orElseGet(Config::new),
+                () -> MailBoxPaper.tryConfig().orElseGet(Config::new),
                 EconomyUtils::isAvailable,
                 _ -> {
                 });

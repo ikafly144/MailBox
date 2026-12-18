@@ -33,8 +33,8 @@ import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.kyori.adventure.util.TriState;
 import com.google.common.base.Preconditions;
 import net.sabafly.mailbox.paper.commands.arguments.MailUserArgumentType;
-import net.sabafly.mailbox.paper.configuration.Config;
-import net.sabafly.mailbox.paper.configuration.Messages;
+import net.sabafly.mailbox.common.configuration.Config;
+import net.sabafly.mailbox.common.configuration.Messages;
 import net.sabafly.mailbox.paper.storage.StorageMapper;
 import net.sabafly.mailbox.api.storage.DataStore;
 import static net.sabafly.mailbox.common.storage.StorageFutures.await;
@@ -221,7 +221,7 @@ public class MailServiceImpl implements MailService {
       BiConsumer<Player, Runnable> playerSyncRunner) {
     this(dataStore, executor, configSupplier, vaultEnabledSupplier,
         eventDispatcher, playerSyncRunner,
-        () -> net.sabafly.mailbox.paper.MailBox.tryMessages().orElseGet(
+        () -> net.sabafly.mailbox.paper.MailBoxPaper.tryMessages().orElseGet(
             Messages::new),
         EconomyOperations.vaultDefault(),
         PayoutAttachmentFactory.vaultDefault());
@@ -289,7 +289,7 @@ public class MailServiceImpl implements MailService {
     this(dataStore, executor, configSupplier, vaultEnabledSupplier,
         Objects.requireNonNull(eventBus, "eventBus")::post,
         (player, task) -> ThreadUtils.runSync(player, task),
-        () -> net.sabafly.mailbox.paper.MailBox.tryMessages().orElseGet(Messages::new),
+        () -> net.sabafly.mailbox.paper.MailBoxPaper.tryMessages().orElseGet(Messages::new),
         EconomyOperations.vaultDefault(),
         PayoutAttachmentFactory.vaultDefault(),
         statsInvalidator);
@@ -636,7 +636,7 @@ public class MailServiceImpl implements MailService {
           economyOperations.deposit(sender, chargedAmount);
         }
       } catch (Throwable t) {
-        net.sabafly.mailbox.paper.MailBox.logger().error("Failed to refund mail send fee ({}) to {}", chargedAmount, sender.getUniqueId(), t);
+        net.sabafly.mailbox.paper.MailBoxPaper.logger().error("Failed to refund mail send fee ({}) to {}", chargedAmount, sender.getUniqueId(), t);
       }
     }
     for (IAttachment<?, ?> attachment : consumed) {
@@ -651,7 +651,7 @@ public class MailServiceImpl implements MailService {
             economyOperations.deposit(sender, vaultAttachment.content().amount().doubleValue());
           }
         } catch (Throwable t) {
-          net.sabafly.mailbox.paper.MailBox.logger().error("Failed to refund vault attachment ({}) to {}",
+          net.sabafly.mailbox.paper.MailBoxPaper.logger().error("Failed to refund vault attachment ({}) to {}",
               vaultAttachment.content().amount(), sender.getUniqueId(), t);
         }
       }

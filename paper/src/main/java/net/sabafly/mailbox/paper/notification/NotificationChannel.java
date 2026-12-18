@@ -1,5 +1,7 @@
 package net.sabafly.mailbox.paper.notification;
 
+import net.sabafly.mailbox.api.extension.MailNotification;
+
 import net.kyori.adventure.text.Component;
 import net.sabafly.mailbox.paper.ui.core.ScreenNavigator;
 import org.bukkit.entity.Player;

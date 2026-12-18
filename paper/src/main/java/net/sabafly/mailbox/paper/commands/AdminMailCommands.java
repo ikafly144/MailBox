@@ -15,16 +15,16 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.kyori.adventure.util.TriState;
-import net.sabafly.mailbox.paper.MailBox;
+import net.sabafly.mailbox.paper.MailBoxPaper;
 import net.sabafly.mailbox.paper.commands.arguments.MailUserArgumentType;
 import net.sabafly.mailbox.paper.commands.arguments.MailUserRef;
-import net.sabafly.mailbox.paper.configuration.Messages;
+import net.sabafly.mailbox.common.configuration.Messages;
 import net.sabafly.mailbox.paper.mail.MailImpl;
 import net.sabafly.mailbox.common.model.SystemMailUser;
 import net.sabafly.mailbox.paper.service.MailServiceImpl;
 import net.sabafly.mailbox.paper.ui.core.UiComponents;
 import net.sabafly.mailbox.paper.ui.core.UiManager;
-import net.sabafly.mailbox.paper.utils.DateUtils;
+import net.sabafly.mailbox.common.utils.DateUtils;
 import net.sabafly.mailbox.paper.utils.EconomyUtils;
 import net.sabafly.mailbox.paper.utils.ThreadUtils;
 import net.sabafly.mailbox.api.attachment.MailAttachment;
@@ -53,8 +53,8 @@ import java.util.concurrent.CompletableFuture;
 import java.util.function.BiConsumer;
 
 import static net.kyori.adventure.text.minimessage.MiniMessage.miniMessage;
-import static net.sabafly.mailbox.paper.MailBox.dataStore;
-import static net.sabafly.mailbox.paper.MailBox.messages;
+import static net.sabafly.mailbox.paper.MailBoxPaper.dataStore;
+import static net.sabafly.mailbox.paper.MailBoxPaper.messages;
 
 /**
  * Administrative mail subcommands under {@code /mail admin}.

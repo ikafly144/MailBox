@@ -2,8 +2,8 @@ package net.sabafly.mailbox.paper.database;
 
 import net.kyori.adventure.key.Key;
 import net.kyori.adventure.util.TriState;
-import net.sabafly.mailbox.paper.configuration.Config;
-import net.sabafly.mailbox.paper.configuration.ConfigLoader;
+import net.sabafly.mailbox.common.configuration.Config;
+import net.sabafly.mailbox.common.configuration.ConfigLoader;
 import net.sabafly.mailbox.common.storage.h2.H2DataStore;
 import net.sabafly.mailbox.common.storage.h2.H2DataStoreConfig;
 import net.sabafly.mailbox.paper.storage.StorageMapper;

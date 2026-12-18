@@ -1,9 +1,8 @@
-package net.sabafly.mailbox.paper.service;
+package net.sabafly.mailbox.common.service;
 
-import net.sabafly.mailbox.paper.configuration.Config;
 import net.sabafly.mailbox.api.storage.DataStore;
 import net.sabafly.mailbox.api.storage.PlayerMailStats;
-import org.bukkit.Bukkit;
+import net.sabafly.mailbox.common.configuration.Config;
 import org.jspecify.annotations.NullMarked;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -18,7 +17,7 @@ import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 /**
- * Non-blocking per-player cache of mail statistics for PlaceholderAPI requests.
+ * Non-blocking per-player cache of mail statistics for placeholder/status queries.
  *
  * <p>Requests never block the caller thread on storage I/O: cache misses return
  * {@link PlayerMailStats#EMPTY} and trigger an asynchronous refresh, while stale
@@ -43,11 +42,14 @@ public class PlayerMailStatsCache {
     public PlayerMailStatsCache(
             DataStore dataStore,
             Supplier<Config> configSupplier) {
-        this(
-                dataStore,
-                configSupplier,
-                System::currentTimeMillis,
-                uuid -> Bukkit.getServer() != null && Bukkit.getPlayer(uuid) != null);
+        this(dataStore, configSupplier, System::currentTimeMillis, _ -> false);
+    }
+
+    public PlayerMailStatsCache(
+            DataStore dataStore,
+            Supplier<Config> configSupplier,
+            Predicate<UUID> isPlayerOnline) {
+        this(dataStore, configSupplier, System::currentTimeMillis, isPlayerOnline);
     }
 
     public PlayerMailStatsCache(

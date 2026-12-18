@@ -2,7 +2,7 @@ package net.sabafly.mailbox.paper.schedule;
 
 import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
 import net.kyori.adventure.util.TriState;
-import net.sabafly.mailbox.paper.MailBox;
+import net.sabafly.mailbox.paper.MailBoxPaper;
 import net.sabafly.mailbox.paper.mail.MailImpl;
 import net.sabafly.mailbox.paper.mail.MailTemplateImpl;
 import net.sabafly.mailbox.api.model.PlayerUser;
@@ -61,7 +61,7 @@ public class ScheduleManager {
         ScheduledTask scheduleAtFixedRate(Runnable task, long initialDelay, long period, TimeUnit unit);
     }
 
-    private final MailBox plugin;
+    private final MailBoxPaper plugin;
     private final DataStore dataStore;
     private final StorageMapper mapper;
     private final MailServiceImpl mailService;
@@ -88,7 +88,7 @@ public class ScheduleManager {
     }
 
     public ScheduleManager(
-            MailBox plugin,
+            MailBoxPaper plugin,
             DataStore dataStore,
             MailServiceImpl mailService,
             NotificationService notificationService,
@@ -97,7 +97,7 @@ public class ScheduleManager {
     }
 
     public ScheduleManager(
-            MailBox plugin,
+            MailBoxPaper plugin,
             DataStore dataStore,
             StorageMapper mapper,
             MailServiceImpl mailService,
@@ -116,7 +116,7 @@ public class ScheduleManager {
     }
 
     ScheduleManager(
-            MailBox plugin,
+            MailBoxPaper plugin,
             DataStore dataStore,
             StorageMapper mapper,
             MailServiceImpl mailService,
@@ -140,7 +140,7 @@ public class ScheduleManager {
     }
 
     ScheduleManager(
-            MailBox plugin,
+            MailBoxPaper plugin,
             DataStore dataStore,
             StorageMapper mapper,
             MailServiceImpl mailService,
@@ -204,12 +204,12 @@ public class ScheduleManager {
                     if (subscription != null) {
                         subscription.unsubscribe();
                     }
-                    MailBox.logger().warn(
+                    MailBoxPaper.logger().warn(
                             "DataStore '{}' declares supportsPushNotifications=true but returned an inactive subscription.",
                             dataStore.id());
                 }
             } catch (Exception e) {
-                MailBox.logger().error(
+                MailBoxPaper.logger().error(
                         "Failed to subscribe to push notifications from DataStore '{}'",
                         dataStore.id(), e);
             }
@@ -226,7 +226,7 @@ public class ScheduleManager {
                 try {
                     runPeriodicTick(pollNotifications, runAutoSend);
                 } catch (Exception e) {
-                    MailBox.logger().error("Failed to run periodic mail schedule", e);
+                    MailBoxPaper.logger().error("Failed to run periodic mail schedule", e);
                 } finally {
                     processingSchedule.set(false);
                 }
@@ -241,13 +241,13 @@ public class ScheduleManager {
                 try {
                     mailService.processExpiredCodMails();
                 } catch (Exception e) {
-                    MailBox.logger().error("Failed to process expired COD mails", e);
+                    MailBoxPaper.logger().error("Failed to process expired COD mails", e);
                 } finally {
                     processingExpiredCod.set(false);
                 }
             }, 5, 10, TimeUnit.SECONDS);
         } else {
-            MailBox.logger().info(
+            MailBoxPaper.logger().info(
                     "DataStore '{}' delegates scheduling (runsLocalScheduling=false); suppressing local auto-send and COD expiration tasks.",
                     dataStore.id());
         }
@@ -265,7 +265,7 @@ public class ScheduleManager {
         try {
             statsInvalidator.accept(recipientId);
         } catch (Exception e) {
-            MailBox.logger().error("Failed to invalidate mail stats for {} on push notification", recipientId, e);
+            MailBoxPaper.logger().error("Failed to invalidate mail stats for {} on push notification", recipientId, e);
         }
 
         if (event.type() == NotificationEventType.NEW_MAIL && event.newMailCount() > 0) {
@@ -281,7 +281,7 @@ public class ScheduleManager {
             try {
                 userStore.getUser(recipientId).whenComplete((userOpt, err) -> {
                     if (err != null) {
-                        MailBox.logger().error("Failed to verify active user {} for push notification", recipientId, err);
+                        MailBoxPaper.logger().error("Failed to verify active user {} for push notification", recipientId, err);
                         return;
                     }
                     if (!running || userOpt == null || userOpt.isEmpty() || !userOpt.get().isActive()) {
@@ -293,7 +293,7 @@ public class ScheduleManager {
                     }
                 });
             } catch (Exception e) {
-                MailBox.logger().error("Failed to verify active user {} for push notification", recipientId, e);
+                MailBoxPaper.logger().error("Failed to verify active user {} for push notification", recipientId, e);
             }
         }
     }
@@ -302,7 +302,7 @@ public class ScheduleManager {
         try {
             notificationService.notifyNewMail(player, count);
         } catch (Exception e) {
-            MailBox.logger().error("Failed to dispatch push mail notification for {}", recipientId, e);
+            MailBoxPaper.logger().error("Failed to dispatch push mail notification for {}", recipientId, e);
         }
     }
 
@@ -485,7 +485,7 @@ public class ScheduleManager {
         }
         return header.hasAttachments()
                 && !header.hasCurrencyAttachment()
-                && MailBox.config().cod.enabled
+                && MailBoxPaper.config().cod.enabled
                 && EconomyUtils.isAvailable();
     }
 
@@ -501,7 +501,7 @@ public class ScheduleManager {
         }
         return !template.attachmentsInternal().isEmpty()
                 && template.attachmentsInternal().stream().noneMatch(a -> a.getType().equals(AttachmentType.CURRENCY))
-                && MailBox.config().cod.enabled
+                && MailBoxPaper.config().cod.enabled
                 && EconomyUtils.isAvailable();
     }
 
@@ -524,7 +524,7 @@ public class ScheduleManager {
             try {
                 sub.unsubscribe();
             } catch (Exception e) {
-                MailBox.logger().error("Failed to unsubscribe from DataStore '{}' push notifications", dataStore.id(), e);
+                MailBoxPaper.logger().error("Failed to unsubscribe from DataStore '{}' push notifications", dataStore.id(), e);
             }
         }
         ScheduledTask currentTask = task;

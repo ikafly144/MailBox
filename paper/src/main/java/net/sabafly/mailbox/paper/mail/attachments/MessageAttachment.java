@@ -6,7 +6,7 @@ import net.kyori.adventure.nbt.CompoundBinaryTag;
 import net.kyori.adventure.nbt.StringBinaryTag;
 import net.kyori.adventure.text.Component;
 import net.sabafly.mailbox.api.attachment.AttachmentNbt;
-import net.sabafly.mailbox.paper.MailBox;
+import net.sabafly.mailbox.paper.MailBoxPaper;
 import net.sabafly.mailbox.paper.utils.ThreadUtils;
 import net.sabafly.mailbox.api.attachment.Attachment;
 import net.sabafly.mailbox.api.attachment.AttachmentType;
@@ -72,7 +72,7 @@ public class MessageAttachment extends BaseAttachment<MessageAttachment, Message
 
     @Override
     public void apply(Player player) {
-        ThreadUtils.runSync(player, () -> MailBox.uiManager().openNotice(player, getName(), message.value()));
+        ThreadUtils.runSync(player, () -> MailBoxPaper.uiManager().openNotice(player, getName(), message.value()));
     }
 
     @Override

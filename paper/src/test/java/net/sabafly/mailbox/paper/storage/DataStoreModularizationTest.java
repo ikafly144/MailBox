@@ -1,8 +1,8 @@
 package net.sabafly.mailbox.paper.storage;
 
-import net.sabafly.mailbox.paper.MailBox;
-import net.sabafly.mailbox.paper.configuration.Config;
-import net.sabafly.mailbox.paper.configuration.ConfigLoader;
+import net.sabafly.mailbox.paper.MailBoxPaper;
+import net.sabafly.mailbox.common.configuration.Config;
+import net.sabafly.mailbox.common.configuration.ConfigLoader;
 import net.sabafly.mailbox.common.configuration.LegacyConfigMigrator;
 import net.sabafly.mailbox.paper.mail.PlayerMailUser;
 import org.bukkit.OfflinePlayer;
@@ -236,7 +236,7 @@ class DataStoreModularizationTest {
 
     @Test
     void proxyDataStoreSuppressesPeriodicTasksInScheduleManager() {
-        MailBox plugin = mock(MailBox.class);
+        MailBoxPaper plugin = mock(MailBoxPaper.class);
         DataStore proxyStore = mock(DataStore.class);
         NotificationStore notificationStore = mock(NotificationStore.class);
         when(proxyStore.id()).thenReturn("proxy-store");

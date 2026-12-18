@@ -7,11 +7,11 @@ import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextColor;
 import net.kyori.adventure.text.format.TextDecoration;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
-import net.sabafly.mailbox.paper.MailBox;
-import net.sabafly.mailbox.paper.configuration.Config;
-import net.sabafly.mailbox.paper.configuration.Messages;
+import net.sabafly.mailbox.paper.MailBoxPaper;
+import net.sabafly.mailbox.common.configuration.Config;
+import net.sabafly.mailbox.common.configuration.Messages;
 import net.sabafly.mailbox.paper.mail.IAttachment;
-import net.sabafly.mailbox.paper.utils.DateUtils;
+import net.sabafly.mailbox.common.utils.DateUtils;
 import net.sabafly.mailbox.paper.utils.EconomyUtils;
 import net.sabafly.mailbox.paper.mail.attachments.UnknownAttachment;
 import net.sabafly.mailbox.api.attachment.MailAttachment;
@@ -131,7 +131,7 @@ public final class UiComponents {
                                         + mail.unclaimedAttachmentCount() + ")")
                         .replace("{read}", mail.read() ? messages.read : messages.unread)));
         if (mail.isCod()) {
-            String datePattern = MailBox.tryConfig()
+            String datePattern = MailBoxPaper.tryConfig()
                     .map(c -> c.mail.dateFormat)
                     .orElse(Config.MailConfig.DEFAULT_DATE_FORMAT);
             lines.add(miniMessage().deserialize(

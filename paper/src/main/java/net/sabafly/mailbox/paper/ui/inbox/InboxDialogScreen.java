@@ -10,8 +10,8 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.JoinConfiguration;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
-import net.sabafly.mailbox.paper.MailBox;
-import net.sabafly.mailbox.paper.configuration.Messages;
+import net.sabafly.mailbox.paper.MailBoxPaper;
+import net.sabafly.mailbox.common.configuration.Messages;
 import net.sabafly.mailbox.paper.service.MailServiceImpl;
 import net.sabafly.mailbox.api.service.UserService;
 import net.sabafly.mailbox.paper.ui.compose.ComposeDialogScreen;
@@ -42,8 +42,8 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
 import static net.kyori.adventure.text.minimessage.MiniMessage.miniMessage;
-import static net.sabafly.mailbox.paper.MailBox.config;
-import static net.sabafly.mailbox.paper.MailBox.messages;
+import static net.sabafly.mailbox.paper.MailBoxPaper.config;
+import static net.sabafly.mailbox.paper.MailBoxPaper.messages;
 
 @SuppressWarnings("UnstableApiUsage")
 @NullMarked
@@ -299,7 +299,7 @@ public class InboxDialogScreen extends DialogScreen {
                                 viewer,
                                 navigator,
                                 mailService,
-                                MailBox.api().users(),
+                                MailBoxPaper.api().users(),
                                 ""))));
             }
             actions.add(DialogBuilderHelper.button(
@@ -313,7 +313,7 @@ public class InboxDialogScreen extends DialogScreen {
                     miniMessage().deserialize(msg.notifySettingsButton),
                     BUTTON_WIDTH,
                     (_, _) -> navigator.push(new NotificationSettingsDialogScreen(
-                            viewer, navigator, MailBox.notificationService()))));
+                            viewer, navigator, MailBoxPaper.notificationService()))));
         } else if (canManageOthers()) {
             actions.add(DialogBuilderHelper.button(
                     miniMessage().deserialize(msg.adminSendSystemButton),
@@ -322,7 +322,7 @@ public class InboxDialogScreen extends DialogScreen {
                             viewer,
                             navigator,
                             mailService,
-                            MailBox.api().users(),
+                            MailBoxPaper.api().users(),
                             currentState.owner().key().asMinimalString()))));
             actions.add(DialogBuilderHelper.button(
                     miniMessage().deserialize(msg.inboxBulkSelectButton),

@@ -1,9 +1,9 @@
 package net.sabafly.mailbox.paper.module.builtin.placeholderapi;
 
-import net.sabafly.mailbox.paper.configuration.Config;
-import net.sabafly.mailbox.paper.configuration.Messages;
+import net.sabafly.mailbox.common.configuration.Config;
+import net.sabafly.mailbox.common.configuration.Messages;
 import net.sabafly.mailbox.api.storage.PlayerMailStats;
-import net.sabafly.mailbox.paper.service.PlayerMailStatsCache;
+import net.sabafly.mailbox.common.service.PlayerMailStatsCache;
 import org.bukkit.OfflinePlayer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;

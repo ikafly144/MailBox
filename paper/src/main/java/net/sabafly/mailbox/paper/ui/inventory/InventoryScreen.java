@@ -1,7 +1,7 @@
 package net.sabafly.mailbox.paper.ui.inventory;
 
 import net.kyori.adventure.text.Component;
-import net.sabafly.mailbox.paper.MailBox;
+import net.sabafly.mailbox.paper.MailBoxPaper;
 import net.sabafly.mailbox.paper.ui.core.Screen;
 import net.sabafly.mailbox.paper.ui.core.ScreenNavigator;
 import net.sabafly.mailbox.paper.utils.ThreadUtils;
@@ -66,7 +66,7 @@ public abstract class InventoryScreen implements Screen {
     public void open() {
         buildInventory().whenComplete((inventory, error) -> {
             if (error != null) {
-                MailBox.logger().error("Failed to open inventory screen {}", getClass().getSimpleName(), error);
+                MailBoxPaper.logger().error("Failed to open inventory screen {}", getClass().getSimpleName(), error);
                 return;
             }
             ThreadUtils.runSync(viewer, () -> {
