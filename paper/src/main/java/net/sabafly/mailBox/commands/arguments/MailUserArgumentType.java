@@ -14,7 +14,6 @@ import net.kyori.adventure.key.Key;
 import net.kyori.adventure.util.TriState;
 import net.sabafly.mailBox.MailBox;
 import net.sabafly.mailBox.mail.PlayerMailUser;
-import net.sabafly.mailbox.api.model.MailUser;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.bukkit.permissions.Permissible;
@@ -34,7 +33,7 @@ import java.util.function.Predicate;
 import static net.sabafly.mailBox.MailBox.dataStore;
 import static net.sabafly.mailBox.storage.StorageFutures.await;
 
-public class MailUserArgumentType implements CustomArgumentType<MailUser, Key> {
+public class MailUserArgumentType implements CustomArgumentType<MailUserRef, Key> {
 
     static final int SUGGESTION_LIMIT = 100;
 
@@ -42,43 +41,43 @@ public class MailUserArgumentType implements CustomArgumentType<MailUser, Key> {
             input -> () -> "No such user: " + input);
 
     public static MailUserArgumentType create() {
-        return new MailUserArgumentType(false);
+        return new MailUserArgumentType(false, null);
     }
 
     public static MailUserArgumentType withPermission() {
-        return new MailUserArgumentType(true);
+        return new MailUserArgumentType(true, null);
+    }
+
+    static MailUserArgumentType withNativeType(boolean perm, @NonNull ArgumentType<Key> nativeType) {
+        return new MailUserArgumentType(perm, nativeType);
     }
 
     private final boolean perm;
+    private final ArgumentType<Key> nativeTypeOverride;
 
-    private MailUserArgumentType(boolean perm) {
+    private MailUserArgumentType(boolean perm, ArgumentType<Key> nativeTypeOverride) {
         this.perm = perm;
+        this.nativeTypeOverride = nativeTypeOverride;
     }
 
     @Override
-    public @NonNull MailUser parse(@NonNull StringReader reader) throws CommandSyntaxException {
+    public @NonNull MailUserRef parse(@NonNull StringReader reader) throws CommandSyntaxException {
         @SuppressWarnings("PatternValidation")
-        var key = ArgumentTypes.key().parse(reader);
-        var user = await(dataStore().users().getUserByAddress(key)).orElse(null);
-        if (user == null || !user.isActive()) {
-            throw NO_SUCH_USER_EXCEPTION.create(key);
-        }
-        return user;
+        var key = getNativeType().parse(reader);
+        return new MailUserRef(key);
     }
 
     @Override
-    public <S> @NonNull MailUser parse(@NonNull StringReader reader, @NonNull S source) throws CommandSyntaxException {
-        var c = reader.getCursor();
+    public <S> @NonNull MailUserRef parse(@NonNull StringReader reader, @NonNull S source) throws CommandSyntaxException {
         @SuppressWarnings("PatternValidation")
-        var key = ArgumentTypes.key().parse(reader, source);
-        reader.setCursor(c);
+        var key = getNativeType().parse(reader, source);
         if (source instanceof CommandSourceStack stack) {
             var sender = stack.getSender();
             if (perm && !checkPermission(sender, key)) {
                 throw NO_SUCH_USER_EXCEPTION.create(key);
             }
         }
-        return CustomArgumentType.super.parse(reader, source);
+        return new MailUserRef(key);
     }
 
     @Override
@@ -184,6 +183,6 @@ public class MailUserArgumentType implements CustomArgumentType<MailUser, Key> {
 
     @Override
     public @NonNull ArgumentType<Key> getNativeType() {
-        return ArgumentTypes.key();
+        return nativeTypeOverride != null ? nativeTypeOverride : ArgumentTypes.key();
     }
 }
