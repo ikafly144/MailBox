@@ -29,6 +29,7 @@ val releaseChangelog = providers.environmentVariable("RELEASE_CHANGELOG")
 dependencies {
     implementation(projects.mailboxApi)
     implementation(projects.mailboxApiPaper)
+    implementation(projects.mailboxCommon)
     paperLibrary(libs.h2)
     paperLibrary(libs.mysql)
     implementation(libs.configurate.yaml)
@@ -64,12 +65,12 @@ dependencies {
 
 paper {
     name = pluginArtifactName
-    main = "net.sabafly.mailBox.MailBox"
+    main = "net.sabafly.mailbox.paper.MailBox"
     apiVersion = "1.21.6"
     authors = listOf("ikafly144")
     website = "https://github.com/ikafly144/MailBox"
-    bootstrapper = "net.sabafly.mailBox.Bootstrapper"
-    loader = "net.sabafly.mailBox.Loader"
+    bootstrapper = "net.sabafly.mailbox.paper.Bootstrapper"
+    loader = "net.sabafly.mailbox.paper.Loader"
     generateLibrariesJson = true
     foliaSupported = true
 
@@ -154,6 +155,7 @@ val shadowJarTask = tasks.named<ShadowJar>("shadowJar") {
     minimize {
         exclude(project(":mailbox-api"))
         exclude(project(":mailbox-api-paper"))
+        exclude(project(":mailbox-common"))
     }
     relocate("org.spongepowered.configurate", "net.sabafly.libs.org.spongepowered.configurate")
     relocate("io.leangen.geantyref", "net.sabafly.libs.io.leangen.geantyref")
