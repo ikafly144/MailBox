@@ -1,12 +1,13 @@
 package net.sabafly.mailbox.paper.database;
 
+import net.sabafly.mailbox.paper.storage.PaperAttachmentCodec;
 import net.kyori.adventure.key.Key;
 import net.kyori.adventure.util.TriState;
 import net.sabafly.mailbox.common.configuration.Config;
 import net.sabafly.mailbox.common.configuration.ConfigLoader;
 import net.sabafly.mailbox.common.storage.h2.H2DataStore;
 import net.sabafly.mailbox.common.storage.h2.H2DataStoreConfig;
-import net.sabafly.mailbox.paper.storage.StorageMapper;
+import net.sabafly.mailbox.common.storage.StorageMapper;
 import net.sabafly.mailbox.api.storage.AutoSendTemplateHeader;
 import net.sabafly.mailbox.api.storage.LoginNotificationSummary;
 import net.sabafly.mailbox.api.storage.PlayerMailStats;
@@ -14,9 +15,10 @@ import net.sabafly.mailbox.api.storage.StoredAttachment;
 import net.sabafly.mailbox.api.storage.StoredMail;
 import net.sabafly.mailbox.api.storage.StoredMailTemplate;
 import net.sabafly.mailbox.api.storage.UserTemplateKey;
+import net.sabafly.mailbox.common.mail.CommonAttachment;
 import net.sabafly.mailbox.paper.mail.IAttachment;
-import net.sabafly.mailbox.paper.mail.MailImpl;
-import net.sabafly.mailbox.paper.mail.MailTemplateImpl;
+import net.sabafly.mailbox.common.mail.MailImpl;
+import net.sabafly.mailbox.common.mail.MailTemplateImpl;
 import net.sabafly.mailbox.paper.mail.PlayerMailUser;
 import net.sabafly.mailbox.paper.mail.PluginMailUser;
 import net.sabafly.mailbox.common.model.SystemMailUser;
@@ -95,7 +97,7 @@ class DatabaseOptimizationTest {
 
         String jdbcUrl = "jdbc:h2:mem:db_opt_test_" + UUID.randomUUID() + ";mode=MySQL;DB_CLOSE_DELAY=-1";
         // Restrict pool size to 1 to prove zero nested getConnection() calls anywhere
-        mapper = new StorageMapper(stubCodec);
+        mapper = PaperAttachmentCodec.mapper(stubCodec);
         database = new H2DataStore(jdbcUrl, Runnable::run, 1);
         database.initialize().join();
 
@@ -172,7 +174,7 @@ class DatabaseOptimizationTest {
 
         MailTemplateImpl reloadedTemplate = mapper.fromStoredTemplate(database.getMailTemplate(template.id()).orElseThrow());
         assertEquals(List.of(tplAttKeep.getId(), tplAttAdd.getId()),
-                reloadedTemplate.attachmentsInternal().stream().map(IAttachment::getId).toList());
+                reloadedTemplate.attachmentsInternal().stream().map(CommonAttachment::getId).toList());
         assertEquals("TPL-2", reloadedTemplate.metadata().getString(metaKey).orElseThrow());
         assertEquals(1, database.getAllMailTemplates().size());
         assertEquals(List.of("DailyGift"), database.getAllTemplateSubjects());
@@ -610,7 +612,7 @@ class DatabaseOptimizationTest {
                 return largeBlob;
             }
         };
-        StorageMapper countingMapper = new StorageMapper(countingCodec);
+        StorageMapper countingMapper = PaperAttachmentCodec.mapper(countingCodec);
 
         int playerCount = 20;
         int templateCount = 5;

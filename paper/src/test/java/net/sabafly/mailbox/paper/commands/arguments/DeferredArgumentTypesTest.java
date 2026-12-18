@@ -1,15 +1,16 @@
 package net.sabafly.mailbox.paper.commands.arguments;
 
+import net.sabafly.mailbox.paper.storage.PaperAttachmentCodec;
 import com.mojang.brigadier.StringReader;
 import com.mojang.brigadier.arguments.ArgumentType;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
 import net.kyori.adventure.key.Key;
 import net.kyori.adventure.util.TriState;
-import net.sabafly.mailbox.paper.mail.MailTemplateImpl;
+import net.sabafly.mailbox.common.mail.MailTemplateImpl;
 import net.sabafly.mailbox.paper.mail.PlayerMailUser;
 import net.sabafly.mailbox.common.model.SystemMailUser;
-import net.sabafly.mailbox.paper.storage.StorageMapper;
+import net.sabafly.mailbox.common.storage.StorageMapper;
 import net.sabafly.mailbox.api.exception.MailException;
 import net.sabafly.mailbox.api.model.MailMetadata;
 import net.sabafly.mailbox.api.model.MailUser;
@@ -153,7 +154,7 @@ class DeferredArgumentTypesTest {
                 .thenReturn(CompletableFuture.completedFuture(Optional.of(stored)));
 
         MailTemplateImpl byUuid = MailTemplateRef.of(templateId.toString())
-                .resolveRequired(store, StorageMapper.DEFAULT).join();
+                .resolveRequired(store, PaperAttachmentCodec.DEFAULT_MAPPER).join();
         assertEquals(templateId, byUuid.id());
         verify(templateStore, never()).getTemplateBySubject(templateId.toString(), true);
 
@@ -165,14 +166,14 @@ class DeferredArgumentTypesTest {
                 .thenReturn(CompletableFuture.completedFuture(Optional.of(stored)));
 
         MailTemplateImpl fallback = MailTemplateRef.of(otherUuid.toString())
-                .resolveRequired(store, StorageMapper.DEFAULT).join();
+                .resolveRequired(store, PaperAttachmentCodec.DEFAULT_MAPPER).join();
         assertEquals(templateId, fallback.id());
 
         // Missing template fails with TEMPLATE_NOT_FOUND
         when(templateStore.getTemplateBySubject("missing", true))
                 .thenReturn(CompletableFuture.completedFuture(Optional.empty()));
         CompletionException notFoundEx = assertThrows(CompletionException.class,
-                () -> MailTemplateRef.of("missing").resolveRequired(store, StorageMapper.DEFAULT).join());
+                () -> MailTemplateRef.of("missing").resolveRequired(store, PaperAttachmentCodec.DEFAULT_MAPPER).join());
         MailException notFoundMailEx = assertInstanceOf(MailException.class, notFoundEx.getCause());
         assertEquals(MailException.ErrorCode.TEMPLATE_NOT_FOUND, notFoundMailEx.errorCode());
 
@@ -181,7 +182,7 @@ class DeferredArgumentTypesTest {
         when(noTemplateStore.id()).thenReturn("proxy");
         when(noTemplateStore.templates()).thenReturn(Optional.empty());
         CompletionException unsupportedEx = assertThrows(CompletionException.class,
-                () -> MailTemplateRef.of("Welcome").resolveRequired(noTemplateStore, StorageMapper.DEFAULT).join());
+                () -> MailTemplateRef.of("Welcome").resolveRequired(noTemplateStore, PaperAttachmentCodec.DEFAULT_MAPPER).join());
         MailException unsupportedMailEx = assertInstanceOf(MailException.class, unsupportedEx.getCause());
         assertEquals(MailException.ErrorCode.UNSUPPORTED_OPERATION, unsupportedMailEx.errorCode());
     }

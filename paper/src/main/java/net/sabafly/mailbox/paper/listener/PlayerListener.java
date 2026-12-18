@@ -1,7 +1,7 @@
 package net.sabafly.mailbox.paper.listener;
 
 import net.sabafly.mailbox.paper.MailBoxPaper;
-import net.sabafly.mailbox.paper.schedule.ScheduleManager;
+import net.sabafly.mailbox.common.schedule.ScheduleManager;
 import net.sabafly.mailbox.common.service.PlayerMailStatsCache;
 import net.sabafly.mailbox.paper.service.TemplateServiceImpl;
 import net.sabafly.mailbox.common.service.UserServiceImpl;
@@ -68,7 +68,7 @@ public class PlayerListener implements Listener {
             LOGGER.warn("Failed to deliver active announcements on login for {} ({})",
                     player.getName(), player.getUniqueId(), e);
         }
-        scheduleManager.checkNotify(player, user, true);
+        scheduleManager.checkNotify(player.getUniqueId(), user, true);
     }
 
     private PlayerUser resolveOrAutoRegister(Player player) {

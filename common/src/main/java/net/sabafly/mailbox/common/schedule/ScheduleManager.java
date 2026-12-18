@@ -1,21 +1,10 @@
-package net.sabafly.mailbox.paper.schedule;
+package net.sabafly.mailbox.common.schedule;
 
-import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
 import net.kyori.adventure.util.TriState;
-import net.sabafly.mailbox.paper.MailBoxPaper;
-import net.sabafly.mailbox.paper.mail.MailImpl;
-import net.sabafly.mailbox.paper.mail.MailTemplateImpl;
-import net.sabafly.mailbox.api.model.PlayerUser;
-import net.sabafly.mailbox.common.notification.NotificationService;
-import net.sabafly.mailbox.paper.service.MailServiceImpl;
-import net.sabafly.mailbox.common.service.UserLifecycleGuard;
-import net.sabafly.mailbox.api.exception.MailException;
-import net.sabafly.mailbox.paper.storage.StorageMapper;
-import net.sabafly.mailbox.paper.utils.EconomyUtils;
-import net.sabafly.mailbox.paper.utils.ThreadUtils;
 import net.sabafly.mailbox.api.attachment.AttachmentType;
-import net.sabafly.mailbox.common.model.SystemMailUser;
+import net.sabafly.mailbox.api.exception.MailException;
 import net.sabafly.mailbox.api.model.MailUser;
+import net.sabafly.mailbox.api.model.PlayerUser;
 import net.sabafly.mailbox.api.model.SystemUser;
 import net.sabafly.mailbox.api.storage.AutoSendTemplateHeader;
 import net.sabafly.mailbox.api.storage.DataStore;
@@ -28,8 +17,15 @@ import net.sabafly.mailbox.api.storage.StoredMailTemplate;
 import net.sabafly.mailbox.api.storage.TemplateStore;
 import net.sabafly.mailbox.api.storage.UserStore;
 import net.sabafly.mailbox.api.storage.UserTemplateKey;
-import org.bukkit.Bukkit;
-import org.bukkit.entity.Player;
+import net.sabafly.mailbox.common.MailBox;
+import net.sabafly.mailbox.common.configuration.Config;
+import net.sabafly.mailbox.common.mail.MailImpl;
+import net.sabafly.mailbox.common.mail.MailTemplateImpl;
+import net.sabafly.mailbox.common.model.SystemMailUser;
+import net.sabafly.mailbox.common.module.extension.ModuleExtensions;
+import net.sabafly.mailbox.common.notification.NotificationService;
+import net.sabafly.mailbox.common.service.UserLifecycleGuard;
+import net.sabafly.mailbox.common.storage.StorageMapper;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 
@@ -48,34 +44,30 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.function.BiConsumer;
+import java.util.function.BiFunction;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
-import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 @NullMarked
 public class ScheduleManager {
 
-    @FunctionalInterface
-    interface AsyncTaskScheduler {
-        ScheduledTask scheduleAtFixedRate(Runnable task, long initialDelay, long period, TimeUnit unit);
-    }
-
-    private final MailBoxPaper plugin;
     private final DataStore dataStore;
     private final StorageMapper mapper;
-    private final MailServiceImpl mailService;
+    private final Runnable expiredCodProcessor;
     private final NotificationService notificationService;
     private final Consumer<UUID> statsInvalidator;
-    private final AsyncTaskScheduler asyncTaskScheduler;
-    private final Function<UUID, @Nullable Player> onlinePlayerLookup;
-    private final Supplier<Collection<? extends Player>> onlinePlayersSupplier;
-    private final BiConsumer<Player, Runnable> syncPlayerExecutor;
-    private final Consumer<Runnable> asyncNowExecutor;
+    private final PlatformScheduler scheduler;
+    private final Predicate<UUID> onlinePlayerCheck;
+    private final Supplier<Collection<UUID>> onlinePlayersSupplier;
+    private final BiFunction<UUID, String, TriState> permissionChecker;
+    private final Supplier<Config> configSupplier;
+    private final BooleanSupplier economyAvailableSupplier;
     private final Supplier<LocalDateTime> clock;
     private volatile UserLifecycleGuard lifecycleGuard = new UserLifecycleGuard();
-    private volatile @Nullable ScheduledTask task;
-    private volatile @Nullable ScheduledTask codExpireTask;
+    private volatile @Nullable ScheduledHandle task;
+    private volatile @Nullable ScheduledHandle codExpireTask;
     private volatile @Nullable NotificationSubscription pushSubscription;
     private volatile boolean running;
     private final AtomicBoolean processingSchedule = new AtomicBoolean(false);
@@ -88,81 +80,54 @@ public class ScheduleManager {
     }
 
     public ScheduleManager(
-            MailBoxPaper plugin,
-            DataStore dataStore,
-            MailServiceImpl mailService,
-            NotificationService notificationService,
-            Consumer<UUID> statsInvalidator) {
-        this(plugin, dataStore, StorageMapper.DEFAULT, mailService, notificationService, statsInvalidator);
-    }
-
-    public ScheduleManager(
-            MailBoxPaper plugin,
             DataStore dataStore,
             StorageMapper mapper,
-            MailServiceImpl mailService,
-            NotificationService notificationService,
-            Consumer<UUID> statsInvalidator) {
-        this(
-                plugin,
-                dataStore,
-                mapper,
-                mailService,
-                notificationService,
-                statsInvalidator,
-                (runnable, initialDelay, period, unit) -> Bukkit.getAsyncScheduler()
-                        .runAtFixedRate(plugin, _ -> runnable.run(), initialDelay, period, unit),
-                Bukkit::getPlayer);
-    }
-
-    ScheduleManager(
-            MailBoxPaper plugin,
-            DataStore dataStore,
-            StorageMapper mapper,
-            MailServiceImpl mailService,
+            Runnable expiredCodProcessor,
             NotificationService notificationService,
             Consumer<UUID> statsInvalidator,
-            AsyncTaskScheduler asyncTaskScheduler,
-            Function<UUID, @Nullable Player> onlinePlayerLookup) {
+            PlatformScheduler scheduler,
+            Predicate<UUID> onlinePlayerCheck,
+            Supplier<Collection<UUID>> onlinePlayersSupplier,
+            BiFunction<UUID, String, TriState> permissionChecker) {
         this(
-                plugin,
                 dataStore,
                 mapper,
-                mailService,
+                expiredCodProcessor,
                 notificationService,
                 statsInvalidator,
-                asyncTaskScheduler,
-                onlinePlayerLookup,
-                Bukkit::getOnlinePlayers,
-                ThreadUtils::runSync,
-                runnable -> Bukkit.getAsyncScheduler().runNow(plugin, _ -> runnable.run()),
+                scheduler,
+                onlinePlayerCheck,
+                onlinePlayersSupplier,
+                permissionChecker,
+                MailBox::config,
+                () -> MailBox.tryExtensions().map(ModuleExtensions::hasAvailableEconomy).orElse(false),
                 LocalDateTime::now);
     }
 
-    ScheduleManager(
-            MailBoxPaper plugin,
+    public ScheduleManager(
             DataStore dataStore,
             StorageMapper mapper,
-            MailServiceImpl mailService,
+            Runnable expiredCodProcessor,
             NotificationService notificationService,
             Consumer<UUID> statsInvalidator,
-            AsyncTaskScheduler asyncTaskScheduler,
-            Function<UUID, @Nullable Player> onlinePlayerLookup,
-            Supplier<Collection<? extends Player>> onlinePlayersSupplier,
-            BiConsumer<Player, Runnable> syncPlayerExecutor,
-            Consumer<Runnable> asyncNowExecutor,
+            PlatformScheduler scheduler,
+            Predicate<UUID> onlinePlayerCheck,
+            Supplier<Collection<UUID>> onlinePlayersSupplier,
+            BiFunction<UUID, String, TriState> permissionChecker,
+            Supplier<Config> configSupplier,
+            BooleanSupplier economyAvailableSupplier,
             Supplier<LocalDateTime> clock) {
-        this.plugin = Objects.requireNonNull(plugin, "plugin");
         this.dataStore = Objects.requireNonNull(dataStore, "dataStore");
         this.mapper = Objects.requireNonNull(mapper, "mapper");
-        this.mailService = Objects.requireNonNull(mailService, "mailService");
+        this.expiredCodProcessor = Objects.requireNonNull(expiredCodProcessor, "expiredCodProcessor");
         this.notificationService = Objects.requireNonNull(notificationService, "notificationService");
         this.statsInvalidator = Objects.requireNonNull(statsInvalidator, "statsInvalidator");
-        this.asyncTaskScheduler = Objects.requireNonNull(asyncTaskScheduler, "asyncTaskScheduler");
-        this.onlinePlayerLookup = Objects.requireNonNull(onlinePlayerLookup, "onlinePlayerLookup");
+        this.scheduler = Objects.requireNonNull(scheduler, "scheduler");
+        this.onlinePlayerCheck = Objects.requireNonNull(onlinePlayerCheck, "onlinePlayerCheck");
         this.onlinePlayersSupplier = Objects.requireNonNull(onlinePlayersSupplier, "onlinePlayersSupplier");
-        this.syncPlayerExecutor = Objects.requireNonNull(syncPlayerExecutor, "syncPlayerExecutor");
-        this.asyncNowExecutor = Objects.requireNonNull(asyncNowExecutor, "asyncNowExecutor");
+        this.permissionChecker = Objects.requireNonNull(permissionChecker, "permissionChecker");
+        this.configSupplier = Objects.requireNonNull(configSupplier, "configSupplier");
+        this.economyAvailableSupplier = Objects.requireNonNull(economyAvailableSupplier, "economyAvailableSupplier");
         this.clock = Objects.requireNonNull(clock, "clock");
     }
 
@@ -204,12 +169,12 @@ public class ScheduleManager {
                     if (subscription != null) {
                         subscription.unsubscribe();
                     }
-                    MailBoxPaper.logger().warn(
+                    MailBox.logger().warn(
                             "DataStore '{}' declares supportsPushNotifications=true but returned an inactive subscription.",
                             dataStore.id());
                 }
             } catch (Exception e) {
-                MailBoxPaper.logger().error(
+                MailBox.logger().error(
                         "Failed to subscribe to push notifications from DataStore '{}'",
                         dataStore.id(), e);
             }
@@ -219,14 +184,14 @@ public class ScheduleManager {
         boolean runAutoSend = runLocalScheduling && dataStore.templates().isPresent();
 
         if (pollNotifications || runAutoSend) {
-            task = asyncTaskScheduler.scheduleAtFixedRate(() -> {
+            task = scheduler.scheduleAtFixedRate(() -> {
                 if (!processingSchedule.compareAndSet(false, true)) {
                     return;
                 }
                 try {
                     runPeriodicTick(pollNotifications, runAutoSend);
                 } catch (Exception e) {
-                    MailBoxPaper.logger().error("Failed to run periodic mail schedule", e);
+                    MailBox.logger().error("Failed to run periodic mail schedule", e);
                 } finally {
                     processingSchedule.set(false);
                 }
@@ -234,20 +199,20 @@ public class ScheduleManager {
         }
 
         if (runLocalScheduling) {
-            codExpireTask = asyncTaskScheduler.scheduleAtFixedRate(() -> {
+            codExpireTask = scheduler.scheduleAtFixedRate(() -> {
                 if (!processingExpiredCod.compareAndSet(false, true)) {
                     return;
                 }
                 try {
-                    mailService.processExpiredCodMails();
+                    expiredCodProcessor.run();
                 } catch (Exception e) {
-                    MailBoxPaper.logger().error("Failed to process expired COD mails", e);
+                    MailBox.logger().error("Failed to process expired COD mails", e);
                 } finally {
                     processingExpiredCod.set(false);
                 }
             }, 5, 10, TimeUnit.SECONDS);
         } else {
-            MailBoxPaper.logger().info(
+            MailBox.logger().info(
                     "DataStore '{}' delegates scheduling (runsLocalScheduling=false); suppressing local auto-send and COD expiration tasks.",
                     dataStore.id());
         }
@@ -265,59 +230,49 @@ public class ScheduleManager {
         try {
             statsInvalidator.accept(recipientId);
         } catch (Exception e) {
-            MailBoxPaper.logger().error("Failed to invalidate mail stats for {} on push notification", recipientId, e);
+            MailBox.logger().error("Failed to invalidate mail stats for {} on push notification", recipientId, e);
         }
 
         if (event.type() == NotificationEventType.NEW_MAIL && event.newMailCount() > 0) {
-            Player player = onlinePlayerLookup.apply(recipientId);
-            if (player == null) {
+            if (!onlinePlayerCheck.test(recipientId)) {
                 return;
             }
             UserStore userStore = dataStore.users();
             if (userStore == null) {
-                dispatchPushNotification(recipientId, player, event.newMailCount());
+                dispatchPushNotification(recipientId, event.newMailCount());
                 return;
             }
             try {
                 userStore.getUser(recipientId).whenComplete((userOpt, err) -> {
                     if (err != null) {
-                        MailBoxPaper.logger().error("Failed to verify active user {} for push notification", recipientId, err);
+                        MailBox.logger().error("Failed to verify active user {} for push notification", recipientId, err);
                         return;
                     }
                     if (!running || userOpt == null || userOpt.isEmpty() || !userOpt.get().isActive()) {
                         return;
                     }
-                    Player currentPlayer = onlinePlayerLookup.apply(recipientId);
-                    if (currentPlayer != null) {
-                        dispatchPushNotification(recipientId, currentPlayer, event.newMailCount());
+                    if (onlinePlayerCheck.test(recipientId)) {
+                        dispatchPushNotification(recipientId, event.newMailCount());
                     }
                 });
             } catch (Exception e) {
-                MailBoxPaper.logger().error("Failed to verify active user {} for push notification", recipientId, e);
+                MailBox.logger().error("Failed to verify active user {} for push notification", recipientId, e);
             }
         }
     }
 
-    private void dispatchPushNotification(UUID recipientId, Player player, int count) {
+    private void dispatchPushNotification(UUID recipientId, int count) {
         try {
             notificationService.notifyNewMail(recipientId, count);
         } catch (Exception e) {
-            MailBoxPaper.logger().error("Failed to dispatch push mail notification for {}", recipientId, e);
+            MailBox.logger().error("Failed to dispatch push mail notification for {}", recipientId, e);
         }
     }
 
     void runPeriodicTick(boolean pollNotifications, boolean runAutoSend) {
-        List<Player> onlinePlayers = List.copyOf(onlinePlayersSupplier.get());
-        if (onlinePlayers.isEmpty()) {
+        List<UUID> onlineIds = List.copyOf(onlinePlayersSupplier.get());
+        if (onlineIds.isEmpty()) {
             return;
-        }
-
-        Map<UUID, Player> playersById = new HashMap<>(onlinePlayers.size());
-        List<UUID> onlineIds = new ArrayList<>(onlinePlayers.size());
-        for (Player player : onlinePlayers) {
-            UUID uuid = player.getUniqueId();
-            playersById.put(uuid, player);
-            onlineIds.add(uuid);
         }
 
         Set<UUID> activeOnlineIdSet = dataStore.users().getActivePlayerUserIds(onlineIds).join();
@@ -343,10 +298,7 @@ public class ScheduleManager {
                 if (count <= 0) {
                     continue;
                 }
-                Player player = playersById.get(entry.getKey());
-                if (player != null) {
-                    notificationService.notifyNewMail(player.getUniqueId(), count);
-                }
+                notificationService.notifyNewMail(entry.getKey(), count);
             }
         }
 
@@ -365,7 +317,7 @@ public class ScheduleManager {
                 .getActiveAutoSendTemplateHeaders(now)
                 .join()
                 .stream()
-                .filter(ScheduleManager::isValidAutoSendTemplateHeader)
+                .filter(this::isValidAutoSendTemplateHeader)
                 .toList();
         if (headers.isEmpty()) {
             return;
@@ -417,10 +369,6 @@ public class ScheduleManager {
 
         for (Map.Entry<UUID, List<DueHeader>> entry : dueByPlayer.entrySet()) {
             UUID playerId = entry.getKey();
-            Player player = playersById.get(playerId);
-            if (player == null) {
-                continue;
-            }
             if (!(hydratedUsers.get(playerId) instanceof PlayerUser playerMailUser)
                     || !playerMailUser.isActive()) {
                 continue;
@@ -436,18 +384,18 @@ public class ScheduleManager {
                 continue;
             }
 
-            syncPlayerExecutor.accept(player, () -> {
+            scheduler.runForPlayerSync(playerId, () -> {
                 List<DueTemplate> permitted = new ArrayList<>();
                 for (DueTemplate due : dueTemplates) {
                     String permission = due.template().permission();
-                    if (permission == null || player.permissionValue(permission) == TriState.TRUE) {
+                    if (permission == null || permissionChecker.apply(playerId, permission) == TriState.TRUE) {
                         permitted.add(due);
                     }
                 }
                 if (permitted.isEmpty()) {
                     return;
                 }
-                asyncNowExecutor.accept(() -> {
+                scheduler.runAsyncNow(() -> {
                     UserLifecycleGuard guard = this.lifecycleGuard;
                     UUID receiverId = playerMailUser.id();
                     for (DueTemplate due : permitted) {
@@ -476,7 +424,7 @@ public class ScheduleManager {
         }
     }
 
-    private static boolean isValidAutoSendTemplateHeader(AutoSendTemplateHeader header) {
+    private boolean isValidAutoSendTemplateHeader(AutoSendTemplateHeader header) {
         if (!SystemMailUser.SYSTEM_UUID.equals(header.senderId()) && !header.senderActive()) {
             return false;
         }
@@ -485,11 +433,11 @@ public class ScheduleManager {
         }
         return header.hasAttachments()
                 && !header.hasCurrencyAttachment()
-                && MailBoxPaper.config().cod.enabled
-                && EconomyUtils.isAvailable();
+                && configSupplier.get().cod.enabled
+                && economyAvailableSupplier.getAsBoolean();
     }
 
-    private static boolean isValidAutoSendTemplate(MailTemplateImpl template) {
+    private boolean isValidAutoSendTemplate(MailTemplateImpl template) {
         MailUser sender = template.sender();
         if (!(sender instanceof SystemUser)
                 && !SystemMailUser.SYSTEM_UUID.equals(sender.id())
@@ -501,11 +449,11 @@ public class ScheduleManager {
         }
         return !template.attachmentsInternal().isEmpty()
                 && template.attachmentsInternal().stream().noneMatch(a -> a.getType().equals(AttachmentType.CURRENCY))
-                && MailBoxPaper.config().cod.enabled
-                && EconomyUtils.isAvailable();
+                && configSupplier.get().cod.enabled
+                && economyAvailableSupplier.getAsBoolean();
     }
 
-    public void checkNotify(Player player, PlayerUser user, boolean login) {
+    public void checkNotify(UUID playerId, PlayerUser user, boolean login) {
         LoginNotificationSummary summary = login
                 ? dataStore.mails().getLoginNotificationSummary(user).join()
                 : LoginNotificationSummary.EMPTY;
@@ -513,7 +461,7 @@ public class ScheduleManager {
                         dataStore.notifications().consumeUnreadNotificationCounts(List.of(user.id())).join()
                                 .get(user.id()))
                 .orElse(0);
-        notificationService.notifyLogin(player.getUniqueId(), summary, unreadNotifications);
+        notificationService.notifyLogin(playerId, summary, unreadNotifications);
     }
 
     public synchronized void stop() {
@@ -524,15 +472,15 @@ public class ScheduleManager {
             try {
                 sub.unsubscribe();
             } catch (Exception e) {
-                MailBoxPaper.logger().error("Failed to unsubscribe from DataStore '{}' push notifications", dataStore.id(), e);
+                MailBox.logger().error("Failed to unsubscribe from DataStore '{}' push notifications", dataStore.id(), e);
             }
         }
-        ScheduledTask currentTask = task;
+        ScheduledHandle currentTask = task;
         if (currentTask != null) {
             task = null;
             currentTask.cancel();
         }
-        ScheduledTask currentCodTask = codExpireTask;
+        ScheduledHandle currentCodTask = codExpireTask;
         if (currentCodTask != null) {
             codExpireTask = null;
             currentCodTask.cancel();

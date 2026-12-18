@@ -1,40 +1,38 @@
-package net.sabafly.mailbox.paper.schedule;
+package net.sabafly.mailbox.common.schedule;
 
-import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
 import net.kyori.adventure.key.Key;
+import net.kyori.adventure.text.Component;
 import net.kyori.adventure.util.TriState;
-import net.sabafly.mailbox.paper.MailBoxPaper;
-import net.sabafly.mailbox.common.configuration.Config;
-import net.sabafly.mailbox.paper.database.ItemCodec;
-import net.sabafly.mailbox.paper.mail.IAttachment;
-import net.sabafly.mailbox.paper.mail.MailTemplateImpl;
-import net.sabafly.mailbox.paper.mail.PlayerMailUser;
-import net.sabafly.mailbox.paper.mail.PluginMailUser;
-import net.sabafly.mailbox.common.model.SystemMailUser;
-import net.sabafly.mailbox.paper.mail.attachments.CommandAttachment;
-import net.sabafly.mailbox.common.notification.NotificationService;
-import net.sabafly.mailbox.paper.service.MailServiceImpl;
-import net.sabafly.mailbox.paper.storage.StorageMapper;
-import net.sabafly.mailbox.paper.utils.EconomyUtils;
+import net.sabafly.mailbox.api.attachment.Attachment;
+import net.sabafly.mailbox.api.attachment.AttachmentType;
+import net.sabafly.mailbox.api.attachment.CommandContent;
+import net.sabafly.mailbox.api.attachment.MailItem;
 import net.sabafly.mailbox.api.model.MailUser;
 import net.sabafly.mailbox.api.model.PlayerUser;
 import net.sabafly.mailbox.api.model.UserStatus;
 import net.sabafly.mailbox.api.storage.AutoSendTemplateHeader;
 import net.sabafly.mailbox.api.storage.DataStore;
-import net.sabafly.mailbox.api.storage.UserStore;
 import net.sabafly.mailbox.api.storage.DataStoreCapabilities;
 import net.sabafly.mailbox.api.storage.NotificationEvent;
 import net.sabafly.mailbox.api.storage.NotificationStore;
 import net.sabafly.mailbox.api.storage.NotificationSubscription;
+import net.sabafly.mailbox.api.storage.StoredAttachment;
 import net.sabafly.mailbox.api.storage.StoredMail;
 import net.sabafly.mailbox.api.storage.StoredMailTemplate;
 import net.sabafly.mailbox.api.storage.TemplateStore;
+import net.sabafly.mailbox.api.storage.UserStore;
 import net.sabafly.mailbox.api.storage.UserTemplateKey;
-import org.bukkit.OfflinePlayer;
-import org.bukkit.entity.Player;
-import org.bukkit.inventory.ItemStack;
+import net.sabafly.mailbox.common.configuration.Config;
+import net.sabafly.mailbox.common.mail.CommonAttachment;
+import net.sabafly.mailbox.common.mail.MailTemplateImpl;
+import net.sabafly.mailbox.common.model.SimplePlayerMailUser;
+import net.sabafly.mailbox.common.model.SimplePluginMailUser;
+import net.sabafly.mailbox.common.model.SystemMailUser;
+import net.sabafly.mailbox.common.notification.NotificationService;
+import net.sabafly.mailbox.common.storage.AttachmentCodec;
+import net.sabafly.mailbox.common.storage.StorageMapper;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
-import org.mockito.Mockito;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -54,21 +52,33 @@ import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 class ScheduleManagerTest {
 
-    private record ScheduledEntry(Runnable task, long initialDelay, long period, TimeUnit unit, ScheduledTask handle) {
+    private record ScheduledEntry(Runnable task, long initialDelay, long period, TimeUnit unit, ScheduledHandle handle) {
     }
 
-    private static final class RecordingScheduler implements ScheduleManager.AsyncTaskScheduler {
+    private static final class RecordingScheduler implements PlatformScheduler {
         final List<ScheduledEntry> entries = new ArrayList<>();
 
         @Override
-        public ScheduledTask scheduleAtFixedRate(Runnable task, long initialDelay, long period, TimeUnit unit) {
-            ScheduledTask handle = mock(ScheduledTask.class);
+        public ScheduledHandle scheduleAtFixedRate(Runnable task, long initialDelay, long period, TimeUnit unit) {
+            ScheduledHandle handle = mock(ScheduledHandle.class);
             entries.add(new ScheduledEntry(task, initialDelay, period, unit, handle));
             return handle;
+        }
+
+        @Override
+        public void runAsyncNow(Runnable task) {
+            task.run();
+        }
+
+        @Override
+        public void runForPlayerSync(UUID playerId, Runnable task) {
+            task.run();
         }
     }
 
@@ -84,6 +94,114 @@ class ScheduleManagerTest {
         public boolean isActive() {
             return active.get();
         }
+    }
+
+    private static final class FakeCommandAttachment implements CommonAttachment<CommandContent> {
+        private final UUID id;
+        private final String name;
+        private final String command;
+        private final boolean template;
+        private boolean opened;
+        private @Nullable LocalDateTime receivedTime;
+        private @Nullable Duration expireDuration;
+
+        FakeCommandAttachment(UUID id, String name, String command, boolean template, @Nullable Duration expireDuration) {
+            this.id = id;
+            this.name = name;
+            this.command = command;
+            this.template = template;
+            this.expireDuration = expireDuration;
+        }
+
+        @Override
+        public UUID getId() { return id; }
+        @Override
+        public AttachmentType getType() { return AttachmentType.COMMAND; }
+        @Override
+        public Component getName() { return Component.text(name); }
+        @Override
+        public String getPlainName() { return name; }
+        @Override
+        public boolean opened() { return opened; }
+        @Override
+        public void setOpened(boolean opened) { this.opened = opened; }
+        @Override
+        public @Nullable LocalDateTime getReceivedTime() { return receivedTime; }
+        @Override
+        public void setReceivedTime(LocalDateTime receivedTime) { this.receivedTime = receivedTime; }
+        @Override
+        public boolean isTemplate() { return template; }
+        @Override
+        public boolean isExpired() { return false; }
+        @Override
+        public @Nullable Duration expireDuration() { return expireDuration; }
+        @Override
+        public void setExpireDuration(@Nullable Duration expireDuration) { this.expireDuration = expireDuration; }
+        @Override
+        public CommonAttachment<CommandContent> create(boolean opened) {
+            FakeCommandAttachment copy = new FakeCommandAttachment(UUID.randomUUID(), name, command, false, expireDuration);
+            copy.setOpened(opened);
+            return copy;
+        }
+        @Override
+        public CommonAttachment<CommandContent> createTemplateCopy() {
+            return new FakeCommandAttachment(UUID.randomUUID(), name, command, true, expireDuration);
+        }
+        @Override
+        public boolean checkRequirement(UUID playerId) { return true; }
+        @Override
+        public boolean consumeRequirement(UUID playerId) { return true; }
+        @Override
+        public void apply(UUID playerId) {}
+        @Override
+        public CommandContent content() { return new CommandContent(command); }
+        @Override
+        public MailItem icon() { return mock(MailItem.class); }
+        @Override
+        public Component format() { return Component.text(name); }
+    }
+
+    private static StorageMapper testMapper() {
+        AttachmentCodec codec = new AttachmentCodec() {
+            @Override
+            public StoredAttachment toStoredAttachment(CommonAttachment<?> attachment) {
+                byte[] data = attachment.getPlainName().getBytes(StandardCharsets.UTF_8);
+                return StoredAttachment.fromRawBytes(
+                        attachment.getId(),
+                        attachment.getType(),
+                        attachment.getPlainName(),
+                        "ICON".getBytes(StandardCharsets.UTF_8),
+                        data,
+                        attachment.opened(),
+                        attachment.getReceivedTime(),
+                        attachment.expireDuration());
+            }
+
+            @Override
+            public CommonAttachment<?> fromStoredAttachment(StoredAttachment stored) {
+                return new FakeCommandAttachment(
+                        stored.id(),
+                        stored.displayName(),
+                        new String(stored.toBlobBytes(), StandardCharsets.UTF_8),
+                        true,
+                        stored.expireDuration());
+            }
+
+            @Override
+            public CommonAttachment<?> fromApi(Attachment<?> attachment) {
+                return new FakeCommandAttachment(
+                        UUID.randomUUID(),
+                        attachment.name(),
+                        "say hi",
+                        false,
+                        attachment.expireDuration());
+            }
+        };
+        return new StorageMapper(codec);
+    }
+
+    private static SimplePlayerMailUser playerMailUser(UUID id, String name, UserStatus status) {
+        return new SimplePlayerMailUser(id, Key.key("minecraft", MailUser.sanitizeName(name)), status, name);
     }
 
     @Test
@@ -103,14 +221,15 @@ class ScheduleManagerTest {
 
         RecordingScheduler scheduler = new RecordingScheduler();
         ScheduleManager manager = new ScheduleManager(
-                mock(MailBoxPaper.class),
                 store,
-                StorageMapper.DEFAULT,
-                mock(MailServiceImpl.class),
+                testMapper(),
+                () -> {},
                 mock(NotificationService.class),
                 _ -> {},
                 scheduler,
-                _ -> null);
+                _ -> false,
+                List::of,
+                (_, _) -> TriState.NOT_SET);
 
         manager.start();
 
@@ -139,14 +258,15 @@ class ScheduleManagerTest {
 
         RecordingScheduler scheduler = new RecordingScheduler();
         ScheduleManager manager = new ScheduleManager(
-                mock(MailBoxPaper.class),
                 store,
-                StorageMapper.DEFAULT,
-                mock(MailServiceImpl.class),
+                testMapper(),
+                () -> {},
                 mock(NotificationService.class),
                 _ -> {},
                 scheduler,
-                _ -> null);
+                _ -> false,
+                List::of,
+                (_, _) -> TriState.NOT_SET);
 
         manager.start();
 
@@ -179,14 +299,15 @@ class ScheduleManagerTest {
 
         RecordingScheduler scheduler = new RecordingScheduler();
         ScheduleManager manager = new ScheduleManager(
-                mock(MailBoxPaper.class),
                 store,
-                StorageMapper.DEFAULT,
-                mock(MailServiceImpl.class),
+                testMapper(),
+                () -> {},
                 mock(NotificationService.class),
                 _ -> {},
                 scheduler,
-                _ -> null);
+                _ -> false,
+                List::of,
+                (_, _) -> TriState.NOT_SET);
 
         manager.start();
 
@@ -216,14 +337,15 @@ class ScheduleManagerTest {
 
         RecordingScheduler scheduler = new RecordingScheduler();
         ScheduleManager manager = new ScheduleManager(
-                mock(MailBoxPaper.class),
                 store,
-                StorageMapper.DEFAULT,
-                mock(MailServiceImpl.class),
+                testMapper(),
+                () -> {},
                 mock(NotificationService.class),
                 _ -> {},
                 scheduler,
-                _ -> null);
+                _ -> false,
+                List::of,
+                (_, _) -> TriState.NOT_SET);
 
         manager.start();
 
@@ -247,14 +369,15 @@ class ScheduleManagerTest {
 
         RecordingScheduler scheduler = new RecordingScheduler();
         ScheduleManager manager = new ScheduleManager(
-                mock(MailBoxPaper.class),
                 store,
-                StorageMapper.DEFAULT,
-                mock(MailServiceImpl.class),
+                testMapper(),
+                () -> {},
                 mock(NotificationService.class),
                 _ -> {},
                 scheduler,
-                _ -> null);
+                _ -> false,
+                List::of,
+                (_, _) -> TriState.NOT_SET);
 
         manager.start();
 
@@ -272,7 +395,6 @@ class ScheduleManagerTest {
     void pushNotificationInvalidatesStatsAndNotifiesOnlinePlayerOnlyForNewMail() throws InterruptedException {
         UUID onlineId = UUID.randomUUID();
         UUID offlineId = UUID.randomUUID();
-        Player onlinePlayer = mock(Player.class);
 
         DataStore store = mock(DataStore.class);
         NotificationStore notificationStore = mock(NotificationStore.class);
@@ -289,23 +411,23 @@ class ScheduleManagerTest {
 
         List<UUID> invalidated = new ArrayList<>();
         NotificationService notificationService = mock(NotificationService.class);
-        Map<UUID, Player> onlinePlayers = Map.of(onlineId, onlinePlayer);
+        Set<UUID> onlinePlayers = Set.of(onlineId);
 
         ScheduleManager manager = new ScheduleManager(
-                mock(MailBoxPaper.class),
                 store,
-                StorageMapper.DEFAULT,
-                mock(MailServiceImpl.class),
+                testMapper(),
+                () -> {},
                 notificationService,
                 invalidated::add,
                 new RecordingScheduler(),
-                onlinePlayers::get);
+                onlinePlayers::contains,
+                () -> onlinePlayers,
+                (_, _) -> TriState.NOT_SET);
         manager.start();
 
         Consumer<NotificationEvent> listener = listenerRef.get();
         assertNotNull(listener);
 
-        // Simulate dispatch from an off-server broker thread
         CountDownLatch latch = new CountDownLatch(1);
         Thread brokerThread = new Thread(() -> {
             try {
@@ -326,7 +448,6 @@ class ScheduleManagerTest {
 
         manager.stop();
 
-        // Late-arriving events from a broker thread after stop() are ignored
         listener.accept(NotificationEvent.newMail(onlineId, 5));
         assertEquals(4, invalidated.size());
         verifyNoMoreInteractions(notificationService);
@@ -335,7 +456,6 @@ class ScheduleManagerTest {
     @Test
     void pushNotificationIsolatesExceptionsAndHandlesInactiveOrFailingSubscribe() {
         UUID onlineId = UUID.randomUUID();
-        Player onlinePlayer = mock(Player.class);
         NotificationService notificationService = mock(NotificationService.class);
         doThrow(new RuntimeException("channel failure")).when(notificationService).notifyNewMail(onlineId, 1);
 
@@ -348,16 +468,17 @@ class ScheduleManagerTest {
 
         RecordingScheduler failingScheduler = new RecordingScheduler();
         ScheduleManager failingManager = new ScheduleManager(
-                mock(MailBoxPaper.class),
                 failingStore,
-                StorageMapper.DEFAULT,
-                mock(MailServiceImpl.class),
+                testMapper(),
+                () -> {},
                 notificationService,
                 _ -> {
                     throw new RuntimeException("cache error");
                 },
                 failingScheduler,
-                id -> onlineId.equals(id) ? onlinePlayer : null);
+                onlineId::equals,
+                () -> List.of(onlineId),
+                (_, _) -> TriState.NOT_SET);
 
         assertDoesNotThrow(failingManager::start);
         assertFalse(failingManager.isPushSubscriptionActive());
@@ -366,13 +487,11 @@ class ScheduleManagerTest {
         assertEquals(1, failingScheduler.entries.size());
         assertEquals(1L, failingScheduler.entries.get(0).period());
 
-        // Even if both statsInvalidator and notificationService throw, handlePushNotification does not throw
         assertDoesNotThrow(() -> failingManager.handlePushNotification(NotificationEvent.newMail(onlineId, 1)));
         verify(notificationService).notifyNewMail(onlineId, 1);
 
         failingManager.stop();
 
-        // Inactive (NOOP) subscription also falls back to polling
         DataStore noopStore = mock(DataStore.class);
         NotificationStore noopNotifStore = mock(NotificationStore.class);
         when(noopStore.id()).thenReturn("noop-push");
@@ -382,14 +501,15 @@ class ScheduleManagerTest {
 
         RecordingScheduler noopScheduler = new RecordingScheduler();
         ScheduleManager noopManager = new ScheduleManager(
-                mock(MailBoxPaper.class),
                 noopStore,
-                StorageMapper.DEFAULT,
-                mock(MailServiceImpl.class),
+                testMapper(),
+                () -> {},
                 mock(NotificationService.class),
                 _ -> {},
                 noopScheduler,
-                _ -> null);
+                _ -> false,
+                List::of,
+                (_, _) -> TriState.NOT_SET);
 
         noopManager.start();
         assertFalse(noopManager.isPushSubscriptionActive());
@@ -404,9 +524,6 @@ class ScheduleManagerTest {
         UUID activeId = UUID.randomUUID();
         UUID disabledId = UUID.randomUUID();
         UUID unregisteredId = UUID.randomUUID();
-        Player activePlayer = mock(Player.class);
-        Player disabledPlayer = mock(Player.class);
-        Player unregisteredPlayer = mock(Player.class);
         NotificationService notificationService = mock(NotificationService.class);
 
         PlayerUser activeUser = mock(PlayerUser.class);
@@ -421,33 +538,22 @@ class ScheduleManagerTest {
         when(store.capabilities()).thenReturn(DataStoreCapabilities.fullProxy());
         when(store.notifications()).thenReturn(notifStore);
         when(store.users()).thenReturn(userStore);
-        when(notifStore.subscribeNotifications(any())).thenReturn(new NotificationSubscription() {
-            @Override
-            public boolean isActive() {
-                return true;
-            }
+        when(notifStore.subscribeNotifications(any())).thenReturn(new FakeSubscription());
+        when(userStore.getUser(activeId)).thenReturn(CompletableFuture.completedFuture(Optional.of(activeUser)));
+        when(userStore.getUser(disabledId)).thenReturn(CompletableFuture.completedFuture(Optional.of(disabledUser)));
+        when(userStore.getUser(unregisteredId)).thenReturn(CompletableFuture.completedFuture(Optional.empty()));
 
-            @Override
-            public void unsubscribe() {
-            }
-        });
-        when(userStore.getUser(activeId)).thenReturn(java.util.concurrent.CompletableFuture.completedFuture(Optional.of(activeUser)));
-        when(userStore.getUser(disabledId)).thenReturn(java.util.concurrent.CompletableFuture.completedFuture(Optional.of(disabledUser)));
-        when(userStore.getUser(unregisteredId)).thenReturn(java.util.concurrent.CompletableFuture.completedFuture(Optional.empty()));
-
-        Map<UUID, Player> online = Map.of(
-                activeId, activePlayer,
-                disabledId, disabledPlayer,
-                unregisteredId, unregisteredPlayer);
+        Set<UUID> online = Set.of(activeId, disabledId, unregisteredId);
         ScheduleManager manager = new ScheduleManager(
-                mock(MailBoxPaper.class),
                 store,
-                StorageMapper.DEFAULT,
-                mock(MailServiceImpl.class),
+                testMapper(),
+                () -> {},
                 notificationService,
                 _ -> {},
                 new RecordingScheduler(),
-                online::get);
+                online::contains,
+                () -> online,
+                (_, _) -> TriState.NOT_SET);
         manager.start();
 
         manager.handlePushNotification(NotificationEvent.newMail(activeId, 2));
@@ -459,49 +565,12 @@ class ScheduleManagerTest {
         manager.stop();
     }
 
-    private static StorageMapper testMapper(ItemStack dummyIcon) {
-        ItemCodec stubCodec = new ItemCodec() {
-            @Override
-            public byte[] serialize(ItemStack item) {
-                return "ITEM".getBytes(StandardCharsets.UTF_8);
-            }
-
-            @Override
-            public ItemStack deserialize(byte[] bytes) {
-                return dummyIcon;
-            }
-
-            @Override
-            public byte[] fallbackPreviewBytes() {
-                return "FALLBACK".getBytes(StandardCharsets.UTF_8);
-            }
-        };
-        return new StorageMapper(stubCodec);
-    }
-
-    private static Player mockOnlinePlayer(UUID id, String name) {
-        Player player = mock(Player.class);
-        when(player.getUniqueId()).thenReturn(id);
-        when(player.getName()).thenReturn(name);
-        return player;
-    }
-
-    private static PlayerMailUser playerMailUser(UUID id, String name, UserStatus status) {
-        OfflinePlayer offline = mock(OfflinePlayer.class);
-        when(offline.getUniqueId()).thenReturn(id);
-        when(offline.getName()).thenReturn(name);
-        return new PlayerMailUser(offline, Key.key("minecraft", MailUser.sanitizeName(name)), status, name);
-    }
-
     @Test
     void idlePeriodicTickUsesLightweightProjectionsWithoutHydratingUsersOrTemplates() {
         UUID activeId = UUID.randomUUID();
         UUID disabledId = UUID.randomUUID();
         UUID templateId = UUID.randomUUID();
         LocalDateTime now = LocalDateTime.of(2026, 6, 1, 12, 0, 0);
-
-        Player activePlayer = mockOnlinePlayer(activeId, "Alice");
-        Player disabledPlayer = mockOnlinePlayer(disabledId, "Bob");
 
         DataStore store = mock(DataStore.class);
         UserStore userStore = mock(UserStore.class);
@@ -531,23 +600,23 @@ class ScheduleManagerTest {
                 false);
         when(templateStore.getActiveAutoSendTemplateHeaders(now))
                 .thenReturn(CompletableFuture.completedFuture(List.of(activeHeader)));
-        // Already delivered in the current interval slot (intervalCount = 1)
         when(templateStore.getUserTemplateTimesBatch(List.of(activeId), List.of(templateId)))
                 .thenReturn(CompletableFuture.completedFuture(
                         Map.of(new UserTemplateKey(activeId, templateId, 1), now.minusMinutes(10))));
 
+        Config cfg = new Config();
         ScheduleManager manager = new ScheduleManager(
-                mock(MailBoxPaper.class),
                 store,
-                StorageMapper.DEFAULT,
-                mock(MailServiceImpl.class),
+                testMapper(),
+                () -> {},
                 notificationService,
                 _ -> {},
                 new RecordingScheduler(),
-                id -> activeId.equals(id) ? activePlayer : (disabledId.equals(id) ? disabledPlayer : null),
-                () -> List.of(activePlayer, disabledPlayer),
-                (_, r) -> r.run(),
-                Runnable::run,
+                id -> activeId.equals(id) || disabledId.equals(id),
+                () -> List.of(activeId, disabledId),
+                (_, _) -> TriState.NOT_SET,
+                () -> cfg,
+                () -> false,
                 () -> now);
 
         manager.runPeriodicTick(true, true);
@@ -558,7 +627,6 @@ class ScheduleManagerTest {
         verify(templateStore, times(1)).getActiveAutoSendTemplateHeaders(now);
         verify(templateStore, times(1)).getUserTemplateTimesBatch(List.of(activeId), List.of(templateId));
 
-        // Zero full user/template hydration on idle tick
         verify(userStore, never()).getUsersByIds(any());
         verify(templateStore, never()).getActiveAutoSendTemplates(any());
         verify(templateStore, never()).getTemplatesByIds(any());
@@ -568,7 +636,6 @@ class ScheduleManagerTest {
     @Test
     void periodicTickReturnsImmediatelyWhenNoOnlinePlayersAreActive() {
         UUID disabledId = UUID.randomUUID();
-        Player disabledPlayer = mockOnlinePlayer(disabledId, "Disabled");
 
         DataStore store = mock(DataStore.class);
         UserStore userStore = mock(UserStore.class);
@@ -582,17 +649,17 @@ class ScheduleManagerTest {
                 .thenReturn(CompletableFuture.completedFuture(Set.of()));
 
         ScheduleManager manager = new ScheduleManager(
-                mock(MailBoxPaper.class),
                 store,
-                StorageMapper.DEFAULT,
-                mock(MailServiceImpl.class),
+                testMapper(),
+                () -> {},
                 mock(NotificationService.class),
                 _ -> {},
                 new RecordingScheduler(),
-                id -> disabledId.equals(id) ? disabledPlayer : null,
-                () -> List.of(disabledPlayer),
-                (_, r) -> r.run(),
-                Runnable::run,
+                disabledId::equals,
+                () -> List.of(disabledId),
+                (_, _) -> TriState.NOT_SET,
+                Config::new,
+                () -> false,
                 LocalDateTime::now);
 
         manager.runPeriodicTick(true, true);
@@ -610,18 +677,10 @@ class ScheduleManagerTest {
         UUID alreadyDeliveredId = UUID.randomUUID();
         LocalDateTime now = LocalDateTime.of(2026, 6, 1, 12, 0, 0);
 
-        Player vipPlayer = mockOnlinePlayer(vipId, "VipUser");
-        when(vipPlayer.permissionValue("mail.vip")).thenReturn(TriState.TRUE);
-        Player regularPlayer = mockOnlinePlayer(regularId, "RegularUser");
-        when(regularPlayer.permissionValue("mail.vip")).thenReturn(TriState.FALSE);
-        Player alreadyDeliveredPlayer = mockOnlinePlayer(alreadyDeliveredId, "DoneUser");
+        SimplePlayerMailUser vipMailUser = playerMailUser(vipId, "VipUser", UserStatus.ACTIVE);
+        SimplePlayerMailUser regularMailUser = playerMailUser(regularId, "RegularUser", UserStatus.ACTIVE);
 
-        PlayerMailUser vipMailUser = playerMailUser(vipId, "VipUser", UserStatus.ACTIVE);
-        PlayerMailUser regularMailUser = playerMailUser(regularId, "RegularUser", UserStatus.ACTIVE);
-
-        ItemStack dummyIcon = mock(ItemStack.class);
-        when(dummyIcon.clone()).thenReturn(dummyIcon);
-        StorageMapper mapper = testMapper(dummyIcon);
+        StorageMapper mapper = testMapper();
 
         UUID vipTemplateId = UUID.randomUUID();
         UUID disabledSenderTemplateId = UUID.randomUUID();
@@ -629,8 +688,8 @@ class ScheduleManagerTest {
         UUID codCurrencyAttachmentId = UUID.randomUUID();
         UUID validCodTemplateId = UUID.randomUUID();
 
-        IAttachment<?, ?> cmdAttachment = new CommandAttachment(
-                UUID.randomUUID(), "Reward", false, dummyIcon, null, Duration.ofDays(1), "say hi");
+        CommonAttachment<?> cmdAttachment = new FakeCommandAttachment(
+                UUID.randomUUID(), "Reward", "say hi", true, Duration.ofDays(1));
         MailTemplateImpl vipTemplate = new MailTemplateImpl(
                 vipTemplateId, "VIP Gift", "Hello {player}", List.of(cmdAttachment), true,
                 SystemMailUser.SYSTEM_USER, now.minusHours(1), now.plusHours(1),
@@ -675,13 +734,11 @@ class ScheduleManagerTest {
                 .thenReturn(CompletableFuture.completedFuture(List.of(
                         vipHeader, disabledSenderHeader, codNoAttachmentHeader, codCurrencyHeader, validCodHeader)));
 
-        // Only vipTemplateId and validCodTemplateId survive header validation
         when(templateStore.getUserTemplateTimesBatch(allOnline, List.of(vipTemplateId, validCodTemplateId)))
                 .thenReturn(CompletableFuture.completedFuture(Map.of(
                         new UserTemplateKey(alreadyDeliveredId, vipTemplateId, 1), now.minusMinutes(5),
                         new UserTemplateKey(alreadyDeliveredId, validCodTemplateId, 1), now.minusMinutes(5))));
 
-        // Only due players (vipId, regularId) and due templates (vipTemplateId, validCodTemplateId) are hydrated
         when(userStore.getUsersByIds(Set.of(vipId, regularId)))
                 .thenReturn(CompletableFuture.completedFuture(Map.of(
                         vipId, vipMailUser,
@@ -697,36 +754,31 @@ class ScheduleManagerTest {
         Config config = new Config();
         config.cod.enabled = true;
 
-        try (var mockedMailBox = Mockito.mockStatic(MailBoxPaper.class);
-                var mockedEconomy = Mockito.mockStatic(EconomyUtils.class)) {
-            mockedMailBox.when(MailBoxPaper::config).thenReturn(config);
-            mockedMailBox.when(MailBoxPaper::tryConfig).thenReturn(Optional.of(config));
-            mockedEconomy.when(EconomyUtils::isAvailable).thenReturn(true);
+        ScheduleManager manager = new ScheduleManager(
+                store,
+                mapper,
+                () -> {},
+                mock(NotificationService.class),
+                invalidated::add,
+                new RecordingScheduler(),
+                _ -> false,
+                () -> allOnline,
+                (id, perm) -> {
+                    if ("mail.vip".equals(perm)) {
+                        return vipId.equals(id) ? TriState.TRUE : TriState.FALSE;
+                    }
+                    return TriState.NOT_SET;
+                },
+                () -> config,
+                () -> true,
+                () -> now);
 
-            ScheduleManager manager = new ScheduleManager(
-                    mock(MailBoxPaper.class),
-                    store,
-                    mapper,
-                    mock(MailServiceImpl.class),
-                    mock(NotificationService.class),
-                    invalidated::add,
-                    new RecordingScheduler(),
-                    _ -> null,
-                    () -> List.of(vipPlayer, regularPlayer, alreadyDeliveredPlayer),
-                    (_, r) -> r.run(),
-                    Runnable::run,
-                    () -> now);
+        manager.runPeriodicTick(true, true);
 
-            manager.runPeriodicTick(true, true);
-        }
-
-        // Verify lazy hydration requested ONLY due players and valid due templates
         verify(userStore, times(1)).getUsersByIds(Set.of(vipId, regularId));
         verify(templateStore, times(1)).getTemplatesByIds(Set.of(vipTemplateId, validCodTemplateId));
         verify(templateStore, never()).getActiveAutoSendTemplates(any());
 
-        // vipPlayer gets both VIP and COD; regularPlayer gets only COD (permission denied for VIP);
-        // alreadyDeliveredPlayer gets none
         verify(templateStore, times(1)).tryDeliverAutoSendMail(
                 eq(vipMailUser), eq(vipTemplateId), eq(1), eq(Duration.ofHours(1)), any(StoredMail.class));
         verify(templateStore, times(1)).tryDeliverAutoSendMail(
@@ -745,15 +797,15 @@ class ScheduleManagerTest {
         UUID disabledSenderTemplateId = UUID.randomUUID();
         LocalDateTime now = LocalDateTime.of(2026, 6, 1, 12, 0, 0);
 
-        Player player = mockOnlinePlayer(playerId, "RacePlayer");
-        PlayerMailUser disabledAfterCheck = playerMailUser(playerId, "RacePlayer", UserStatus.DISABLED);
+        SimplePlayerMailUser disabledAfterCheck = playerMailUser(playerId, "RacePlayer", UserStatus.DISABLED);
+        StorageMapper mapper = testMapper();
 
-        ItemStack dummyIcon = mock(ItemStack.class);
-        when(dummyIcon.clone()).thenReturn(dummyIcon);
-        StorageMapper mapper = testMapper(dummyIcon);
-
-        PluginMailUser disabledSender = PluginMailUser.createPlugin(
-                UUID.randomUUID(), "ShopBot", "shop", null, null, UserStatus.DISABLED);
+        SimplePluginMailUser disabledSender = SimplePluginMailUser.create(
+                UUID.randomUUID(),
+                "ShopBot",
+                "shop",
+                null,
+                UserStatus.DISABLED);
         MailTemplateImpl templateWithDisabledSender = new MailTemplateImpl(
                 disabledSenderTemplateId, "Offer", "Body", List.of(), true,
                 disabledSender, now.minusHours(1), now.plusHours(1), Duration.ofHours(1), null, 0.0);
@@ -779,23 +831,22 @@ class ScheduleManagerTest {
                 .thenReturn(CompletableFuture.completedFuture(Map.of()));
         when(userStore.getUsersByIds(Set.of(playerId)))
                 .thenReturn(CompletableFuture.completedFuture(Map.of(playerId, disabledAfterCheck)));
-        // deletedTemplateId missing; disabledSenderTemplateId now has a disabled sender
         when(templateStore.getTemplatesByIds(Set.of(deletedTemplateId, disabledSenderTemplateId)))
                 .thenReturn(CompletableFuture.completedFuture(
                         Map.of(disabledSenderTemplateId, mapper.toStoredTemplate(templateWithDisabledSender))));
 
         ScheduleManager manager = new ScheduleManager(
-                mock(MailBoxPaper.class),
                 store,
                 mapper,
-                mock(MailServiceImpl.class),
+                () -> {},
                 mock(NotificationService.class),
                 _ -> {},
                 new RecordingScheduler(),
-                _ -> null,
-                () -> List.of(player),
-                (_, r) -> r.run(),
-                Runnable::run,
+                _ -> false,
+                () -> List.of(playerId),
+                (_, _) -> TriState.NOT_SET,
+                Config::new,
+                () -> false,
                 () -> now);
 
         assertDoesNotThrow(() -> manager.runPeriodicTick(false, true));
