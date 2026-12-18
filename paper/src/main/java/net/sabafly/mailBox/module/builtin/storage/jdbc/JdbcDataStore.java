@@ -686,7 +686,7 @@ public abstract class JdbcDataStore implements DataStore {
         }
     }
 
-    private @Nullable <U extends MailUser> U readUser(ResultSet rs) throws SQLException {
+    protected @Nullable <U extends MailUser> U readUser(ResultSet rs) throws SQLException {
         UUID uuid = UUID.fromString(rs.getString("uuid"));
         InputStream stream = rs.getBinaryStream("user_data");
         if (stream == null) {
@@ -778,6 +778,81 @@ public abstract class JdbcDataStore implements DataStore {
         } catch (SQLException e) {
             LOGGER.error("Failed to get all users", e);
             throw MailException.databaseError("Failed to get all users", e);
+        }
+    }
+
+    public int countActivePlayerUsers() {
+        try (Connection conn = getConnection()) {
+            Integer count = runner.query(conn,
+                    """
+                    SELECT COUNT(*) FROM mailbox_users
+                    WHERE status = 'ACTIVE'
+                      AND user_data IS NOT NULL
+                      AND address IS NOT NULL
+                      AND (address NOT LIKE '%:%' OR address LIKE 'minecraft:%')
+                    """,
+                    rs -> rs.next() ? rs.getInt(1) : 0);
+            return count == null ? 0 : count;
+        } catch (SQLException e) {
+            LOGGER.error("Failed to count active player users", e);
+            throw MailException.databaseError("Failed to count active player users", e);
+        }
+    }
+
+    public List<PlayerUser> getUndeliveredActivePlayerUsers(
+            UUID announcementId,
+            @Nullable UUID afterUserId,
+            int limit) {
+        int safeLimit = Math.max(1, limit);
+        String annIdStr = announcementId.toString();
+        String sql;
+        Object[] params;
+        if (afterUserId != null) {
+            sql = """
+                    SELECT u.* FROM mailbox_users u
+                    WHERE u.status = 'ACTIVE'
+                      AND u.user_data IS NOT NULL
+                      AND u.address IS NOT NULL
+                      AND (u.address NOT LIKE '%:%' OR u.address LIKE 'minecraft:%')
+                      AND NOT EXISTS (
+                          SELECT 1 FROM mailbox_user_announcements ua
+                          WHERE ua.user_id = u.uuid AND ua.announcement_id = ?
+                      )
+                      AND u.uuid > ?
+                    ORDER BY u.uuid ASC
+                    LIMIT ?
+                    """;
+            params = new Object[] { annIdStr, afterUserId.toString(), safeLimit };
+        } else {
+            sql = """
+                    SELECT u.* FROM mailbox_users u
+                    WHERE u.status = 'ACTIVE'
+                      AND u.user_data IS NOT NULL
+                      AND u.address IS NOT NULL
+                      AND (u.address NOT LIKE '%:%' OR u.address LIKE 'minecraft:%')
+                      AND NOT EXISTS (
+                          SELECT 1 FROM mailbox_user_announcements ua
+                          WHERE ua.user_id = u.uuid AND ua.announcement_id = ?
+                      )
+                    ORDER BY u.uuid ASC
+                    LIMIT ?
+                    """;
+            params = new Object[] { annIdStr, safeLimit };
+        }
+        try (Connection conn = getConnection()) {
+            return runner.query(conn, sql, rs -> {
+                List<PlayerUser> users = new ArrayList<>();
+                while (rs.next()) {
+                    MailUser user = readUser(rs);
+                    if (user instanceof PlayerUser player && player.isActive()) {
+                        users.add(player);
+                    }
+                }
+                return users;
+            }, params);
+        } catch (SQLException e) {
+            LOGGER.error("Failed to query undelivered active player users for announcement {}", announcementId, e);
+            throw MailException.databaseError("Failed to query undelivered active player users", e);
         }
     }
 
@@ -3294,6 +3369,207 @@ public abstract class JdbcDataStore implements DataStore {
         }
     }
 
+    public AnnouncementStore.BatchDeliveryResult tryDeliverAnnouncementMailBatch(
+            StoredTemplateAnnouncement announcement,
+            List<AnnouncementStore.DeliveryEntry> deliveries) {
+        if (deliveries.isEmpty()) {
+            return new AnnouncementStore.BatchDeliveryResult(Set.of(), true);
+        }
+        Map<UUID, AnnouncementStore.DeliveryEntry> uniqueDeliveries = new LinkedHashMap<>(deliveries.size());
+        for (AnnouncementStore.DeliveryEntry entry : deliveries) {
+            uniqueDeliveries.putIfAbsent(entry.user().id(), entry);
+        }
+        List<AnnouncementStore.DeliveryEntry> entries = new ArrayList<>(uniqueDeliveries.values());
+        String annIdStr = announcement.id().toString();
+        String systemIdStr = SystemMailUser.SYSTEM_UUID.toString();
+
+        try {
+            return supplyInTransaction(conn -> {
+                record AnnouncementDeliveryState(boolean active, @Nullable String senderId) {}
+                AnnouncementDeliveryState annState = runner.query(conn,
+                        "SELECT cancelled_at, sender FROM mailbox_template_announcements WHERE id = ? FOR UPDATE",
+                        rs -> {
+                            if (!rs.next()) {
+                                return null;
+                            }
+                            return new AnnouncementDeliveryState(
+                                    rs.getTimestamp("cancelled_at") == null,
+                                    rs.getString("sender"));
+                        },
+                        annIdStr);
+                if (annState == null || !annState.active()) {
+                    return AnnouncementStore.BatchDeliveryResult.inactive();
+                }
+
+                @Nullable String senderIdStr = annState.senderId();
+                boolean checkSender = senderIdStr != null && !senderIdStr.equalsIgnoreCase(systemIdStr);
+
+                SortedSet<String> userIdsToLock = new TreeSet<>();
+                for (AnnouncementStore.DeliveryEntry entry : entries) {
+                    userIdsToLock.add(entry.user().id().toString());
+                }
+                if (checkSender) {
+                    userIdsToLock.add(senderIdStr);
+                }
+
+                Map<String, UserStatus> lockedStatuses = new HashMap<>(userIdsToLock.size());
+                List<String> sortedIds = new ArrayList<>(userIdsToLock);
+                for (List<String> lockChunk : partition(sortedIds, IN_CLAUSE_CHUNK_SIZE)) {
+                    Object[] lockParams = lockChunk.toArray();
+                    runner.query(conn,
+                            "SELECT uuid, status FROM mailbox_users WHERE uuid IN ("
+                                    + placeholders(lockChunk.size()) + ") ORDER BY uuid FOR UPDATE",
+                            rs -> {
+                                while (rs.next()) {
+                                    lockedStatuses.put(rs.getString("uuid"), parseUserStatus(rs.getString("status")));
+                                }
+                                return null;
+                            },
+                            lockParams);
+                }
+
+                if (checkSender && lockedStatuses.get(senderIdStr) != UserStatus.ACTIVE) {
+                    return AnnouncementStore.BatchDeliveryResult.inactive();
+                }
+
+                List<AnnouncementStore.DeliveryEntry> activeEntries = new ArrayList<>(entries.size());
+                List<String> activeUserIds = new ArrayList<>(entries.size());
+                for (AnnouncementStore.DeliveryEntry entry : entries) {
+                    String uidStr = entry.user().id().toString();
+                    if (lockedStatuses.get(uidStr) == UserStatus.ACTIVE) {
+                        activeEntries.add(entry);
+                        activeUserIds.add(uidStr);
+                    }
+                }
+                if (activeEntries.isEmpty()) {
+                    return new AnnouncementStore.BatchDeliveryResult(Set.of(), true);
+                }
+
+                Set<String> alreadyDelivered = new HashSet<>();
+                for (List<String> idChunk : partition(activeUserIds, IN_CLAUSE_CHUNK_SIZE)) {
+                    Object[] queryParams = new Object[idChunk.size() + 1];
+                    queryParams[0] = annIdStr;
+                    for (int i = 0; i < idChunk.size(); i++) {
+                        queryParams[i + 1] = idChunk.get(i);
+                    }
+                    runner.query(conn,
+                            "SELECT user_id FROM mailbox_user_announcements WHERE announcement_id = ? AND user_id IN ("
+                                    + placeholders(idChunk.size()) + ")",
+                            rs -> {
+                                while (rs.next()) {
+                                    String raw = rs.getString("user_id");
+                                    if (raw != null) {
+                                        alreadyDelivered.add(raw);
+                                    }
+                                }
+                                return null;
+                            },
+                            queryParams);
+                }
+
+                List<AnnouncementStore.DeliveryEntry> toDeliver = new ArrayList<>(activeEntries.size());
+                for (AnnouncementStore.DeliveryEntry entry : activeEntries) {
+                    if (!alreadyDelivered.contains(entry.user().id().toString())) {
+                        toDeliver.add(entry);
+                    }
+                }
+                if (toDeliver.isEmpty()) {
+                    return new AnnouncementStore.BatchDeliveryResult(Set.of(), true);
+                }
+
+                Timestamp deliveredAt = Timestamp.from(LocalDateTime.now().atZone(ZoneId.systemDefault()).toInstant());
+                int count = toDeliver.size();
+                Object[][] userAnnParams = new Object[count][];
+                Object[][] mailParams = new Object[count][];
+                Object[][] notificationParams = new Object[count][];
+                List<Object[]> metadataParams = new ArrayList<>();
+                List<Object[]> attachmentParams = new ArrayList<>();
+                Set<UUID> deliveredIds = new LinkedHashSet<>(count);
+
+                for (int i = 0; i < count; i++) {
+                    AnnouncementStore.DeliveryEntry entry = toDeliver.get(i);
+                    MailUser user = entry.user();
+                    StoredMail mail = entry.mail();
+                    String userIdStr = user.id().toString();
+                    String mailIdStr = mail.id().toString();
+
+                    userAnnParams[i] = new Object[] { userIdStr, annIdStr, deliveredAt };
+                    mailParams[i] = new Object[] {
+                            mailIdStr,
+                            mail.sender().id().toString(),
+                            mail.receiver().id().toString(),
+                            mail.subject(),
+                            mail.content(),
+                            mail.read(),
+                            Timestamp.valueOf(mail.sentAt()),
+                            mail.codPrice(),
+                            mail.codStatus().name(),
+                            Optional.ofNullable(mail.codExpiresAt()).map(Timestamp::valueOf).orElse(null),
+                            Optional.ofNullable(mail.codPaidAt()).map(Timestamp::valueOf).orElse(null)
+                    };
+                    if (!mail.metadata().isEmpty()) {
+                        for (Map.Entry<Key, String> metaEntry : mail.metadata().asMap().entrySet()) {
+                            metadataParams.add(new Object[] {
+                                    mailIdStr,
+                                    metaEntry.getKey().asString(),
+                                    metaEntry.getValue()
+                            });
+                        }
+                    }
+                    for (StoredAttachment attachment : mail.attachments()) {
+                        attachmentParams.add(mailAttachmentInsertParams(mail.id(), attachment));
+                    }
+                    notificationParams[i] = new Object[] { mail.receiver().id().toString(), mailIdStr, deliveredAt };
+                    deliveredIds.add(user.id());
+                }
+
+                runner.batch(conn,
+                        "INSERT INTO mailbox_user_announcements (user_id, announcement_id, delivered_at) VALUES (?, ?, ?)",
+                        userAnnParams);
+                runner.batch(conn,
+                        "INSERT INTO mailbox_mails (id, sender, receiver, title, content, is_read, sentTime, cod_price, cod_status, cod_expires_at, cod_paid_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        mailParams);
+                if (!metadataParams.isEmpty()) {
+                    runner.batch(conn,
+                            "INSERT INTO mailbox_mail_metadata (mail_id, meta_key, meta_value) VALUES (?, ?, ?)",
+                            metadataParams.toArray(Object[][]::new));
+                }
+                if (!attachmentParams.isEmpty()) {
+                    runner.batch(conn,
+                            "INSERT INTO mailbox_mail_attachments (id, mail_id, type, name, received, preview_item, data, receive_time, expire_duration) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            attachmentParams.toArray(Object[][]::new));
+                }
+                runner.batch(conn,
+                        "INSERT INTO mailbox_user_notifications (user_id, mail_id, sent_time) VALUES (?, ?, ?)",
+                        notificationParams);
+
+                return new AnnouncementStore.BatchDeliveryResult(deliveredIds, true);
+            });
+        } catch (SQLException e) {
+            if (isConstraintViolation(e)) {
+                LOGGER.warn("Constraint violation during batch announcement {} delivery ({} recipients); falling back to per-recipient delivery",
+                        announcement.id(), entries.size());
+                return deliverAnnouncementMailBatchFallback(announcement, entries);
+            }
+            LOGGER.error("Failed to batch-deliver announcement {} to {} recipients", announcement.id(), entries.size(), e);
+            throw MailException.databaseError("Failed to batch-deliver announcement mail", e);
+        }
+    }
+
+    private AnnouncementStore.BatchDeliveryResult deliverAnnouncementMailBatchFallback(
+            StoredTemplateAnnouncement announcement,
+            List<AnnouncementStore.DeliveryEntry> entries) {
+        Set<UUID> delivered = new LinkedHashSet<>();
+        for (AnnouncementStore.DeliveryEntry entry : entries) {
+            if (tryDeliverAnnouncementMail(entry.user(), announcement, entry.mail())) {
+                delivered.add(entry.user().id());
+            }
+        }
+        boolean active = !delivered.isEmpty()
+                || getTemplateAnnouncement(announcement.id()).map(a -> a.cancelledAt() == null).orElse(false);
+        return new AnnouncementStore.BatchDeliveryResult(delivered, active);
+    }
+
     public Set<UUID> getDeliveredAnnouncementIds(UUID userId, Collection<UUID> announcementIds) {
         if (announcementIds.isEmpty()) {
             return Set.of();
@@ -3502,8 +3778,13 @@ public abstract class JdbcDataStore implements DataStore {
     }
 
     private static boolean isConstraintViolation(SQLException e) {
-        String state = e.getSQLState();
-        return state != null && state.startsWith("23");
+        for (SQLException cur = e; cur != null; cur = cur.getNextException()) {
+            String state = cur.getSQLState();
+            if (state != null && state.startsWith("23")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static <T> List<List<T>> partition(List<T> items, int chunkSize) {
@@ -3574,6 +3855,18 @@ public abstract class JdbcDataStore implements DataStore {
         @Override
         public CompletableFuture<List<MailUser>> getAllUsers() {
             return supplyAsync(JdbcDataStore.this::getAllUsers);
+        }
+
+        @Override
+        public CompletableFuture<Integer> countActivePlayerUsers() {
+            return supplyAsync(JdbcDataStore.this::countActivePlayerUsers);
+        }
+
+        @Override
+        public CompletableFuture<List<PlayerUser>> getUndeliveredActivePlayerUsers(
+                UUID announcementId, @Nullable UUID afterUserId, int limit) {
+            return supplyAsync(() -> JdbcDataStore.this.getUndeliveredActivePlayerUsers(
+                    announcementId, afterUserId, limit));
         }
 
         @Override
@@ -4047,6 +4340,12 @@ public abstract class JdbcDataStore implements DataStore {
         public CompletableFuture<Boolean> tryDeliverAnnouncementMail(
                 MailUser user, StoredTemplateAnnouncement announcement, StoredMail mail) {
             return supplyAsync(() -> JdbcDataStore.this.tryDeliverAnnouncementMail(user, announcement, mail));
+        }
+
+        @Override
+        public CompletableFuture<BatchDeliveryResult> tryDeliverAnnouncementMailBatch(
+                StoredTemplateAnnouncement announcement, List<DeliveryEntry> deliveries) {
+            return supplyAsync(() -> JdbcDataStore.this.tryDeliverAnnouncementMailBatch(announcement, deliveries));
         }
 
         @Override

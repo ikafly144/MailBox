@@ -81,6 +81,47 @@ public interface UserStore {
                 .toList());
     }
 
+    /**
+     * Counts active registered {@link PlayerUser} records.
+     *
+     * <p>The default implementation delegates to {@link #getAllPlayerUsers()} for
+     * compatibility with custom {@link DataStore} implementations.</p>
+     *
+     * @return number of active player users
+     */
+    default CompletableFuture<Integer> countActivePlayerUsers() {
+        return getAllPlayerUsers().thenApply(players -> (int) players.stream()
+                .filter(MailUser::isActive)
+                .count());
+    }
+
+    /**
+     * Returns a keyset-paged slice of active {@link PlayerUser} records that have not yet
+     * been delivered the given announcement, ordered by ascending UUID string.
+     *
+     * <p>The default implementation delegates to {@link #getAllUsers()} and filters active
+     * players in memory; duplicate deliveries are still suppressed by
+     * {@link AnnouncementStore#tryDeliverAnnouncementMail}.</p>
+     *
+     * @param announcementId announcement identifier used to exclude already-delivered users
+     * @param afterUserId    exclusive lower-bound UUID cursor from the previous page, or {@code null} for the first page
+     * @param limit          maximum number of players to return (clamped to at least 1)
+     * @return ordered list of up to {@code limit} active player users
+     */
+    default CompletableFuture<List<PlayerUser>> getUndeliveredActivePlayerUsers(
+            UUID announcementId, @Nullable UUID afterUserId, int limit) {
+        int safeLimit = Math.max(1, limit);
+        String cursor = afterUserId != null ? afterUserId.toString() : null;
+        return getAllUsers().thenApply(users -> users.stream()
+                .filter(PlayerUser.class::isInstance)
+                .map(PlayerUser.class::cast)
+                .filter(MailUser::isActive)
+                .filter(u -> cursor == null || u.id().toString().compareTo(cursor) > 0)
+                .sorted(Comparator.comparing(u -> u.id().toString()))
+                .limit(safeLimit)
+                .toList());
+    }
+
     CompletableFuture<Map<UUID, MailUser>> getUsersByIds(Collection<UUID> ids);
 
     CompletableFuture<List<Key>> getAllUserAddresses();

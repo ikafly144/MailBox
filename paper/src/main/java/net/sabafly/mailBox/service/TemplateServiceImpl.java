@@ -6,6 +6,7 @@ import net.sabafly.mailBox.configuration.Config;
 import net.sabafly.mailBox.storage.StorageMapper;
 import net.sabafly.mailbox.api.storage.AnnouncementStore;
 import net.sabafly.mailbox.api.storage.DataStore;
+import net.sabafly.mailbox.api.storage.StoredTemplateAnnouncement;
 import net.sabafly.mailbox.api.storage.TemplateStore;
 import static net.sabafly.mailBox.storage.StorageFutures.await;
 import net.sabafly.mailBox.mail.MailImpl;
@@ -32,6 +33,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -46,6 +48,7 @@ import java.util.function.Supplier;
 public class TemplateServiceImpl implements TemplateService {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(TemplateServiceImpl.class);
+    static final int BROADCAST_CHUNK_SIZE = 100;
 
     private final DataStore dataStore;
     private final StorageMapper mapper;
@@ -284,35 +287,71 @@ public class TemplateServiceImpl implements TemplateService {
         if (!isActiveSender(announcement.sender())) {
             throw MailException.userDisabled(announcement.sender().key().asMinimalString());
         }
-        List<PlayerUser> players = await(dataStore.users().getAllUsers()).stream()
-                .filter(PlayerUser.class::isInstance)
-                .map(PlayerUser.class::cast)
-                .filter(MailUser::isActive)
-                .toList();
+        AnnouncementStore annStore = requireAnnouncementStore();
+        StoredTemplateAnnouncement storedAnnouncement = mapper.toStoredAnnouncement(announcement);
         long newlyDelivered = 0L;
         UserLifecycleGuard guard = this.lifecycleGuard;
         UUID senderId = announcement.sender().id();
-        for (PlayerUser player : players) {
-            UUID receiverId = player.id();
+        @Nullable UUID afterUserId = null;
+
+        while (true) {
+            List<PlayerUser> chunk = await(dataStore.users()
+                    .getUndeliveredActivePlayerUsers(announcement.id(), afterUserId, BROADCAST_CHUNK_SIZE));
+            if (chunk.isEmpty()) {
+                break;
+            }
+            afterUserId = chunk.getLast().id();
+
+            List<UUID> acquiredReceivers = new ArrayList<>(chunk.size());
+            List<AnnouncementStore.DeliveryEntry> deliveries = new ArrayList<>(chunk.size());
             try {
-                guard.acquireSend(senderId, receiverId);
-                try {
-                    MailImpl mail = announcement.createMail(player);
-                    if (await(requireAnnouncementStore().tryDeliverAnnouncementMail(player, mapper.toStoredAnnouncement(announcement), mapper.toStoredMail(mail)))) {
-                        newlyDelivered++;
-                        statsInvalidator.accept(player.id());
+                for (PlayerUser player : chunk) {
+                    UUID receiverId = player.id();
+                    try {
+                        guard.acquireSend(senderId, receiverId);
+                    } catch (MailException e) {
+                        LOGGER.warn("Skipping announcement {} delivery for player {} ({}): {}",
+                                announcement.id(), player.name(), receiverId, e.getMessage());
+                        continue;
                     }
-                } finally {
-                    guard.releaseSend(senderId, receiverId);
+                    acquiredReceivers.add(receiverId);
+                    try {
+                        MailImpl mail = announcement.createMail(player);
+                        deliveries.add(new AnnouncementStore.DeliveryEntry(player, mapper.toStoredMail(mail)));
+                    } catch (RuntimeException e) {
+                        LOGGER.warn("Failed to build announcement {} mail for player {} ({}); continuing with remaining recipients",
+                                announcement.id(), player.name(), receiverId, e);
+                    }
+                }
+
+                if (!deliveries.isEmpty()) {
+                    AnnouncementStore.BatchDeliveryResult result = await(
+                            annStore.tryDeliverAnnouncementMailBatch(storedAnnouncement, deliveries));
+                    for (UUID deliveredUserId : result.deliveredUserIds()) {
+                        newlyDelivered++;
+                        statsInvalidator.accept(deliveredUserId);
+                    }
+                    if (!result.announcementActive()) {
+                        break;
+                    }
                 }
             } catch (RuntimeException e) {
-                LOGGER.warn("Failed to deliver announcement {} to player {} ({}); continuing with remaining recipients",
-                        announcement.id(), player.name(), player.id(), e);
+                LOGGER.warn("Failed to deliver announcement {} batch of {} recipients; continuing with remaining chunks",
+                        announcement.id(), deliveries.size(), e);
+            } finally {
+                for (UUID receiverId : acquiredReceivers) {
+                    guard.releaseSend(senderId, receiverId);
+                }
+            }
+
+            if (chunk.size() < BROADCAST_CHUNK_SIZE) {
+                break;
             }
         }
+
         long fallbackCount = announcement.deliveredCount() + newlyDelivered;
         try {
-            return await(requireAnnouncementStore().getAnnouncement(announcement.id())).map(mapper::fromStoredAnnouncement)
+            return await(annStore.getAnnouncement(announcement.id())).map(mapper::fromStoredAnnouncement)
                     .<TemplateAnnouncement>map(a -> a)
                     .orElseGet(() -> announcement.withDeliveredCount(fallbackCount));
         } catch (RuntimeException e) {
@@ -370,9 +409,7 @@ public class TemplateServiceImpl implements TemplateService {
             return CompletableFuture.failedFuture(MailException.unsupportedOperation(
                     "Active DataStore '" + dataStore.id() + "' does not support global user enumeration"));
         }
-        return executor.supplyAsync(() -> (int) await(dataStore.users().getAllPlayerUsers()).stream()
-                .filter(MailUser::isActive)
-                .count());
+        return executor.supplyAsync(() -> await(dataStore.users().countActivePlayerUsers()));
     }
 
     /**
