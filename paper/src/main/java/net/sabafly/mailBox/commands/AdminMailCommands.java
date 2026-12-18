@@ -17,6 +17,7 @@ import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.kyori.adventure.util.TriState;
 import net.sabafly.mailBox.MailBox;
 import net.sabafly.mailBox.commands.arguments.MailUserArgumentType;
+import net.sabafly.mailBox.commands.arguments.MailUserRef;
 import net.sabafly.mailBox.configuration.Messages;
 import net.sabafly.mailBox.mail.MailImpl;
 import net.sabafly.mailBox.mail.SystemMailUser;
@@ -31,10 +32,12 @@ import net.sabafly.mailbox.api.model.Mail;
 import net.sabafly.mailbox.api.model.MailMetadataKeys;
 import net.sabafly.mailbox.api.model.MailUser;
 import net.sabafly.mailbox.api.query.AttachmentFilter;
+import net.sabafly.mailbox.api.query.BulkOperationResult;
 import net.sabafly.mailbox.api.query.CodFilter;
 import net.sabafly.mailbox.api.query.MailQuery;
 import net.sabafly.mailbox.api.query.MailSort;
 import net.sabafly.mailbox.api.query.ReadFilter;
+import net.sabafly.mailbox.api.storage.DataStore;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 import org.jspecify.annotations.NullMarked;
@@ -47,12 +50,19 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.BiConsumer;
 
 import static net.kyori.adventure.text.minimessage.MiniMessage.miniMessage;
 import static net.sabafly.mailBox.MailBox.dataStore;
-import static net.sabafly.mailBox.storage.StorageFutures.await;
 import static net.sabafly.mailBox.MailBox.messages;
 
+/**
+ * Administrative mail subcommands under {@code /mail admin}.
+ *
+ * <p>All storage-backed command handlers execute asynchronously and return
+ * {@link Command#SINGLE_SUCCESS} immediately to Brigadier before async
+ * argument resolution and storage operations complete.
+ */
 @NullMarked
 public final class AdminMailCommands {
 
@@ -85,14 +95,14 @@ public final class AdminMailCommands {
                 .then(Commands.argument("user", MailUserArgumentType.create())
                         .executes(ctx -> executeList(
                                 ctx.getSource().getSender(),
-                                ctx.getArgument("user", MailUser.class),
+                                ctx.getArgument("user", MailUserRef.class),
                                 1,
                                 "all",
                                 mailService))
                         .then(Commands.argument("page", IntegerArgumentType.integer(1))
                                 .executes(ctx -> executeList(
                                         ctx.getSource().getSender(),
-                                        ctx.getArgument("user", MailUser.class),
+                                        ctx.getArgument("user", MailUserRef.class),
                                         ctx.getArgument("page", Integer.class),
                                         "all",
                                         mailService))
@@ -107,7 +117,7 @@ public final class AdminMailCommands {
                                         })
                                         .executes(ctx -> executeList(
                                                 ctx.getSource().getSender(),
-                                                ctx.getArgument("user", MailUser.class),
+                                                ctx.getArgument("user", MailUserRef.class),
                                                 ctx.getArgument("page", Integer.class),
                                                 ctx.getArgument("filter", String.class),
                                                 mailService)))));
@@ -115,10 +125,23 @@ public final class AdminMailCommands {
 
     private static int executeList(
             CommandSender sender,
-            MailUser user,
+            MailUserRef userRef,
             int page,
             String filterRaw,
             MailServiceImpl mailService) {
+        executeListAsync(sender, userRef, page, filterRaw, mailService, dataStore(), messages(), AdminMailCommands::dispatchToSender);
+        return Command.SINGLE_SUCCESS;
+    }
+
+    static CompletableFuture<Void> executeListAsync(
+            CommandSender sender,
+            MailUserRef userRef,
+            int page,
+            String filterRaw,
+            MailServiceImpl mailService,
+            DataStore store,
+            Messages msg,
+            BiConsumer<CommandSender, Runnable> dispatcher) {
         MailQuery.Builder queryBuilder = MailQuery.builder()
                 .page(page)
                 .pageSize(LIST_PAGE_SIZE)
@@ -131,34 +154,43 @@ public final class AdminMailCommands {
             default -> {
             }
         }
-        mailService.queryInbox(user, queryBuilder.build()).whenComplete((result, err) -> {
-            if (err != null) {
-                replyError(sender, err);
-                return;
-            }
-            Messages msg = messages();
-            Component header = miniMessage().deserialize(msg.adminCmdHeader)
-                    .append(Component.text(
-                            user.key().asMinimalString() + " (" + result.totalItems() + " total, page "
-                                    + result.page() + "/" + result.totalPages() + ")",
-                            NamedTextColor.YELLOW));
-            reply(sender, header);
-            for (Mail mail : result.items()) {
-                String subject = mail.subject().isBlank() ? "(no subject)" : mail.subject();
-                String flags = (mail.read() ? "READ" : "UNREAD")
-                        + (mail.isCod() ? ", COD=" + mail.codStatus().name() : "")
-                        + (!mail.attachments().isEmpty()
-                                ? ", att=" + mail.unclaimedAttachmentCount() + "/" + mail.attachments().size()
-                                : "");
-                reply(sender, Component.text("  ", NamedTextColor.GRAY)
-                        .append(UiComponents.copyableId(mail.id(), msg))
-                        .appendSpace()
-                        .append(Component.text(subject, NamedTextColor.WHITE))
-                        .append(Component.text(" | from " + mail.sender().name() + " | " + flags,
-                                NamedTextColor.AQUA)));
-            }
-        });
-        return Command.SINGLE_SUCCESS;
+        MailQuery query = queryBuilder.build();
+        record ListResult(MailUser user, net.sabafly.mailbox.api.query.Page<Mail> page) {
+        }
+        return userRef.resolveRequired(store)
+                .thenCompose(user -> mailService.queryInbox(user, query)
+                        .thenApply(result -> new ListResult(user, result)))
+                .handle((listResult, err) -> {
+                    dispatcher.accept(sender, () -> {
+                        if (err != null) {
+                            sendError(sender, msg, err);
+                            return;
+                        }
+                        MailUser user = listResult.user();
+                        var result = listResult.page();
+                        Component header = miniMessage().deserialize(msg.adminCmdHeader)
+                                .append(Component.text(
+                                        user.key().asMinimalString() + " (" + result.totalItems() + " total, page "
+                                                + result.page() + "/" + result.totalPages() + ")",
+                                        NamedTextColor.YELLOW));
+                        sender.sendMessage(header);
+                        for (Mail mail : result.items()) {
+                            String subject = mail.subject().isBlank() ? "(no subject)" : mail.subject();
+                            String flags = (mail.read() ? "READ" : "UNREAD")
+                                    + (mail.isCod() ? ", COD=" + mail.codStatus().name() : "")
+                                    + (!mail.attachments().isEmpty()
+                                            ? ", att=" + mail.unclaimedAttachmentCount() + "/" + mail.attachments().size()
+                                            : "");
+                            sender.sendMessage(Component.text("  ", NamedTextColor.GRAY)
+                                    .append(UiComponents.copyableId(mail.id(), msg))
+                                    .appendSpace()
+                                    .append(Component.text(subject, NamedTextColor.WHITE))
+                                    .append(Component.text(" | from " + mail.sender().name() + " | " + flags,
+                                            NamedTextColor.AQUA)));
+                        }
+                    });
+                    return null;
+                });
     }
 
     private static LiteralArgumentBuilder<CommandSourceStack> buildInfoNode(MailServiceImpl mailService) {
@@ -244,42 +276,59 @@ public final class AdminMailCommands {
                         .then(Commands.literal("read")
                                 .executes(ctx -> executeDeleteAll(
                                         ctx.getSource().getSender(),
-                                        ctx.getArgument("user", MailUser.class),
+                                        ctx.getArgument("user", MailUserRef.class),
                                         true,
                                         mailService)))
                         .then(Commands.literal("all")
                                 .executes(ctx -> executeDeleteAll(
                                         ctx.getSource().getSender(),
-                                        ctx.getArgument("user", MailUser.class),
+                                        ctx.getArgument("user", MailUserRef.class),
                                         false,
                                         mailService))));
     }
 
     private static int executeDeleteAll(
             CommandSender sender,
-            MailUser target,
+            MailUserRef targetRef,
             boolean readOnly,
             MailServiceImpl mailService) {
-        String actor = MailServiceImpl.actorLabel(sender);
-        MailBox.executor().supplyAsync(() -> {
-            List<UUID> ids = await(dataStore().mails()
-                    .getMails(target, readOnly ? TriState.TRUE : TriState.NOT_SET, Integer.MAX_VALUE, 0))
-                    .stream()
-                    .map(StoredMail::id)
-                    .toList();
-            return mailService.adminDeleteBulk(actor, target, ids, true).join();
-        }).whenComplete((result, err) -> {
-            if (err != null) {
-                replyError(sender, err);
-                return;
-            }
-            replyPrefixed(sender, miniMessage().deserialize(
-                    messages().adminCmdDeleteAllSuccess,
-                    Placeholder.unparsed("count", String.valueOf(result.succeeded())),
-                    Placeholder.unparsed("target", target.key().asMinimalString()),
-                    Placeholder.unparsed("skipped", String.valueOf(result.skipped()))));
-        });
+        executeDeleteAllAsync(sender, targetRef, readOnly, mailService, dataStore(), messages(), AdminMailCommands::dispatchToSender);
         return Command.SINGLE_SUCCESS;
+    }
+
+    static CompletableFuture<Void> executeDeleteAllAsync(
+            CommandSender sender,
+            MailUserRef targetRef,
+            boolean readOnly,
+            MailServiceImpl mailService,
+            DataStore store,
+            Messages msg,
+            BiConsumer<CommandSender, Runnable> dispatcher) {
+        String actor = MailServiceImpl.actorLabel(sender);
+        record DeleteAllResult(MailUser target, BulkOperationResult result) {
+        }
+        return targetRef.resolveRequired(store)
+                .thenCompose(target -> store.mails()
+                        .getMails(target, readOnly ? TriState.TRUE : TriState.NOT_SET, Integer.MAX_VALUE, 0)
+                        .thenCompose(mails -> {
+                            List<UUID> ids = mails.stream().map(StoredMail::id).toList();
+                            return mailService.adminDeleteBulk(actor, target, ids, true)
+                                    .thenApply(res -> new DeleteAllResult(target, res));
+                        }))
+                .handle((deleteResult, err) -> {
+                    dispatcher.accept(sender, () -> {
+                        if (err != null) {
+                            sendError(sender, msg, err);
+                            return;
+                        }
+                        sendPrefixed(sender, msg, miniMessage().deserialize(
+                                msg.adminCmdDeleteAllSuccess,
+                                Placeholder.unparsed("count", String.valueOf(deleteResult.result().succeeded())),
+                                Placeholder.unparsed("target", deleteResult.target().key().asMinimalString()),
+                                Placeholder.unparsed("skipped", String.valueOf(deleteResult.result().skipped()))));
+                    });
+                    return null;
+                });
     }
 
     private static LiteralArgumentBuilder<CommandSourceStack> buildReadNode(MailServiceImpl mailService) {
@@ -514,8 +563,8 @@ public final class AdminMailCommands {
                                 .then(Commands.argument("content", StringArgumentType.greedyString())
                                         .executes(ctx -> executeAdminSend(
                                                 ctx.getSource().getSender(),
-                                                SystemMailUser.SYSTEM_USER,
-                                                ctx.getArgument("target", MailUser.class),
+                                                CompletableFuture.completedFuture(SystemMailUser.SYSTEM_USER),
+                                                ctx.getArgument("target", MailUserRef.class),
                                                 ctx.getArgument("subject", String.class),
                                                 ctx.getArgument("content", String.class),
                                                 mailService)))));
@@ -527,10 +576,10 @@ public final class AdminMailCommands {
                         .then(Commands.argument("target", MailUserArgumentType.create())
                                 .then(Commands.argument("subject", StringArgumentType.string())
                                         .then(Commands.argument("content", StringArgumentType.greedyString())
-                                                .executes(ctx -> executeAdminSend(
+                                                .executes(ctx -> executeAdminSendAs(
                                                         ctx.getSource().getSender(),
-                                                        ctx.getArgument("sender", MailUser.class),
-                                                        ctx.getArgument("target", MailUser.class),
+                                                        ctx.getArgument("sender", MailUserRef.class),
+                                                        ctx.getArgument("target", MailUserRef.class),
                                                         ctx.getArgument("subject", String.class),
                                                         ctx.getArgument("content", String.class),
                                                         mailService))))));
@@ -538,30 +587,80 @@ public final class AdminMailCommands {
 
     private static int executeAdminSend(
             CommandSender commandSender,
-            MailUser mailSender,
-            MailUser receiver,
+            CompletableFuture<MailUser> mailSenderFuture,
+            MailUserRef receiverRef,
             String subject,
             String content,
             MailServiceImpl mailService) {
-        mailService.adminSendMail(
-                MailServiceImpl.actorLabel(commandSender),
-                mailSender,
-                receiver,
+        executeAdminSendAsync(
+                commandSender,
+                mailSenderFuture,
+                receiverRef,
                 subject,
                 content,
-                List.of(),
-                0.0).whenComplete((mail, err) -> {
-                    if (err != null) {
-                        replyError(commandSender, err);
-                        return;
-                    }
-                    replyPrefixed(commandSender, miniMessage().deserialize(
-                            messages().adminCmdSendSuccess,
-                            Placeholder.unparsed("id", mail.id().toString()),
-                            Placeholder.unparsed("sender", mail.sender().key().asMinimalString()),
-                            Placeholder.unparsed("target", mail.receiver().key().asMinimalString())));
-                });
+                mailService,
+                dataStore(),
+                messages(),
+                AdminMailCommands::dispatchToSender);
         return Command.SINGLE_SUCCESS;
+    }
+
+    private static int executeAdminSendAs(
+            CommandSender commandSender,
+            MailUserRef senderRef,
+            MailUserRef receiverRef,
+            String subject,
+            String content,
+            MailServiceImpl mailService) {
+        DataStore store = dataStore();
+        executeAdminSendAsync(
+                commandSender,
+                senderRef.resolveRequired(store),
+                receiverRef,
+                subject,
+                content,
+                mailService,
+                store,
+                messages(),
+                AdminMailCommands::dispatchToSender);
+        return Command.SINGLE_SUCCESS;
+    }
+
+    static CompletableFuture<Void> executeAdminSendAsync(
+            CommandSender commandSender,
+            CompletableFuture<MailUser> mailSenderFuture,
+            MailUserRef receiverRef,
+            String subject,
+            String content,
+            MailServiceImpl mailService,
+            DataStore store,
+            Messages msg,
+            BiConsumer<CommandSender, Runnable> dispatcher) {
+        String actor = MailServiceImpl.actorLabel(commandSender);
+        return mailSenderFuture
+                .thenCompose(mailSender -> receiverRef.resolveRequired(store)
+                        .thenCompose(receiver -> mailService.adminSendMail(
+                                actor,
+                                mailSender,
+                                receiver,
+                                subject,
+                                content,
+                                List.of(),
+                                0.0)))
+                .handle((mail, err) -> {
+                    dispatcher.accept(commandSender, () -> {
+                        if (err != null) {
+                            sendError(commandSender, msg, err);
+                            return;
+                        }
+                        sendPrefixed(commandSender, msg, miniMessage().deserialize(
+                                msg.adminCmdSendSuccess,
+                                Placeholder.unparsed("id", mail.id().toString()),
+                                Placeholder.unparsed("sender", mail.sender().key().asMinimalString()),
+                                Placeholder.unparsed("target", mail.receiver().key().asMinimalString())));
+                    });
+                    return null;
+                });
     }
 
     private static LiteralArgumentBuilder<CommandSourceStack> buildMetaNode(MailServiceImpl mailService) {
@@ -661,11 +760,29 @@ public final class AdminMailCommands {
                 Placeholder.unparsed("error", UiManager.describeError(err))));
     }
 
+    private static void sendPrefixed(CommandSender sender, Messages msg, Component body) {
+        sender.sendMessage(miniMessage().deserialize(msg.adminCmdHeader).append(body));
+    }
+
+    private static void sendError(CommandSender sender, Messages msg, Throwable err) {
+        sendPrefixed(sender, msg, miniMessage().deserialize(
+                msg.adminCmdError,
+                Placeholder.unparsed("error", UiManager.describeError(err))));
+    }
+
     private static void reply(CommandSender sender, Component message) {
+        dispatchToSender(sender, () -> sender.sendMessage(message));
+    }
+
+    private static void dispatchToSender(CommandSender sender, Runnable task) {
         if (sender instanceof Player player) {
-            ThreadUtils.runSync(player, () -> player.sendMessage(message));
+            ThreadUtils.runSync(player, () -> {
+                if (player.isOnline()) {
+                    task.run();
+                }
+            });
         } else {
-            sender.sendMessage(message);
+            task.run();
         }
     }
 }
