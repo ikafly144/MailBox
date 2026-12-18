@@ -7,7 +7,7 @@ import net.sabafly.mailbox.common.model.SystemMailUser;
 import net.sabafly.mailbox.common.storage.h2.H2DataStore;
 import net.sabafly.mailbox.common.concurrent.AsyncExecutor;
 import net.sabafly.mailbox.common.event.EventBusImpl;
-import net.sabafly.mailbox.paper.service.UserServiceImpl;
+import net.sabafly.mailbox.common.service.UserServiceImpl;
 import net.sabafly.mailbox.api.exception.MailException;
 import net.sabafly.mailbox.api.model.MailUser;
 import net.sabafly.mailbox.api.model.UserStatus;

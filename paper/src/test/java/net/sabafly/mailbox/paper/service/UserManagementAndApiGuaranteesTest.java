@@ -1,13 +1,15 @@
 package net.sabafly.mailbox.paper.service;
 
+import net.sabafly.mailbox.common.service.UserServiceImpl;
+
 import net.sabafly.mailbox.common.concurrent.AsyncExecutor;
 import net.sabafly.mailbox.common.event.EventBusImpl;
 import net.sabafly.mailbox.common.service.UserLifecycleGuard;
 
 import net.kyori.adventure.key.Key;
 import net.kyori.adventure.util.TriState;
-import net.sabafly.mailbox.paper.configuration.Config;
-import net.sabafly.mailbox.paper.configuration.Messages;
+import net.sabafly.mailbox.common.configuration.Config;
+import net.sabafly.mailbox.common.configuration.Messages;
 import net.sabafly.mailbox.paper.database.ItemCodec;
 import net.sabafly.mailbox.paper.mail.PlayerMailUser;
 import net.sabafly.mailbox.common.model.SystemMailUser;
@@ -176,7 +178,7 @@ class UserManagementAndApiGuaranteesTest {
                 eventBus,
                 evictedStats::add,
                 (mailId, returnToSender) -> mailService.adminForceCancelCod("system:unregister", mailId, returnToSender),
-                (id, name) -> offlinePlayers.computeIfAbsent(id, _ -> mockOfflinePlayer(id, name)),
+                new PaperUserFactory((id, name) -> offlinePlayers.computeIfAbsent(id, _ -> mockOfflinePlayer(id, name))),
                 lifecycleGuard);
 
         templateService = new TemplateServiceImpl(
@@ -422,11 +424,11 @@ class UserManagementAndApiGuaranteesTest {
         UserServiceImpl slaveUsers = new UserServiceImpl(
                 slaveStore, executor, eventBus, _ -> {},
                 (_, _) -> CompletableFuture.completedFuture(null),
-                (id, name) -> {
+                new PaperUserFactory((id, name) -> {
                     OfflinePlayer op = mockOfflinePlayer(id, name);
                     offlinePlayers.put(id, op);
                     return op;
-                },
+                }),
                 new UserLifecycleGuard());
         MailException listAllEx = assertThrowsMailException(() -> slaveUsers.listAll().join());
         assertEquals(MailException.ErrorCode.UNSUPPORTED_OPERATION, listAllEx.errorCode());

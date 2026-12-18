@@ -1,10 +1,10 @@
 package net.sabafly.mailbox.paper.listener;
 
-import net.sabafly.mailbox.paper.MailBox;
+import net.sabafly.mailbox.paper.MailBoxPaper;
 import net.sabafly.mailbox.paper.schedule.ScheduleManager;
-import net.sabafly.mailbox.paper.service.PlayerMailStatsCache;
+import net.sabafly.mailbox.common.service.PlayerMailStatsCache;
 import net.sabafly.mailbox.paper.service.TemplateServiceImpl;
-import net.sabafly.mailbox.paper.service.UserServiceImpl;
+import net.sabafly.mailbox.common.service.UserServiceImpl;
 import net.sabafly.mailbox.api.event.PlayerRegisterEvent;
 import net.sabafly.mailbox.api.exception.MailException;
 import net.sabafly.mailbox.api.model.PlayerUser;
@@ -72,15 +72,15 @@ public class PlayerListener implements Listener {
     }
 
     private PlayerUser resolveOrAutoRegister(Player player) {
-        Optional<PlayerUser> synced = userService.syncPlayerProfile(player).join();
+        Optional<PlayerUser> synced = userService.syncPlayerProfile(player.getUniqueId(), player.getName()).join();
         if (synced.isPresent()) {
             return synced.get();
         }
-        if (!MailBox.config().registration.autoRegisterOnJoin) {
+        if (!MailBoxPaper.config().registration.autoRegisterOnJoin) {
             return null;
         }
         try {
-            return userService.registerPlayer(player, PlayerRegisterEvent.Source.AUTO_JOIN).join();
+            return userService.registerPlayer(player.getUniqueId(), player.getName(), PlayerRegisterEvent.Source.AUTO_JOIN).join();
         } catch (CompletionException e) {
             Throwable cause = e.getCause();
             if (cause instanceof MailException mailEx) {
@@ -88,7 +88,7 @@ public class PlayerListener implements Listener {
                     return null;
                 }
                 if (mailEx.errorCode() == MailException.ErrorCode.USER_ALREADY_EXISTS) {
-                    return userService.syncPlayerProfile(player).join().orElse(null);
+                    return userService.syncPlayerProfile(player.getUniqueId(), player.getName()).join().orElse(null);
                 }
             }
             LOGGER.warn("Failed to auto-register player {} ({}) on join",

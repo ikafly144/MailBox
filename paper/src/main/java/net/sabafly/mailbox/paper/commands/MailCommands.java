@@ -24,7 +24,7 @@ import net.sabafly.mailbox.api.module.ModuleContainer;
 import net.sabafly.mailbox.api.module.ModuleDescriptor;
 import net.sabafly.mailbox.api.module.ModuleState;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
-import net.sabafly.mailbox.paper.MailBox;
+import net.sabafly.mailbox.paper.MailBoxPaper;
 import net.sabafly.mailbox.paper.notification.NotificationService;
 import net.sabafly.mailbox.paper.notification.NotificationChannel;
 import net.sabafly.mailbox.paper.notification.NotificationPermissions;
@@ -41,7 +41,7 @@ import net.sabafly.mailbox.paper.commands.arguments.MailTemplateArgumentType;
 import net.sabafly.mailbox.paper.commands.arguments.MailTemplateRef;
 import net.sabafly.mailbox.paper.commands.arguments.MailUserArgumentType;
 import net.sabafly.mailbox.paper.commands.arguments.MailUserRef;
-import net.sabafly.mailbox.paper.configuration.Messages;
+import net.sabafly.mailbox.common.configuration.Messages;
 import net.sabafly.mailbox.paper.mail.IAttachment;
 import net.sabafly.mailbox.paper.mail.MailTemplateImpl;
 import net.sabafly.mailbox.api.model.PlayerUser;
@@ -51,7 +51,7 @@ import net.sabafly.mailbox.paper.mail.attachments.CurrencyAttachment;
 import net.sabafly.mailbox.paper.service.MailServiceImpl;
 import net.sabafly.mailbox.paper.ui.core.UiComponents;
 import net.sabafly.mailbox.paper.ui.core.UiManager;
-import net.sabafly.mailbox.paper.utils.DateUtils;
+import net.sabafly.mailbox.common.utils.DateUtils;
 import net.sabafly.mailbox.paper.utils.EconomyUtils;
 import net.sabafly.mailbox.paper.utils.ThreadUtils;
 import org.bukkit.command.CommandSender;
@@ -79,11 +79,11 @@ import net.sabafly.mailbox.api.exception.MailException;
 import net.sabafly.mailbox.api.service.TemplateService;
 import net.sabafly.mailbox.api.storage.DataStore;
 import net.sabafly.mailbox.api.storage.TemplateStore;
-import static net.sabafly.mailbox.paper.MailBox.dataStore;
-import static net.sabafly.mailbox.paper.MailBox.messages;
+import static net.sabafly.mailbox.paper.MailBoxPaper.dataStore;
+import static net.sabafly.mailbox.paper.MailBoxPaper.messages;
 
 /**
- * Brigadier command tree for MailBox.
+ * Brigadier command tree for MailBoxPaper.
  *
  * <p>All storage-backed command handlers execute asynchronously on storage/worker
  * futures and return {@link Command#SINGLE_SUCCESS} immediately to Brigadier before
@@ -97,7 +97,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
         private static final SimpleCommandExceptionType ERROR_PLAYER_REQUIRED = new SimpleCommandExceptionType(
                         () -> "Player required");
 
-        private final MailBox plugin;
+        private final MailBoxPaper plugin;
 
         private static CompletableFuture<TemplateStore> templateStoreAsync(DataStore store) {
                 return store.templates()
@@ -123,7 +123,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
         }
         private final MailServiceImpl mailService;
 
-        public MailCommands(MailBox plugin, MailServiceImpl mailService) {
+        public MailCommands(MailBoxPaper plugin, MailServiceImpl mailService) {
                 this.plugin = Objects.requireNonNull(plugin, "plugin");
                 this.mailService = Objects.requireNonNull(mailService, "mailService");
         }
@@ -140,7 +140,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                 .requires(context -> context.getSender()
                                                                                 .hasPermission("mailbox.admin"))
                                                                 .executes(context -> {
-                                                                        MailBox.reload();
+                                                                        MailBoxPaper.reload();
                                                                         context.getSource().getSender().sendMessage(
                                                                                         miniMessage().deserialize(
                                                                                                         messages().reloadSuccess));
@@ -156,7 +156,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                                         .getExecutor() instanceof Player player)) {
                                                                                 throw ERROR_PLAYER_REQUIRED.create();
                                                                         }
-                                                                        MailBox.uiManager().openTemplates(player);
+                                                                        MailBoxPaper.uiManager().openTemplates(player);
                                                                         return Command.SINGLE_SUCCESS;
                                                                 })
                                                                 .then(Commands.literal("send")
@@ -184,7 +184,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                                                                                         templateRef,
                                                                                                                                         dataStore(),
                                                                                                                                         StorageMapper.DEFAULT,
-                                                                                                                                        MailBox.api().templates(),
+                                                                                                                                        MailBoxPaper.api().templates(),
                                                                                                                                         messages(),
                                                                                                                                         MailCommands::dispatchToSender);
                                                                                                                         return Command.SINGLE_SUCCESS;
@@ -430,7 +430,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                                 })));
                 typeNode.then(Commands.literal("money")
                                 .requires(_ -> EconomyUtils.isAvailable())
-                                .requires(ctx -> MailBox.tryExtensions()
+                                .requires(ctx -> MailBoxPaper.tryExtensions()
                                                 .map(ext -> CurrencyPermissions.hasAnyCurrencyPermission(
                                                                 ctx.getSender(), ext.availableCurrencies()))
                                                 .orElse(false))
@@ -441,7 +441,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                                                 .suggests((ctx, builder) -> {
                                                                                                         String remaining = builder.getRemainingLowerCase();
                                                                                                         String stripped = remaining.startsWith("\"") ? remaining.substring(1) : remaining;
-                                                                                                        MailBox.tryExtensions().ifPresent(ext -> {
+                                                                                                        MailBoxPaper.tryExtensions().ifPresent(ext -> {
                                                                                                                 for (ResolvedCurrency resolved : ext.availableCurrencies()) {
                                                                                                                         if (!CurrencyPermissions.hasPermission(ctx.getSource().getSender(), resolved.id())) {
                                                                                                                                 continue;
@@ -483,7 +483,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                 return attachmentName(argNode, builderSupplier);
                         }
                 };
-                MailBox.tryExtensions().ifPresent(ext -> {
+                MailBoxPaper.tryExtensions().ifPresent(ext -> {
                         for (AttachmentCommandContributor contributor : ext.attachmentCommandContributors()) {
                                 typeNode.then(contributor.buildNode(support));
                         }
@@ -628,9 +628,9 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                 untilRaw,
                                 dataStore(),
                                 StorageMapper.DEFAULT,
-                                MailBox.api().templates(),
+                                MailBoxPaper.api().templates(),
                                 messages(),
-                                MailBox.config().mail.dateFormat,
+                                MailBoxPaper.config().mail.dateFormat,
                                 MailCommands::dispatchToSender);
                 return Command.SINGLE_SUCCESS;
         }
@@ -1116,7 +1116,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                         if (!(context.getSource().getExecutor() instanceof Player player)) {
                                                 throw ERROR_PLAYER_REQUIRED.create();
                                         }
-                                        MailBox.uiManager().openRegistration(player);
+                                        MailBoxPaper.uiManager().openRegistration(player);
                                         return Command.SINGLE_SUCCESS;
                                 });
         }
@@ -1129,7 +1129,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                         if (!(context.getSource().getExecutor() instanceof Player player)) {
                                                 throw ERROR_PLAYER_REQUIRED.create();
                                         }
-                                        MailBox.uiManager().openInbox(player);
+                                        MailBoxPaper.uiManager().openInbox(player);
                                         return Command.SINGLE_SUCCESS;
                                 })
                                 .then(Commands.literal("of")
@@ -1147,7 +1147,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                                         player,
                                                                                         sourceRef,
                                                                                         dataStore(),
-                                                                                        MailBox.uiManager()::openInbox,
+                                                                                        MailBoxPaper.uiManager()::openInbox,
                                                                                         MailCommands::dispatchToSender);
                                                                         return Command.SINGLE_SUCCESS;
                                                                 })));
@@ -1182,7 +1182,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                         if (!(context.getSource().getExecutor() instanceof Player player)) {
                                                 throw ERROR_PLAYER_REQUIRED.create();
                                         }
-                                        MailBox.uiManager().openCompose(player, null);
+                                        MailBoxPaper.uiManager().openCompose(player, null);
                                         return Command.SINGLE_SUCCESS;
                                 })
                                 .then(Commands.argument("to", MailUserArgumentType.withPermission())
@@ -1199,7 +1199,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                         isAdmin,
                                                                         dataStore(),
                                                                         messages(),
-                                                                        MailBox.uiManager()::openCompose,
+                                                                        MailBoxPaper.uiManager()::openCompose,
                                                                         MailCommands::dispatchToSender);
                                                         return Command.SINGLE_SUCCESS;
                                                 }));
@@ -1241,7 +1241,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                         if (!(context.getSource().getExecutor() instanceof Player player)) {
                                                 throw ERROR_PLAYER_REQUIRED.create();
                                         }
-                                        MailBox.uiManager().openNotificationSettings(player);
+                                        MailBoxPaper.uiManager().openNotificationSettings(player);
                                         return Command.SINGLE_SUCCESS;
                                 })
                                 .then(Commands.literal("list")
@@ -1250,7 +1250,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                 throw ERROR_PLAYER_REQUIRED.create();
                                                         }
                                                         var msg = messages();
-                                                        MailBox.notificationService().listChannelStatuses(player)
+                                                        MailBoxPaper.notificationService().listChannelStatuses(player)
                                                                         .whenComplete((statuses, err) -> ThreadUtils.runSync(player, () -> {
                                                                                 if (err != null) {
                                                                                         player.sendMessage(Component.text(UiManager.describeError(err), NamedTextColor.RED));
@@ -1310,9 +1310,9 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                 return Commands.argument("channel", StringArgumentType.word())
                                 .suggests((ctx, builder) -> {
                                         String remaining = builder.getRemainingLowerCase();
-                                        var cfg = MailBox.config();
+                                        var cfg = MailBoxPaper.config();
                                         var subject = ctx.getSource().getExecutor() instanceof Player p ? p : ctx.getSource().getSender();
-                                        MailBox.tryExtensions().ifPresent(ext -> {
+                                        MailBoxPaper.tryExtensions().ifPresent(ext -> {
                                                 for (NotificationChannel channel : ext.availableNotificationChannels()) {
                                                         String canonicalId = channel.id().trim().toLowerCase(Locale.ROOT);
                                                         if (cfg.notification.channel(canonicalId).enabled
@@ -1328,7 +1328,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
 
         private static void executeNotifyToggle(Player player, String channelId) {
                 var msg = messages();
-                MailBox.notificationService().toggleChannel(player, channelId, null)
+                MailBoxPaper.notificationService().toggleChannel(player, channelId, null)
                                 .whenComplete((toggleResult, err) -> ThreadUtils.runSync(player, () -> {
                                         if (err != null) {
                                                 player.sendMessage(Component.text(UiManager.describeError(err), NamedTextColor.RED));
@@ -1343,7 +1343,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                         if (toggleResult.superseded()) {
                                                 return;
                                         }
-                                        Component channelName = MailBox.tryExtensions()
+                                        Component channelName = MailBoxPaper.tryExtensions()
                                                         .flatMap(ext -> ext.notificationChannel(channelId))
                                                         .map(NotificationChannel::displayName)
                                                         .orElse(Component.text(channelId));
@@ -1377,13 +1377,13 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
 
         private static void executeNotifyEnable(Player player, String channelId) {
                 var msg = messages();
-                MailBox.notificationService().requestEnableChannel(player, channelId, null)
+                MailBoxPaper.notificationService().requestEnableChannel(player, channelId, null)
                                 .whenComplete((result, err) -> ThreadUtils.runSync(player, () -> {
                                         if (err != null) {
                                                 player.sendMessage(Component.text(UiManager.describeError(err), NamedTextColor.RED));
                                                 return;
                                         }
-                                        Component channelName = MailBox.tryExtensions()
+                                        Component channelName = MailBoxPaper.tryExtensions()
                                                         .flatMap(ext -> ext.notificationChannel(channelId))
                                                         .map(NotificationChannel::displayName)
                                                         .orElse(Component.text(channelId));
@@ -1407,7 +1407,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
 
         private static void executeNotifyDisable(Player player, String channelId) {
                 var msg = messages();
-                MailBox.notificationService().disableChannel(player, channelId)
+                MailBoxPaper.notificationService().disableChannel(player, channelId)
                                 .whenComplete((found, err) -> ThreadUtils.runSync(player, () -> {
                                         if (err != null) {
                                                 player.sendMessage(Component.text(UiManager.describeError(err), NamedTextColor.RED));
@@ -1419,7 +1419,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                 Placeholder.unparsed("channel", channelId)));
                                                 return;
                                         }
-                                        Component channelName = MailBox.tryExtensions()
+                                        Component channelName = MailBoxPaper.tryExtensions()
                                                         .flatMap(ext -> ext.notificationChannel(channelId))
                                                         .map(NotificationChannel::displayName)
                                                         .orElse(Component.text(channelId));
@@ -1459,7 +1459,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                         com.mojang.brigadier.suggestion.SuggestionsBuilder builder,
                         @org.jspecify.annotations.Nullable ModuleState filterState) {
                 String remaining = builder.getRemainingLowerCase();
-                for (ModuleContainer container : MailBox.api().modules().all()) {
+                for (ModuleContainer container : MailBoxPaper.api().modules().all()) {
                         if (filterState != null && container.state() != filterState) {
                                 continue;
                         }
@@ -1472,11 +1472,11 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
         }
 
         private static int executeModuleList(CommandSender sender) {
-                var modules = MailBox.api().modules().all().stream()
+                var modules = MailBoxPaper.api().modules().all().stream()
                                 .sorted(java.util.Comparator.comparing(c -> c.descriptor().id()))
                                 .toList();
                 if (modules.isEmpty()) {
-                        sender.sendMessage(Component.text("No MailBox modules registered.", NamedTextColor.GRAY));
+                        sender.sendMessage(Component.text("No MailBoxPaper modules registered.", NamedTextColor.GRAY));
                         return Command.SINGLE_SUCCESS;
                 }
                 sender.sendMessage(Component.text("MailBox Modules (" + modules.size() + "):", NamedTextColor.GOLD));
@@ -1492,7 +1492,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
         }
 
         private static int executeModuleInfo(CommandSender sender, String id) {
-                var found = MailBox.api().modules().find(id);
+                var found = MailBoxPaper.api().modules().find(id);
                 if (found.isEmpty()) {
                         sender.sendMessage(Component.text("Unknown module: " + id, NamedTextColor.RED));
                         return Command.SINGLE_SUCCESS;
@@ -1545,10 +1545,10 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
 
         private static int executeModuleEnable(CommandSender sender, String id) {
                 try {
-                        boolean restartRequired = MailBox.api().modules().find(id)
+                        boolean restartRequired = MailBoxPaper.api().modules().find(id)
                                         .map(c -> c.descriptor().restartRequired())
                                         .orElse(false);
-                        boolean changed = MailBox.api().modules().enable(id);
+                        boolean changed = MailBoxPaper.api().modules().enable(id);
                         if (changed && restartRequired) {
                                 sender.sendMessage(Component.text(
                                                 "Scheduled module '" + id + "' to be enabled on next restart.",
@@ -1570,10 +1570,10 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
 
         private static int executeModuleDisable(CommandSender sender, String id) {
                 try {
-                        boolean restartRequired = MailBox.api().modules().find(id)
+                        boolean restartRequired = MailBoxPaper.api().modules().find(id)
                                         .map(c -> c.descriptor().restartRequired())
                                         .orElse(false);
-                        boolean changed = MailBox.api().modules().disable(id);
+                        boolean changed = MailBoxPaper.api().modules().disable(id);
                         if (changed && restartRequired) {
                                 sender.sendMessage(Component.text(
                                                 "Scheduled module '" + id + "' to be disabled on next restart.",

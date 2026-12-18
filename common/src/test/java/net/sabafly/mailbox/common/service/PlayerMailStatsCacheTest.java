@@ -1,8 +1,8 @@
-package net.sabafly.mailbox.paper.service;
+package net.sabafly.mailbox.common.service;
 
 import net.sabafly.mailbox.common.concurrent.AsyncExecutor;
 
-import net.sabafly.mailbox.paper.configuration.Config;
+import net.sabafly.mailbox.common.configuration.Config;
 import net.sabafly.mailbox.api.storage.DataStore;
 import net.sabafly.mailbox.api.storage.MailStore;
 import net.sabafly.mailbox.api.storage.PlayerMailStats;

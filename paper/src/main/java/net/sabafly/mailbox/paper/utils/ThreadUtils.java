@@ -1,6 +1,6 @@
 package net.sabafly.mailbox.paper.utils;
 
-import net.sabafly.mailbox.paper.MailBox;
+import net.sabafly.mailbox.paper.MailBoxPaper;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.jetbrains.annotations.NotNull;
@@ -12,7 +12,7 @@ public class ThreadUtils {
     }
 
     public static void runSync(@NotNull Runnable runnable) {
-        Bukkit.getGlobalRegionScheduler().execute(MailBox.getInstance(), runnable);
+        Bukkit.getGlobalRegionScheduler().execute(MailBoxPaper.getInstance(), runnable);
     }
 
     public static void runSync(@NotNull Player player, @NotNull Runnable runnable) {
@@ -20,7 +20,7 @@ public class ThreadUtils {
     }
 
     public static boolean runSync(@NotNull Player player, @NotNull Runnable runnable, @Nullable Runnable retired) {
-        return player.getScheduler().run(MailBox.getInstance(), _ -> runnable.run(), retired) != null;
+        return player.getScheduler().run(MailBoxPaper.getInstance(), _ -> runnable.run(), retired) != null;
     }
 
 }

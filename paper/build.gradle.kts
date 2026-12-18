@@ -65,7 +65,7 @@ dependencies {
 
 paper {
     name = pluginArtifactName
-    main = "net.sabafly.mailbox.paper.MailBox"
+    main = "net.sabafly.mailbox.paper.MailBoxPaper"
     apiVersion = "1.21.6"
     authors = listOf("ikafly144")
     website = "https://github.com/ikafly144/MailBox"

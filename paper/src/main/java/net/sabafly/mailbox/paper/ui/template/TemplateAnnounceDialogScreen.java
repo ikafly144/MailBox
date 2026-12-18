@@ -8,8 +8,8 @@ import io.papermc.paper.registry.data.dialog.input.DialogInput;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
-import net.sabafly.mailbox.paper.MailBox;
-import net.sabafly.mailbox.paper.configuration.Messages;
+import net.sabafly.mailbox.paper.MailBoxPaper;
+import net.sabafly.mailbox.common.configuration.Messages;
 import net.sabafly.mailbox.paper.mail.MailTemplateImpl;
 import net.sabafly.mailbox.paper.service.TemplateServiceImpl;
 import net.sabafly.mailbox.paper.ui.core.ScreenNavigator;
@@ -17,7 +17,7 @@ import net.sabafly.mailbox.paper.ui.core.UiManager;
 import net.sabafly.mailbox.paper.ui.dialog.ConfirmDialogScreen;
 import net.sabafly.mailbox.paper.ui.dialog.DialogBuilderHelper;
 import net.sabafly.mailbox.paper.ui.dialog.DialogScreen;
-import net.sabafly.mailbox.paper.utils.DateUtils;
+import net.sabafly.mailbox.common.utils.DateUtils;
 import org.bukkit.entity.Player;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
@@ -30,7 +30,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 
 import static net.kyori.adventure.text.minimessage.MiniMessage.miniMessage;
-import static net.sabafly.mailbox.paper.MailBox.messages;
+import static net.sabafly.mailbox.paper.MailBoxPaper.messages;
 
 @SuppressWarnings("UnstableApiUsage")
 @NullMarked
@@ -65,7 +65,7 @@ public class TemplateAnnounceDialogScreen extends DialogScreen {
 
     private Dialog createDialog(int registeredPlayers) {
         Messages msg = messages();
-        String dateFormat = MailBox.config().mail.dateFormat;
+        String dateFormat = MailBoxPaper.config().mail.dateFormat;
 
         List<DialogBody> body = new ArrayList<>();
         if (errorMessage != null) {

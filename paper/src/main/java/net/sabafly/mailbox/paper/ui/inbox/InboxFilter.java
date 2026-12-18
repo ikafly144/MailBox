@@ -1,6 +1,6 @@
 package net.sabafly.mailbox.paper.ui.inbox;
 
-import net.sabafly.mailbox.paper.configuration.Messages;
+import net.sabafly.mailbox.common.configuration.Messages;
 import net.sabafly.mailbox.api.query.AttachmentFilter;
 import net.sabafly.mailbox.api.query.CodFilter;
 import net.sabafly.mailbox.api.query.ReadFilter;

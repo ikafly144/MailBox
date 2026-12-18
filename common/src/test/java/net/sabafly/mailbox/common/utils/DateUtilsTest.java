@@ -1,4 +1,4 @@
-package net.sabafly.mailbox.paper.utils;
+package net.sabafly.mailbox.common.utils;
 
 import org.junit.jupiter.api.Test;
 

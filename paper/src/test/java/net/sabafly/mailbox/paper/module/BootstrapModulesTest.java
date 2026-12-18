@@ -27,7 +27,7 @@ import net.sabafly.mailbox.api.module.ModulePhase;
 import net.sabafly.mailbox.common.event.EventBusImpl;
 import net.sabafly.mailbox.common.module.ModuleManagerImpl;
 import net.sabafly.mailbox.paper.commands.MailCommands;
-import net.sabafly.mailbox.paper.configuration.ConfigLoader;
+import net.sabafly.mailbox.common.configuration.ConfigLoader;
 import net.sabafly.mailbox.paper.module.builtin.commands.CommandsModule;
 import net.sabafly.mailbox.paper.module.builtin.quickactions.QuickActionsModule;
 import net.sabafly.mailbox.paper.module.extension.ApiExtensionBridge;
@@ -226,8 +226,8 @@ class BootstrapModulesTest {
         when(player.getUniqueId()).thenReturn(playerId);
         extensions.notificationChannel("api-chan").orElseThrow().send(
                 player,
-                new net.sabafly.mailbox.paper.notification.MailNotification(
-                        net.sabafly.mailbox.paper.notification.NotificationKind.NEW_MAIL, 1, false));
+                new net.sabafly.mailbox.api.extension.MailNotification(
+                        net.sabafly.mailbox.api.extension.NotificationKind.NEW_MAIL, 1, false));
         assertTrue(sent.get());
 
         // Disable module -> all bridged extensions are automatically unregistered

@@ -1,10 +1,14 @@
 package net.sabafly.mailbox.paper.notification;
 
+import net.sabafly.mailbox.api.extension.NotificationKind;
+
+import net.sabafly.mailbox.api.extension.MailNotification;
+
 import net.kyori.adventure.sound.Sound;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.util.TriState;
-import net.sabafly.mailbox.paper.configuration.Config;
-import net.sabafly.mailbox.paper.configuration.Messages;
+import net.sabafly.mailbox.common.configuration.Config;
+import net.sabafly.mailbox.common.configuration.Messages;
 import net.sabafly.mailbox.api.storage.LoginNotificationSummary;
 import org.bukkit.entity.Player;
 import org.junit.jupiter.api.Test;

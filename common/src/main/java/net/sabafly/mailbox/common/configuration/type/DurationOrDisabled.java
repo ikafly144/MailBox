@@ -1,4 +1,4 @@
-package net.sabafly.mailbox.paper.configuration.type;
+package net.sabafly.mailbox.common.configuration.type;
 
 import org.spongepowered.configurate.serialize.ScalarSerializer;
 import org.spongepowered.configurate.serialize.SerializationException;

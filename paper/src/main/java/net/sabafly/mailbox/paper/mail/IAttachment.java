@@ -2,7 +2,7 @@ package net.sabafly.mailbox.paper.mail;
 
 import net.kyori.adventure.nbt.CompoundBinaryTag;
 import net.kyori.adventure.text.Component;
-import net.sabafly.mailbox.paper.MailBox;
+import net.sabafly.mailbox.paper.MailBoxPaper;
 import net.sabafly.mailbox.paper.database.ItemCodec;
 import net.sabafly.mailbox.paper.mail.attachments.CommandAttachment;
 import net.sabafly.mailbox.paper.mail.attachments.CurrencyAttachment;
@@ -143,7 +143,7 @@ public interface IAttachment<T extends IAttachment<T, C>, C extends AttachmentCo
                 receivedTime,
                 expireTime,
                 codec,
-                MailBox.tryExtensions().orElse(null));
+                MailBoxPaper.tryExtensions().orElse(null));
     }
 
     static IAttachment<?, ?> deserialize(
@@ -188,7 +188,7 @@ public interface IAttachment<T extends IAttachment<T, C>, C extends AttachmentCo
                 return handler.get().deserializeLegacy(
                         uuid, name, received, data, previewItem, receivedTime, expireTime, codec);
             } catch (RuntimeException e) {
-                MailBox.logger().warn(
+                MailBoxPaper.logger().warn(
                         "Failed to deserialize attachment {} of type {}; preserving losslessly as UnknownAttachment",
                         uuid, type.asString(), e);
                 return UnknownAttachment.fromRawBytes(
@@ -196,7 +196,7 @@ public interface IAttachment<T extends IAttachment<T, C>, C extends AttachmentCo
             }
         }
 
-        // Standalone unit-test fallback when MailBox plugin/ModuleExtensions is not booted
+        // Standalone unit-test fallback when MailBoxPaper plugin/ModuleExtensions is not booted
         if (type.equals(AttachmentType.ITEM)) {
             return ItemAttachment.deserialize(uuid, name, received, data, previewItem, receivedTime, expireTime, codec);
         } else if (type.equals(AttachmentType.CURRENCY)) {
@@ -211,7 +211,7 @@ public interface IAttachment<T extends IAttachment<T, C>, C extends AttachmentCo
     }
 
     static IAttachment<?, ?> fromApi(Attachment<?> attachment) {
-        return convertFromApi(attachment, false, MailBox.tryExtensions().orElse(null));
+        return convertFromApi(attachment, false, MailBoxPaper.tryExtensions().orElse(null));
     }
 
     static IAttachment<?, ?> fromApi(Attachment<?> attachment, @Nullable ModuleExtensions extensions) {
@@ -219,7 +219,7 @@ public interface IAttachment<T extends IAttachment<T, C>, C extends AttachmentCo
     }
 
     static IAttachment<?, ?> templateFromApi(Attachment<?> attachment) {
-        return convertFromApi(attachment, true, MailBox.tryExtensions().orElse(null));
+        return convertFromApi(attachment, true, MailBoxPaper.tryExtensions().orElse(null));
     }
 
     static IAttachment<?, ?> templateFromApi(Attachment<?> attachment, @Nullable ModuleExtensions extensions) {

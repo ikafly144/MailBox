@@ -1,4 +1,4 @@
-package net.sabafly.mailbox.paper.configuration;
+package net.sabafly.mailbox.common.configuration;
 
 import org.spongepowered.configurate.objectmapping.ConfigSerializable;
 import org.spongepowered.configurate.objectmapping.meta.Comment;

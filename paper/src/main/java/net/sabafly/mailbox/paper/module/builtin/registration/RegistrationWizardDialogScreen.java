@@ -5,8 +5,8 @@ import io.papermc.paper.registry.data.dialog.body.DialogBody;
 import io.papermc.paper.registry.data.dialog.type.DialogType;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
-import net.sabafly.mailbox.paper.MailBox;
-import net.sabafly.mailbox.paper.configuration.Messages;
+import net.sabafly.mailbox.paper.MailBoxPaper;
+import net.sabafly.mailbox.common.configuration.Messages;
 import net.sabafly.mailbox.paper.mail.PlayerMailUser;
 import net.sabafly.mailbox.paper.ui.core.ScreenNavigator;
 import net.sabafly.mailbox.paper.ui.dialog.DialogBuilderHelper;
@@ -46,7 +46,7 @@ final class RegistrationWizardDialogScreen extends DialogScreen {
 
     @Override
     protected CompletableFuture<Dialog> buildDialog() {
-        Messages msg = MailBox.messages();
+        Messages msg = MailBoxPaper.messages();
         String address = PlayerMailUser.keyOf(viewer).asMinimalString();
 
         Component title = miniMessage().deserialize(msg.registrationWizardTitle);
@@ -74,7 +74,7 @@ final class RegistrationWizardDialogScreen extends DialogScreen {
     private void handleConfirm() {
         userService.registerPlayer(viewer.getUniqueId(), viewer.getName())
                 .whenComplete((user, throwable) -> ThreadUtils.runSync(viewer, () -> {
-                    Messages msg = MailBox.messages();
+                    Messages msg = MailBoxPaper.messages();
                     if (throwable != null) {
                         Throwable root = unwrap(throwable);
                         if (root instanceof MailException mailException) {
@@ -88,7 +88,7 @@ final class RegistrationWizardDialogScreen extends DialogScreen {
                                 return;
                             }
                         }
-                        MailBox.logger().error("Failed to register player {} via registration wizard", viewer.getName(), throwable);
+                        MailBoxPaper.logger().error("Failed to register player {} via registration wizard", viewer.getName(), throwable);
                         viewer.sendMessage(miniMessage().deserialize(msg.registrationWizardFailed));
                         return;
                     }

@@ -7,7 +7,7 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.JoinConfiguration;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
-import net.sabafly.mailbox.paper.MailBox;
+import net.sabafly.mailbox.paper.MailBoxPaper;
 import net.sabafly.mailbox.paper.module.extension.ResolvedCurrency;
 import net.sabafly.mailbox.paper.module.extension.CurrencyPermissions;
 import net.sabafly.mailbox.paper.module.extension.ModuleExtensions;
@@ -15,9 +15,9 @@ import net.sabafly.mailbox.paper.mail.attachments.CurrencyAttachment;
 import java.util.regex.Matcher;
 import java.math.BigDecimal;
 import net.sabafly.mailbox.paper.module.extension.AttachmentUiContributor;
-import net.sabafly.mailbox.paper.configuration.Config;
-import net.sabafly.mailbox.paper.configuration.Messages;
-import net.sabafly.mailbox.paper.configuration.type.Duration;
+import net.sabafly.mailbox.common.configuration.Config;
+import net.sabafly.mailbox.common.configuration.Messages;
+import net.sabafly.mailbox.common.configuration.type.Duration;
 import net.sabafly.mailbox.paper.mail.IAttachment;
 import net.sabafly.mailbox.paper.mail.attachments.ItemAttachment;
 import net.sabafly.mailbox.paper.ui.core.DialogClickScope;
@@ -42,8 +42,8 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 
 import static net.kyori.adventure.text.minimessage.MiniMessage.miniMessage;
-import static net.sabafly.mailbox.paper.MailBox.config;
-import static net.sabafly.mailbox.paper.MailBox.messages;
+import static net.sabafly.mailbox.paper.MailBoxPaper.config;
+import static net.sabafly.mailbox.paper.MailBoxPaper.messages;
 
 @SuppressWarnings("UnstableApiUsage")
 @NullMarked
@@ -192,7 +192,7 @@ public class AttachmentListDialogScreen extends DialogScreen {
         }
 
         if (!codMode) {
-            List<ResolvedCurrency> currencies = MailBox.tryExtensions()
+            List<ResolvedCurrency> currencies = MailBoxPaper.tryExtensions()
                     .map(ModuleExtensions::availableCurrencies)
                     .orElse(List.of())
                     .stream()
@@ -287,7 +287,7 @@ public class AttachmentListDialogScreen extends DialogScreen {
                 refresh();
             }
         };
-        MailBox.tryExtensions().ifPresent(ext -> {
+        MailBoxPaper.tryExtensions().ifPresent(ext -> {
             for (AttachmentUiContributor contributor : ext.attachmentUiContributors()) {
                 if (contributor.isAvailable(viewer, codMode)) {
                     actions.addAll(contributor.buildButtons(contributorContext));

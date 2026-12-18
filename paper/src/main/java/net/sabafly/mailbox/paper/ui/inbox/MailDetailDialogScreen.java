@@ -6,10 +6,10 @@ import io.papermc.paper.registry.data.dialog.body.DialogBody;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
-import net.sabafly.mailbox.paper.MailBox;
+import net.sabafly.mailbox.paper.MailBoxPaper;
 import net.sabafly.mailbox.paper.commands.arguments.MailUserArgumentType;
-import net.sabafly.mailbox.paper.configuration.Config;
-import net.sabafly.mailbox.paper.configuration.Messages;
+import net.sabafly.mailbox.common.configuration.Config;
+import net.sabafly.mailbox.common.configuration.Messages;
 import net.sabafly.mailbox.paper.service.MailServiceImpl;
 import net.sabafly.mailbox.paper.ui.compose.ComposeDialogScreen;
 import net.sabafly.mailbox.paper.ui.core.DialogClickScope;
@@ -19,7 +19,7 @@ import net.sabafly.mailbox.paper.ui.core.UiManager;
 import net.sabafly.mailbox.paper.ui.dialog.ConfirmDialogScreen;
 import net.sabafly.mailbox.paper.ui.dialog.DialogBuilderHelper;
 import net.sabafly.mailbox.paper.ui.dialog.DialogScreen;
-import net.sabafly.mailbox.paper.utils.DateUtils;
+import net.sabafly.mailbox.common.utils.DateUtils;
 import net.sabafly.mailbox.paper.utils.EconomyUtils;
 import net.sabafly.mailbox.paper.utils.ThreadUtils;
 import net.sabafly.mailbox.paper.mail.IAttachment;
@@ -41,8 +41,8 @@ import java.util.concurrent.CompletableFuture;
 
 import static net.kyori.adventure.text.minimessage.MiniMessage.miniMessage;
 import static net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText;
-import static net.sabafly.mailbox.paper.MailBox.config;
-import static net.sabafly.mailbox.paper.MailBox.messages;
+import static net.sabafly.mailbox.paper.MailBoxPaper.config;
+import static net.sabafly.mailbox.paper.MailBoxPaper.messages;
 
 @SuppressWarnings("UnstableApiUsage")
 @NullMarked
@@ -248,7 +248,7 @@ public class MailDetailDialogScreen extends DialogScreen {
                 viewer,
                 navigator,
                 mailService,
-                MailBox.api().users(),
+                MailBoxPaper.api().users(),
                 mail.sender().key().asMinimalString(),
                 replySubject,
                 mail.id()));

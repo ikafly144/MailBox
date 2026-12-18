@@ -1,7 +1,7 @@
 package net.sabafly.mailbox.paper.mail.attachments;
 
 import net.kyori.adventure.text.Component;
-import net.sabafly.mailbox.paper.MailBox;
+import net.sabafly.mailbox.paper.MailBoxPaper;
 import net.sabafly.mailbox.paper.mail.IAttachment;
 import net.sabafly.mailbox.api.attachment.Attachment;
 import net.sabafly.mailbox.api.attachment.AttachmentContent;
@@ -62,7 +62,7 @@ public abstract class BaseAttachment<T extends BaseAttachment<T, C>, C extends A
         if (explicit != null) {
             return explicit;
         }
-        return MailBox.tryConfig().map(c -> c.mail.getExpirationDuration()).orElse(null);
+        return MailBoxPaper.tryConfig().map(c -> c.mail.getExpirationDuration()).orElse(null);
     }
 
     @Override

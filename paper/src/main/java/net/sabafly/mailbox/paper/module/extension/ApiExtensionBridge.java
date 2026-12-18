@@ -12,9 +12,8 @@ import net.sabafly.mailbox.common.module.RuntimeExtensionRegistrar;
 import net.sabafly.mailbox.paper.database.ItemCodec;
 import net.sabafly.mailbox.paper.mail.IAttachment;
 import net.sabafly.mailbox.paper.mail.attachments.UnknownAttachment;
-import net.sabafly.mailbox.paper.notification.MailNotification;
+import net.sabafly.mailbox.api.extension.MailNotification;
 import net.sabafly.mailbox.paper.notification.NotificationChannel;
-import net.sabafly.mailbox.paper.notification.NotificationKind;
 import org.bukkit.OfflinePlayer;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
@@ -185,14 +184,12 @@ public final class ApiExtensionBridge implements RuntimeExtensionRegistrar {
 
             @Override
             public void send(Player player, MailNotification notification) {
-                channel.send(player.getUniqueId(), toApiNotification(notification));
+                channel.send(player.getUniqueId(), notification);
             }
 
             @Override
             public void sendBatch(Player player, List<MailNotification> notifications) {
-                channel.sendBatch(player.getUniqueId(), notifications.stream()
-                        .map(ApiExtensionBridge::toApiNotification)
-                        .toList());
+                channel.sendBatch(player.getUniqueId(), notifications);
             }
 
             @Override
@@ -305,17 +302,6 @@ public final class ApiExtensionBridge implements RuntimeExtensionRegistrar {
         }
         return new ApiAttachmentAdapter<>(
                 decoded, handler, id, name, received, payload, previewItem, receivedTime, expireDuration);
-    }
-
-    private static net.sabafly.mailbox.api.extension.MailNotification toApiNotification(MailNotification notification) {
-        net.sabafly.mailbox.api.extension.NotificationKind kind = switch (notification.kind()) {
-            case NEW_MAIL -> net.sabafly.mailbox.api.extension.NotificationKind.NEW_MAIL;
-            case UNREAD_MAIL -> net.sabafly.mailbox.api.extension.NotificationKind.UNREAD_MAIL;
-            case UNRECEIVED_ATTACHMENT -> net.sabafly.mailbox.api.extension.NotificationKind.UNRECEIVED_ATTACHMENT;
-            case PENDING_COD_MAIL -> net.sabafly.mailbox.api.extension.NotificationKind.PENDING_COD_MAIL;
-        };
-        return new net.sabafly.mailbox.api.extension.MailNotification(
-                kind, notification.count(), notification.loginSummary());
     }
 
     private static NotificationChannel.ActivationResult fromApiActivationResult(

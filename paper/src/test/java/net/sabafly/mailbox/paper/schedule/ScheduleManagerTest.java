@@ -3,8 +3,8 @@ package net.sabafly.mailbox.paper.schedule;
 import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
 import net.kyori.adventure.key.Key;
 import net.kyori.adventure.util.TriState;
-import net.sabafly.mailbox.paper.MailBox;
-import net.sabafly.mailbox.paper.configuration.Config;
+import net.sabafly.mailbox.paper.MailBoxPaper;
+import net.sabafly.mailbox.common.configuration.Config;
 import net.sabafly.mailbox.paper.database.ItemCodec;
 import net.sabafly.mailbox.paper.mail.IAttachment;
 import net.sabafly.mailbox.paper.mail.MailTemplateImpl;
@@ -103,7 +103,7 @@ class ScheduleManagerTest {
 
         RecordingScheduler scheduler = new RecordingScheduler();
         ScheduleManager manager = new ScheduleManager(
-                mock(MailBox.class),
+                mock(MailBoxPaper.class),
                 store,
                 StorageMapper.DEFAULT,
                 mock(MailServiceImpl.class),
@@ -139,7 +139,7 @@ class ScheduleManagerTest {
 
         RecordingScheduler scheduler = new RecordingScheduler();
         ScheduleManager manager = new ScheduleManager(
-                mock(MailBox.class),
+                mock(MailBoxPaper.class),
                 store,
                 StorageMapper.DEFAULT,
                 mock(MailServiceImpl.class),
@@ -179,7 +179,7 @@ class ScheduleManagerTest {
 
         RecordingScheduler scheduler = new RecordingScheduler();
         ScheduleManager manager = new ScheduleManager(
-                mock(MailBox.class),
+                mock(MailBoxPaper.class),
                 store,
                 StorageMapper.DEFAULT,
                 mock(MailServiceImpl.class),
@@ -216,7 +216,7 @@ class ScheduleManagerTest {
 
         RecordingScheduler scheduler = new RecordingScheduler();
         ScheduleManager manager = new ScheduleManager(
-                mock(MailBox.class),
+                mock(MailBoxPaper.class),
                 store,
                 StorageMapper.DEFAULT,
                 mock(MailServiceImpl.class),
@@ -247,7 +247,7 @@ class ScheduleManagerTest {
 
         RecordingScheduler scheduler = new RecordingScheduler();
         ScheduleManager manager = new ScheduleManager(
-                mock(MailBox.class),
+                mock(MailBoxPaper.class),
                 store,
                 StorageMapper.DEFAULT,
                 mock(MailServiceImpl.class),
@@ -292,7 +292,7 @@ class ScheduleManagerTest {
         Map<UUID, Player> onlinePlayers = Map.of(onlineId, onlinePlayer);
 
         ScheduleManager manager = new ScheduleManager(
-                mock(MailBox.class),
+                mock(MailBoxPaper.class),
                 store,
                 StorageMapper.DEFAULT,
                 mock(MailServiceImpl.class),
@@ -348,7 +348,7 @@ class ScheduleManagerTest {
 
         RecordingScheduler failingScheduler = new RecordingScheduler();
         ScheduleManager failingManager = new ScheduleManager(
-                mock(MailBox.class),
+                mock(MailBoxPaper.class),
                 failingStore,
                 StorageMapper.DEFAULT,
                 mock(MailServiceImpl.class),
@@ -382,7 +382,7 @@ class ScheduleManagerTest {
 
         RecordingScheduler noopScheduler = new RecordingScheduler();
         ScheduleManager noopManager = new ScheduleManager(
-                mock(MailBox.class),
+                mock(MailBoxPaper.class),
                 noopStore,
                 StorageMapper.DEFAULT,
                 mock(MailServiceImpl.class),
@@ -440,7 +440,7 @@ class ScheduleManagerTest {
                 disabledId, disabledPlayer,
                 unregisteredId, unregisteredPlayer);
         ScheduleManager manager = new ScheduleManager(
-                mock(MailBox.class),
+                mock(MailBoxPaper.class),
                 store,
                 StorageMapper.DEFAULT,
                 mock(MailServiceImpl.class),
@@ -537,7 +537,7 @@ class ScheduleManagerTest {
                         Map.of(new UserTemplateKey(activeId, templateId, 1), now.minusMinutes(10))));
 
         ScheduleManager manager = new ScheduleManager(
-                mock(MailBox.class),
+                mock(MailBoxPaper.class),
                 store,
                 StorageMapper.DEFAULT,
                 mock(MailServiceImpl.class),
@@ -582,7 +582,7 @@ class ScheduleManagerTest {
                 .thenReturn(CompletableFuture.completedFuture(Set.of()));
 
         ScheduleManager manager = new ScheduleManager(
-                mock(MailBox.class),
+                mock(MailBoxPaper.class),
                 store,
                 StorageMapper.DEFAULT,
                 mock(MailServiceImpl.class),
@@ -697,14 +697,14 @@ class ScheduleManagerTest {
         Config config = new Config();
         config.cod.enabled = true;
 
-        try (var mockedMailBox = Mockito.mockStatic(MailBox.class);
+        try (var mockedMailBox = Mockito.mockStatic(MailBoxPaper.class);
                 var mockedEconomy = Mockito.mockStatic(EconomyUtils.class)) {
-            mockedMailBox.when(MailBox::config).thenReturn(config);
-            mockedMailBox.when(MailBox::tryConfig).thenReturn(Optional.of(config));
+            mockedMailBox.when(MailBoxPaper::config).thenReturn(config);
+            mockedMailBox.when(MailBoxPaper::tryConfig).thenReturn(Optional.of(config));
             mockedEconomy.when(EconomyUtils::isAvailable).thenReturn(true);
 
             ScheduleManager manager = new ScheduleManager(
-                    mock(MailBox.class),
+                    mock(MailBoxPaper.class),
                     store,
                     mapper,
                     mock(MailServiceImpl.class),
@@ -785,7 +785,7 @@ class ScheduleManagerTest {
                         Map.of(disabledSenderTemplateId, mapper.toStoredTemplate(templateWithDisabledSender))));
 
         ScheduleManager manager = new ScheduleManager(
-                mock(MailBox.class),
+                mock(MailBoxPaper.class),
                 store,
                 mapper,
                 mock(MailServiceImpl.class),

@@ -1,9 +1,13 @@
 package net.sabafly.mailbox.paper.notification;
 
+import net.sabafly.mailbox.api.extension.NotificationKind;
+
+import net.sabafly.mailbox.api.extension.MailNotification;
+
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
-import net.sabafly.mailbox.paper.configuration.Config;
-import net.sabafly.mailbox.paper.configuration.Messages;
+import net.sabafly.mailbox.common.configuration.Config;
+import net.sabafly.mailbox.common.configuration.Messages;
 import net.sabafly.mailbox.api.storage.LoginNotificationSummary;
 import net.sabafly.mailbox.api.storage.NotificationStore;
 import net.sabafly.mailbox.paper.ui.core.ScreenNavigator;

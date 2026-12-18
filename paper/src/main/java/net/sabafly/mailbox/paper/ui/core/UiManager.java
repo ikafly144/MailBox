@@ -1,11 +1,11 @@
 package net.sabafly.mailbox.paper.ui.core;
 
 import net.kyori.adventure.text.Component;
-import net.sabafly.mailbox.paper.MailBox;
+import net.sabafly.mailbox.paper.MailBoxPaper;
 import net.sabafly.mailbox.common.module.ModuleManagerImpl;
 import net.sabafly.mailbox.paper.service.MailServiceImpl;
 import net.sabafly.mailbox.paper.service.TemplateServiceImpl;
-import net.sabafly.mailbox.paper.service.UserServiceImpl;
+import net.sabafly.mailbox.common.service.UserServiceImpl;
 import net.sabafly.mailbox.paper.ui.compose.ComposeDialogScreen;
 import net.sabafly.mailbox.paper.ui.dialog.NoticeDialogScreen;
 import net.sabafly.mailbox.paper.ui.inbox.InboxDialogScreen;
@@ -116,7 +116,7 @@ public final class UiManager implements Listener, MailBoxUI {
     public void openNotificationSettings(Player viewer) {
         Objects.requireNonNull(viewer, "viewer");
         ScreenNavigator nav = navigator(viewer);
-        nav.openRoot(new NotificationSettingsDialogScreen(viewer, nav, MailBox.notificationService()));
+        nav.openRoot(new NotificationSettingsDialogScreen(viewer, nav, MailBoxPaper.notificationService()));
     }
 
     public void openInbox(Player viewer) {
@@ -131,7 +131,7 @@ public final class UiManager implements Listener, MailBoxUI {
                         MailUser owner = opt.get();
                         if (!owner.isActive()) {
                             ThreadUtils.runSync(viewer, () -> viewer.sendMessage(
-                                    miniMessage().deserialize(MailBox.messages().userDisabled)));
+                                    miniMessage().deserialize(MailBoxPaper.messages().userDisabled)));
                             return;
                         }
                         openInbox(viewer, owner, versioned.lifecycleGeneration());
@@ -144,7 +144,7 @@ public final class UiManager implements Listener, MailBoxUI {
                     }));
                 })
                 .exceptionally(throwable -> {
-                    MailBox.logger().error("Failed to open inbox for {}", viewer.getName(), throwable);
+                    MailBoxPaper.logger().error("Failed to open inbox for {}", viewer.getName(), throwable);
                     return null;
                 });
     }
@@ -155,9 +155,9 @@ public final class UiManager implements Listener, MailBoxUI {
                     if (opt.isPresent()) {
                         MailUser user = opt.get();
                         if (!user.isActive()) {
-                            viewer.sendMessage(miniMessage().deserialize(MailBox.messages().userDisabled));
+                            viewer.sendMessage(miniMessage().deserialize(MailBoxPaper.messages().userDisabled));
                         } else {
-                            viewer.sendMessage(miniMessage().deserialize(MailBox.messages().userAlreadyRegistered));
+                            viewer.sendMessage(miniMessage().deserialize(MailBoxPaper.messages().userAlreadyRegistered));
                         }
                         return;
                     }
@@ -168,7 +168,7 @@ public final class UiManager implements Listener, MailBoxUI {
                     });
                 }))
                 .exceptionally(throwable -> {
-                    MailBox.logger().error("Failed to open registration for {}", viewer.getName(), throwable);
+                    MailBoxPaper.logger().error("Failed to open registration for {}", viewer.getName(), throwable);
                     return null;
                 });
     }
@@ -177,7 +177,7 @@ public final class UiManager implements Listener, MailBoxUI {
         boolean handled = moduleManager != null
                 && moduleManager.openPlayerRegistration(viewer.getUniqueId(), viewer.getName(), onRegistered);
         if (!handled) {
-            viewer.sendMessage(miniMessage().deserialize(MailBox.messages().userNotRegistered));
+            viewer.sendMessage(miniMessage().deserialize(MailBoxPaper.messages().userNotRegistered));
         }
     }
 
@@ -212,8 +212,8 @@ public final class UiManager implements Listener, MailBoxUI {
                     && inbox.lifecycleGeneration() <= lifecycleGeneration)) {
                 nav.closeAll();
                 String message = reason == UserServiceImpl.InboxCloseReason.UNREGISTERED
-                        ? MailBox.messages().userNotRegistered
-                        : MailBox.messages().userDisabled;
+                        ? MailBoxPaper.messages().userNotRegistered
+                        : MailBoxPaper.messages().userDisabled;
                 player.sendMessage(miniMessage().deserialize(message));
             }
         });
@@ -226,7 +226,7 @@ public final class UiManager implements Listener, MailBoxUI {
                         MailUser sender = opt.get();
                         if (!sender.isActive()) {
                             ThreadUtils.runSync(viewer, () -> viewer.sendMessage(
-                                    miniMessage().deserialize(MailBox.messages().userDisabled)));
+                                    miniMessage().deserialize(MailBoxPaper.messages().userDisabled)));
                             return;
                         }
                         String recipientAddress = recipient != null ? recipient.key().asMinimalString() : "";
@@ -243,7 +243,7 @@ public final class UiManager implements Listener, MailBoxUI {
                     }));
                 })
                 .exceptionally(throwable -> {
-                    MailBox.logger().error("Failed to open compose screen for {}", viewer.getName(), throwable);
+                    MailBoxPaper.logger().error("Failed to open compose screen for {}", viewer.getName(), throwable);
                     return null;
                 });
     }

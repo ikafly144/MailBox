@@ -3,7 +3,7 @@ package net.sabafly.mailbox.paper.utils;
 import net.kyori.adventure.text.ComponentLike;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;
-import net.sabafly.mailbox.paper.MailBox;
+import net.sabafly.mailbox.paper.MailBoxPaper;
 import org.bukkit.OfflinePlayer;
 import org.jetbrains.annotations.NotNull;
 
@@ -19,7 +19,7 @@ public final class PlaceholderUtils {
     }
 
     public static @NotNull String setPlaceholder(OfflinePlayer player, @NotNull String message) {
-        return MailBox.tryExtensions()
+        return MailBoxPaper.tryExtensions()
                 .map(ext -> ext.resolvePlaceholders(player, message))
                 .orElse(message);
     }

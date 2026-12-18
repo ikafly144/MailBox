@@ -6,7 +6,7 @@ import net.sabafly.mailbox.common.service.UserLifecycleGuard;
 
 import net.kyori.adventure.key.Key;
 import net.kyori.adventure.util.TriState;
-import net.sabafly.mailbox.paper.configuration.Config;
+import net.sabafly.mailbox.common.configuration.Config;
 import net.sabafly.mailbox.paper.database.ItemCodec;
 import net.sabafly.mailbox.common.storage.h2.H2DataStore;
 import net.sabafly.mailbox.paper.storage.StorageMapper;
@@ -146,7 +146,7 @@ class TemplateAnnouncementTest {
                 vaultEnabled::get,
                 new EventBusImpl()::post,
                 (player, task) -> task.run(),
-                net.sabafly.mailbox.paper.configuration.Messages::new,
+                net.sabafly.mailbox.common.configuration.Messages::new,
                 MailServiceImpl.EconomyOperations.vaultDefault(),
                 MailServiceImpl.PayoutAttachmentFactory.vaultDefault(),
                 invalidatedPlayers::add);

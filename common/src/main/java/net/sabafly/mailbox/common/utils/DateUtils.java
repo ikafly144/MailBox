@@ -1,7 +1,7 @@
-package net.sabafly.mailbox.paper.utils;
+package net.sabafly.mailbox.common.utils;
 
-import net.sabafly.mailbox.paper.MailBox;
-import net.sabafly.mailbox.paper.configuration.Config;
+import net.sabafly.mailbox.common.MailBox;
+import net.sabafly.mailbox.common.configuration.Config;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 

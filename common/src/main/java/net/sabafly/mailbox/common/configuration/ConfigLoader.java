@@ -1,9 +1,9 @@
-package net.sabafly.mailbox.paper.configuration;
+package net.sabafly.mailbox.common.configuration;
 
 import net.sabafly.mailbox.common.configuration.LegacyConfigMigrator;
 
-import net.sabafly.mailbox.paper.configuration.type.DurationOrDisabledSerializer;
-import net.sabafly.mailbox.paper.configuration.type.DurationSerializer;
+import net.sabafly.mailbox.common.configuration.type.DurationOrDisabledSerializer;
+import net.sabafly.mailbox.common.configuration.type.DurationSerializer;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -258,7 +258,7 @@ public class ConfigLoader implements LegacyConfigMigrator {
         }
     }
 
-    void saveConfigNode(YamlConfigurationLoader loader, CommentedConfigurationNode node) throws Exception {
+    protected void saveConfigNode(YamlConfigurationLoader loader, CommentedConfigurationNode node) throws Exception {
         loader.save(node);
     }
 }

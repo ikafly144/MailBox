@@ -1,7 +1,7 @@
 package net.sabafly.mailbox.paper.module.builtin.vault;
 
 import net.milkbowl.vault.economy.Economy;
-import net.sabafly.mailbox.paper.MailBox;
+import net.sabafly.mailbox.paper.MailBoxPaper;
 import net.sabafly.mailbox.paper.module.extension.EconomyProvider;
 import net.sabafly.mailbox.paper.module.extension.ExtensionRegistration;
 import net.sabafly.mailbox.paper.module.extension.ModuleExtensions;
@@ -31,13 +31,13 @@ public final class VaultModule implements MailBoxModule {
 
     public static final String ID = "vault";
 
-    private final MailBox plugin;
+    private final MailBoxPaper plugin;
     private final ModuleExtensions extensions;
     private final Object stateLock = new Object();
     private boolean active;
     private final List<ExtensionRegistration> economyRegistrations = new ArrayList<>();
 
-    public VaultModule(MailBox plugin, ModuleExtensions extensions) {
+    public VaultModule(MailBoxPaper plugin, ModuleExtensions extensions) {
         this.plugin = Objects.requireNonNull(plugin, "plugin");
         this.extensions = Objects.requireNonNull(extensions, "extensions");
     }

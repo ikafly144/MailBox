@@ -1,4 +1,4 @@
-package net.sabafly.mailbox.paper.configuration;
+package net.sabafly.mailbox.common.configuration;
 
 /**
  * Supported locales for MailBox i18n.

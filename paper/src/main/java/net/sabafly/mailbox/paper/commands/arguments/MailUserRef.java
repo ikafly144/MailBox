@@ -1,7 +1,7 @@
 package net.sabafly.mailbox.paper.commands.arguments;
 
 import net.kyori.adventure.key.Key;
-import net.sabafly.mailbox.paper.MailBox;
+import net.sabafly.mailbox.paper.MailBoxPaper;
 import net.sabafly.mailbox.api.exception.MailException;
 import net.sabafly.mailbox.api.model.MailUser;
 import net.sabafly.mailbox.api.storage.DataStore;
@@ -27,7 +27,7 @@ public record MailUserRef(Key address) {
      * filtering out inactive users.
      */
     public CompletableFuture<Optional<MailUser>> resolve() {
-        return resolve(MailBox.dataStore());
+        return resolve(MailBoxPaper.dataStore());
     }
 
     /**
@@ -45,7 +45,7 @@ public record MailUserRef(Key address) {
      * failing with {@link MailException.ErrorCode#USER_NOT_FOUND} when missing or inactive.
      */
     public CompletableFuture<MailUser> resolveRequired() {
-        return resolveRequired(MailBox.dataStore());
+        return resolveRequired(MailBoxPaper.dataStore());
     }
 
     /**
