@@ -55,6 +55,27 @@ public record MailItem(CompoundBinaryTag nbt) {
     }
 
     /**
+     * Creates a minimal {@link MailItem} with the given namespaced item identifier and count {@code 1}.
+     */
+    public static MailItem of(Key itemId) {
+        return of(itemId, 1);
+    }
+
+    /**
+     * Creates a minimal {@link MailItem} with the given namespaced item identifier and stack count.
+     */
+    public static MailItem of(Key itemId, int count) {
+        Objects.requireNonNull(itemId, "itemId");
+        if (count < 1) {
+            throw new IllegalArgumentException("Item count must be >= 1, got: " + count);
+        }
+        return new MailItem(CompoundBinaryTag.builder()
+                .putString(KEY_ID, itemId.asString())
+                .putInt(KEY_COUNT, count)
+                .build());
+    }
+
+    /**
      * Decodes a {@link MailItem} from GZIP-compressed NBT bytes (such as those
      * produced by Paper's {@code ItemStack#serializeAsBytes()} or
      * {@link #toGzipBytes()}).
