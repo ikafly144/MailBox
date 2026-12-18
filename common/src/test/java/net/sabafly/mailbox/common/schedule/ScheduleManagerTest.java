@@ -852,4 +852,35 @@ class ScheduleManagerTest {
         assertDoesNotThrow(() -> manager.runPeriodicTick(false, true));
         verify(templateStore, never()).tryDeliverAutoSendMail(any(), any(), anyInt(), any(), any());
     }
+
+    @Test
+    void noOpSchedulerSkipsPeriodicAndCodTasksWithoutReportingActive() {
+        DataStore store = mock(DataStore.class);
+        when(store.id()).thenReturn("h2");
+        when(store.capabilities()).thenReturn(DataStoreCapabilities.fullLocal());
+        when(store.templates()).thenReturn(Optional.of(mock(TemplateStore.class)));
+
+        PlatformScheduler noOp = PlatformScheduler.noOp();
+        assertFalse(noOp.supportsScheduledTasks());
+
+        ScheduleManager manager = new ScheduleManager(
+                store,
+                testMapper(),
+                () -> {},
+                mock(NotificationService.class),
+                _ -> {},
+                noOp,
+                _ -> false,
+                List::of,
+                (_, _) -> TriState.NOT_SET,
+                Config::new,
+                () -> false,
+                LocalDateTime::now);
+
+        manager.start();
+        assertFalse(manager.isPeriodicSchedulingActive());
+        assertFalse(manager.isPeriodicTickActive());
+        assertFalse(manager.isCodSchedulingActive());
+        manager.stop();
+    }
 }

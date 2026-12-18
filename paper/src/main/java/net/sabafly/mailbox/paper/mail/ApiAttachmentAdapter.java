@@ -5,7 +5,10 @@ import net.kyori.adventure.text.Component;
 import net.sabafly.mailbox.api.attachment.Attachment;
 import net.sabafly.mailbox.api.attachment.AttachmentContent;
 import net.sabafly.mailbox.api.attachment.AttachmentType;
+import net.sabafly.mailbox.api.attachment.CurrencyContent;
+import net.sabafly.mailbox.api.attachment.CurrencyId;
 import net.sabafly.mailbox.api.attachment.MailItem;
+import net.sabafly.mailbox.paper.mail.attachments.CurrencyAttachment;
 import net.sabafly.mailbox.api.extension.AttachmentHandler;
 import net.sabafly.mailbox.api.paper.PaperMailItems;
 import org.bukkit.entity.Player;
@@ -197,5 +200,59 @@ public final class ApiAttachmentAdapter<C extends AttachmentContent<?>>
         return new ApiAttachmentAdapter<>(
                 delegate, handler, UUID.randomUUID(), plainName, false, payload,
                 previewItem.clone(), null, expireDuration);
+    }
+
+    @Override
+    public ApiAttachmentAdapter<C> withCurrency(CurrencyId currencyId) {
+        if (delegate.content() instanceof CurrencyContent currencyContent
+                && !currencyId.equals(currencyContent.currency())) {
+            CurrencyContent pinnedContent = new CurrencyContent(currencyContent.amount(), currencyId);
+            CompoundBinaryTag pinnedPayload = CurrencyAttachment.encodeNbt(currencyContent.amount(), currencyId);
+            Attachment<CurrencyContent> pinnedDelegate = new Attachment<>() {
+                @Override
+                public AttachmentType type() {
+                    return delegate.type();
+                }
+
+                @Override
+                public String name() {
+                    return delegate.name();
+                }
+
+                @Override
+                public Component displayName() {
+                    return delegate.displayName();
+                }
+
+                @Override
+                public CurrencyContent content() {
+                    return pinnedContent;
+                }
+
+                @Override
+                public @Nullable MailItem icon() {
+                    return delegate.icon();
+                }
+
+                @Override
+                public Component format() {
+                    return delegate.format();
+                }
+
+                @Override
+                public @Nullable Duration expireDuration() {
+                    return delegate.expireDuration();
+                }
+
+                @Override
+                public CompoundBinaryTag toNbt() {
+                    return pinnedPayload;
+                }
+            };
+            return new ApiAttachmentAdapter<>(
+                    pinnedDelegate, handler, id, plainName, opened, pinnedPayload,
+                    previewItem.clone(), receivedTime, expireDuration);
+        }
+        return this;
     }
 }

@@ -154,6 +154,24 @@ public class MailServiceImpl implements MailService {
     default CommonAttachment<?> create(double amount, @Nullable CurrencyId currency, @Nullable Duration expireDuration) {
       return create(amount, expireDuration);
     }
+
+    default boolean isSupported() {
+      return true;
+    }
+
+    static PayoutAttachmentFactory unsupported() {
+      return new PayoutAttachmentFactory() {
+        @Override
+        public CommonAttachment<?> create(double amount, @Nullable Duration expireDuration) {
+          throw new UnsupportedOperationException("No PayoutAttachmentFactory configured for this platform");
+        }
+
+        @Override
+        public boolean isSupported() {
+          return false;
+        }
+      };
+    }
   }
 
   private final DataStore dataStore;
@@ -406,6 +424,10 @@ public class MailServiceImpl implements MailService {
         return CompletableFuture.failedFuture(
             MailException.codDisabled("Cash on Delivery is disabled"));
       }
+      if (!payoutAttachmentFactory.isSupported()) {
+        return CompletableFuture.failedFuture(
+            MailException.codDisabled("Cash on Delivery payout attachments are not supported on this platform"));
+      }
       if (!playerRuntime.hasPermission(senderId, "mailbox.cod.send")) {
         return CompletableFuture.failedFuture(MailException.permissionDenied(
             "Missing mailbox.cod.send permission"));
@@ -442,6 +464,16 @@ public class MailServiceImpl implements MailService {
           CompletableFuture<ConsumedSendResources> consumeFuture = new CompletableFuture<>();
           runPlayerSync(senderId, () -> {
             try {
+              if (!MailPermissions.canSendTo(node -> playerRuntime.permissionValue(senderId, node), receiver.key())) {
+                consumeFuture.completeExceptionally(MailException.permissionDenied(
+                    "Cannot send mail to " + receiver.key().asMinimalString()));
+                return;
+              }
+              if (isCod && !playerRuntime.hasPermission(senderId, "mailbox.cod.send")) {
+                consumeFuture.completeExceptionally(MailException.permissionDenied(
+                    "Missing mailbox.cod.send permission"));
+                return;
+              }
               @Nullable String senderWorld = playerRuntime.worldName(senderId);
 
               boolean hasAllRequirements = attachments.stream().allMatch(a -> {
@@ -489,6 +521,7 @@ public class MailServiceImpl implements MailService {
               for (CommonAttachment<?> attachment : attachments) {
                 boolean ok;
                 @Nullable ResolvedCurrency attCurrency = null;
+                CommonAttachment<?> deliveredAttachment = attachment;
                 if (attachment.getType().equals(AttachmentType.CURRENCY)
                     && attachment.content() instanceof CurrencyContent va) {
                   attCurrency = economyOperations.resolveCurrency(va.currency()).orElse(null);
@@ -499,6 +532,18 @@ public class MailServiceImpl implements MailService {
                         MailException.permissionDenied(
                             "Missing " + CurrencyPermissions.permissionNode(attCurrency.id()) + " permission"));
                     return;
+                  }
+                  if (attCurrency != null && va.currency() == null) {
+                    deliveredAttachment = attachment.withCurrency(attCurrency.id());
+                    if (!(deliveredAttachment.content() instanceof CurrencyContent pinnedContent)
+                        || !attCurrency.id().equals(pinnedContent.currency())) {
+                      rollbackSendResources(senderId, charged ? totalPrice : 0.0, feeCurrency,
+                          consumed, attachmentCurrencies, senderWorld);
+                      consumeFuture.completeExceptionally(
+                          MailException.missingRequirements(
+                              "Currency attachment cannot pin resolved currency " + attCurrency.id()));
+                      return;
+                    }
                   }
                   ok = attCurrency != null
                       && attCurrency.withdraw(senderId, senderWorld, va.amount());
@@ -517,14 +562,7 @@ public class MailServiceImpl implements MailService {
                 if (attCurrency != null) {
                   attachmentCurrencies.put(attachment, attCurrency);
                 }
-                if (attachment.getType().equals(AttachmentType.CURRENCY)
-                        && attachment.content() instanceof CurrencyContent va
-                        && va.currency() == null
-                        && attCurrency != null) {
-                  deliveredAttachments.add(attachment.withCurrency(attCurrency.id()));
-                } else {
-                  deliveredAttachments.add(attachment);
-                }
+                deliveredAttachments.add(deliveredAttachment);
               }
               consumeFuture.complete(new ConsumedSendResources(
                   charged ? totalPrice : 0.0, feeCurrency, consumed, deliveredAttachments,
@@ -1068,6 +1106,10 @@ public class MailServiceImpl implements MailService {
           double tax = Math.round(price * clampedTaxRate) / 100.0;
           double netAmount = Math.max(0.0, Math.round((price - tax) * 100.0) / 100.0);
           if (mail.sender() instanceof PlayerUser && netAmount > 0.0) {
+            if (!payoutAttachmentFactory.isSupported()) {
+              throw MailException.codDisabled(
+                  "Cash on Delivery payout attachments are not supported on this platform");
+            }
             UUID senderId = mail.sender().id();
             if (!senderId.equals(payerId)) {
               guard.acquireSend(senderId, senderId);
@@ -1455,7 +1497,7 @@ public class MailServiceImpl implements MailService {
   }
 
   public String playerActorLabel(UUID playerId) {
-    return playerRuntime.playerName(playerId) + "(" + playerId + ")";
+    return "player:" + playerRuntime.playerName(playerId) + "(" + playerId + ")";
   }
 
   private void audit(

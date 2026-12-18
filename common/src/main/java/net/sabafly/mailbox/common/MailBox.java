@@ -535,9 +535,7 @@ public abstract class MailBox {
     }
 
     protected MailServiceImpl.PayoutAttachmentFactory createPayoutAttachmentFactory() {
-        return (amount, expireDuration) -> {
-            throw new UnsupportedOperationException("No PayoutAttachmentFactory configured for this platform");
-        };
+        return MailServiceImpl.PayoutAttachmentFactory.unsupported();
     }
 
     protected PlatformScheduler createPlatformScheduler() {

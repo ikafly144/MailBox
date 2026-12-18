@@ -8,6 +8,7 @@ import net.sabafly.mailbox.common.concurrent.AsyncExecutor;
 
 import net.kyori.adventure.key.Key;
 import net.kyori.adventure.nbt.CompoundBinaryTag;
+import net.kyori.adventure.text.Component;
 import net.kyori.adventure.util.TriState;
 import net.sabafly.mailbox.common.configuration.Config;
 import net.sabafly.mailbox.common.configuration.Messages;
@@ -851,6 +852,161 @@ class MailServiceCodTest {
                 MessageAttachment.class, returnedMail.attachmentsInternal().getFirst());
         assertEquals(oversizedText, net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText()
                 .serialize(returned.content().value()));
+    }
+
+    @Test
+    void unsupportedPayoutFactoryFailsCodSendAndPayBeforeCharging() {
+        java.util.concurrent.atomic.AtomicInteger withdrawCalls = new java.util.concurrent.atomic.AtomicInteger();
+        MailServiceImpl.EconomyOperations trackingOps = new MailServiceImpl.EconomyOperations() {
+            @Override public boolean has(UUID p, double a) { return true; }
+            @Override public boolean withdraw(UUID p, double a) { withdrawCalls.incrementAndGet(); return true; }
+            @Override public boolean deposit(UUID p, double a) { return true; }
+            @Override public String format(double a) { return String.format("$%.2f", a); }
+        };
+        MailServiceImpl unsupportedService = new MailServiceImpl(
+                database,
+                mapper,
+                executor,
+                () -> config,
+                vaultEnabled::get,
+                firedEvents::add,
+                playerRuntime,
+                Messages::new,
+                trackingOps,
+                MailServiceImpl.PayoutAttachmentFactory.unsupported(),
+                _ -> {});
+
+        // 1. sendFromPlayer with COD fails fast before charging
+        MessageAttachment att = new MessageAttachment(
+                UUID.randomUUID(), "Note", false, dummyIcon, LocalDateTime.now(), null, Component.text("Hi"));
+        CompletionException sendEx = assertThrows(CompletionException.class, () -> unsupportedService.sendFromPlayer(
+                sellerPlayer.getUniqueId(), buyerUser, "COD", "body", List.of(att), 100.0).join());
+        MailException sendCause = assertInstanceOf(MailException.class, sendEx.getCause());
+        assertEquals(MailException.ErrorCode.COD_DISABLED, sendCause.errorCode());
+        assertEquals(0, withdrawCalls.get());
+
+        // 2. payCod on an existing player-sent pending COD mail fails fast before charging buyer
+        MailImpl pendingCod = new MailImpl(
+                UUID.randomUUID(),
+                sellerUser,
+                buyerUser,
+                "Pending COD",
+                "body",
+                List.of(att),
+                false,
+                LocalDateTime.now(),
+                100.0,
+                CodStatus.PENDING,
+                LocalDateTime.now().plusHours(24),
+                null);
+        database.createMail(mapper.toStoredMail(pendingCod));
+
+        CompletionException payEx = assertThrows(CompletionException.class, () -> unsupportedService.payCod(
+                buyerPlayer.getUniqueId(), pendingCod.id()).join());
+        MailException payCause = assertInstanceOf(MailException.class, payEx.getCause());
+        assertEquals(MailException.ErrorCode.COD_DISABLED, payCause.errorCode());
+        assertEquals(0, withdrawCalls.get());
+        StoredMail unchanged = database.getMail(pendingCod.id()).orElseThrow();
+        assertEquals(CodStatus.PENDING, unchanged.codStatus());
+    }
+
+    @Test
+    void sendFromPlayerReChecksPermissionsInsideSyncBlockBeforeConsuming() {
+        java.util.concurrent.atomic.AtomicBoolean consumed = new java.util.concurrent.atomic.AtomicBoolean();
+        MessageAttachment trackingAtt = new MessageAttachment(
+                UUID.randomUUID(), "Note", false, dummyIcon, LocalDateTime.now(), null, Component.text("Hi")) {
+            @Override
+            public boolean consumeRequirement(Player player) {
+                consumed.set(true);
+                return true;
+            }
+        };
+
+        // Revoke send permission right before the player-sync closure executes
+        mailService.setPlayerSyncScheduler((playerId, task, retired) -> {
+            when(sellerPlayer.permissionValue(anyString())).thenReturn(TriState.FALSE);
+            task.run();
+            return true;
+        });
+
+        CompletionException ex = assertThrows(CompletionException.class, () -> mailService.sendFromPlayer(
+                sellerPlayer.getUniqueId(), buyerUser, "Hello", "body", List.of(trackingAtt)).join());
+        MailException cause = assertInstanceOf(MailException.class, ex.getCause());
+        assertEquals(MailException.ErrorCode.PERMISSION_DENIED, cause.errorCode());
+        assertFalse(consumed.get(), "Attachment requirement must not be consumed after permission revocation");
+    }
+
+    @Test
+    void sendFromPlayerRejectsUnpinnableCurrencyAttachmentBeforeWithdrawing() {
+        CurrencyId goldId = CurrencyId.parse("vault:gold");
+        java.util.concurrent.atomic.AtomicInteger withdrawCalls = new java.util.concurrent.atomic.AtomicInteger();
+        EconomyProvider provider = new EconomyProvider() {
+            @Override public String namespace() { return "vault"; }
+            @Override public boolean isAvailable() { return true; }
+            @Override public String defaultCurrency() { return "gold"; }
+            @Override public java.util.Set<String> currencies() { return java.util.Set.of("gold"); }
+            @Override public String currencyNamePlural(String c) { return "Gold"; }
+            @Override public String format(BigDecimal a, String c) { return a + " Gold"; }
+            @Override public boolean has(UUID p, BigDecimal a, String c) { return true; }
+            @Override public boolean withdraw(UUID p, BigDecimal a, String c) { withdrawCalls.incrementAndGet(); return true; }
+            @Override public boolean deposit(UUID p, BigDecimal a, String c) { return true; }
+        };
+        ResolvedCurrency resolvedGold = new ResolvedCurrency(provider, goldId);
+        MailServiceImpl.EconomyOperations ops = new MailServiceImpl.EconomyOperations() {
+            @Override public @Nullable ResolvedCurrency capturePrimaryCurrency() { return resolvedGold; }
+            @Override public Optional<ResolvedCurrency> resolveCurrency(@Nullable CurrencyId id) { return Optional.of(resolvedGold); }
+            @Override public boolean has(UUID p, double a) { return true; }
+            @Override public boolean withdraw(UUID p, double a) { withdrawCalls.incrementAndGet(); return true; }
+            @Override public boolean deposit(UUID p, double a) { return true; }
+            @Override public String format(double a) { return a + " Gold"; }
+        };
+        MailServiceImpl service = new MailServiceImpl(
+                database, mapper, executor, () -> config, vaultEnabled::get,
+                firedEvents::add, playerRuntime, Messages::new, ops,
+                (amount, expireDuration) -> new CurrencyAttachment(
+                        amount + " Gold", false, dummyIcon, null, expireDuration, BigDecimal.valueOf(amount), goldId),
+                _ -> {});
+
+        // A CommonAttachment that uses default withCurrency() returning this (currency remains null)
+        net.sabafly.mailbox.common.mail.CommonAttachment<net.sabafly.mailbox.api.attachment.CurrencyContent> unpinnable =
+                new net.sabafly.mailbox.common.mail.CommonAttachment<>() {
+                    private final UUID id = UUID.randomUUID();
+                    @Override public UUID getId() { return id; }
+                    @Override public AttachmentType getType() { return AttachmentType.CURRENCY; }
+                    @Override public Component getName() { return Component.text("Unpinnable"); }
+                    @Override public String getPlainName() { return "Unpinnable"; }
+                    @Override public boolean opened() { return false; }
+                    @Override public void setOpened(boolean opened) {}
+                    @Override public @Nullable LocalDateTime getReceivedTime() { return null; }
+                    @Override public void setReceivedTime(LocalDateTime receivedTime) {}
+                    @Override public boolean isTemplate() { return false; }
+                    @Override public boolean isExpired() { return false; }
+                    @Override public @Nullable Duration expireDuration() { return null; }
+                    @Override public void setExpireDuration(@Nullable Duration expireDuration) {}
+                    @Override public net.sabafly.mailbox.common.mail.CommonAttachment<net.sabafly.mailbox.api.attachment.CurrencyContent> create(boolean opened) { return this; }
+                    @Override public net.sabafly.mailbox.common.mail.CommonAttachment<net.sabafly.mailbox.api.attachment.CurrencyContent> createTemplateCopy() { return this; }
+                    @Override public boolean checkRequirement(UUID playerId) { return true; }
+                    @Override public boolean consumeRequirement(UUID playerId) { return true; }
+                    @Override public void apply(UUID playerId) {}
+                    @Override public net.sabafly.mailbox.api.attachment.CurrencyContent content() {
+                        return new net.sabafly.mailbox.api.attachment.CurrencyContent(BigDecimal.TEN, null);
+                    }
+                    @Override public net.sabafly.mailbox.api.attachment.MailItem icon() { return Mockito.mock(net.sabafly.mailbox.api.attachment.MailItem.class); }
+                    @Override public Component format() { return Component.text("10"); }
+                };
+
+        CompletionException ex = assertThrows(CompletionException.class, () -> service.sendFromPlayer(
+                sellerPlayer.getUniqueId(), buyerUser, "Gold", "body", List.of(unpinnable)).join());
+        MailException cause = assertInstanceOf(MailException.class, ex.getCause());
+        assertEquals(MailException.ErrorCode.MISSING_REQUIREMENTS, cause.errorCode());
+        assertEquals(0, withdrawCalls.get(), "Must not withdraw funds when currency attachment cannot pin resolved CurrencyId");
+    }
+
+    @Test
+    void playerActorLabelMatchesPaperActorLabelFormat() {
+        assertEquals(
+                net.sabafly.mailbox.paper.service.PaperPlayerRuntime.actorLabel(sellerPlayer),
+                mailService.playerActorLabel(sellerPlayer.getUniqueId()));
     }
 
     private static final class TestH2 extends H2DataStore {
