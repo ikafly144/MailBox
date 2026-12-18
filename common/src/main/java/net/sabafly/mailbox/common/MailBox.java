@@ -1,13 +1,21 @@
 package net.sabafly.mailbox.common;
 
+import net.kyori.adventure.nbt.CompoundBinaryTag;
+import net.kyori.adventure.text.Component;
 import net.sabafly.mailbox.api.MailBoxAPI;
 import net.sabafly.mailbox.api.MailBoxProvider;
+import net.sabafly.mailbox.api.attachment.Attachment;
 import net.sabafly.mailbox.api.attachment.AttachmentFactory;
+import net.sabafly.mailbox.api.attachment.AttachmentType;
+import net.sabafly.mailbox.api.attachment.CommandContent;
+import net.sabafly.mailbox.api.attachment.CurrencyContent;
+import net.sabafly.mailbox.api.attachment.CurrencyId;
+import net.sabafly.mailbox.api.attachment.ItemContent;
+import net.sabafly.mailbox.api.attachment.MailItem;
+import net.sabafly.mailbox.api.attachment.MessageContent;
+import net.sabafly.mailbox.api.attachment.NbtAttachmentContent;
 import net.sabafly.mailbox.api.model.SystemUser;
 import net.sabafly.mailbox.api.service.MailBoxUI;
-import net.sabafly.mailbox.api.service.MailService;
-import net.sabafly.mailbox.api.service.TemplateService;
-import net.sabafly.mailbox.api.service.UserService;
 import net.sabafly.mailbox.api.storage.DataStore;
 import net.sabafly.mailbox.api.storage.DataStoreProvider;
 import net.sabafly.mailbox.common.concurrent.AsyncExecutor;
@@ -18,19 +26,29 @@ import net.sabafly.mailbox.common.event.EventBusImpl;
 import net.sabafly.mailbox.common.model.SystemMailUser;
 import net.sabafly.mailbox.common.module.ModuleManagerImpl;
 import net.sabafly.mailbox.common.module.RuntimeExtensionRegistrar;
-import net.sabafly.mailbox.common.module.extension.ModuleExtensions;
 import net.sabafly.mailbox.common.module.builtin.storage.h2.H2DataStoreModule;
 import net.sabafly.mailbox.common.module.builtin.storage.mysql.MySqlDataStoreModule;
+import net.sabafly.mailbox.common.module.extension.ModuleExtensions;
+import net.sabafly.mailbox.common.notification.NotificationService;
+import net.sabafly.mailbox.common.schedule.PlatformScheduler;
+import net.sabafly.mailbox.common.schedule.ScheduleManager;
 import net.sabafly.mailbox.common.service.MailBoxApiImpl;
+import net.sabafly.mailbox.common.service.MailServiceImpl;
 import net.sabafly.mailbox.common.service.PlayerMailStatsCache;
+import net.sabafly.mailbox.common.service.PlayerRuntime;
+import net.sabafly.mailbox.common.service.TemplateServiceImpl;
 import net.sabafly.mailbox.common.service.UserLifecycleGuard;
+import net.sabafly.mailbox.common.service.UserServiceImpl;
+import net.sabafly.mailbox.common.storage.AttachmentCodec;
 import net.sabafly.mailbox.common.storage.StorageFutures;
+import net.sabafly.mailbox.common.storage.StorageMapper;
 import net.sabafly.mailbox.common.storage.UserCodec;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.math.BigDecimal;
 import java.nio.file.Path;
 import java.util.Collection;
 import java.util.List;
@@ -47,10 +65,12 @@ import java.util.function.Supplier;
  * Stage 1 storage bootstrap, Stage 2 runtime modules), common built-in storage
  * module registration &amp; ID reservation, configuration &amp; locale
  * management, worker/storage executors, active {@link DataStore}
- * initialization &amp; shutdown, {@link PlayerMailStatsCache}, and
- * {@link MailBoxAPI} registration. Concrete platform adapters (such as
- * {@code PaperMailBoxCore}) subclass this class to supply platform-specific
- * services, UI, and built-in modules.</p>
+ * initialization &amp; shutdown, core services ({@link NotificationService},
+ * {@link MailServiceImpl}, {@link UserServiceImpl}, {@link TemplateServiceImpl},
+ * {@link ScheduleManager}, {@link PlayerMailStatsCache}), and {@link MailBoxAPI}
+ * registration. Concrete platform adapters (such as {@code PaperMailBoxCore})
+ * subclass this class to supply platform-specific runtime adapters, UI, and
+ * built-in modules.</p>
  */
 @NullMarked
 public abstract class MailBox {
@@ -70,26 +90,16 @@ public abstract class MailBox {
     protected @Nullable AsyncExecutor asyncExecutor;
     protected @Nullable AsyncExecutor storageExecutor;
     protected @Nullable DataStore dataStore;
+    protected @Nullable PlayerRuntime playerRuntime;
+    protected @Nullable StorageMapper storageMapper;
     protected @Nullable PlayerMailStatsCache statsCache;
     protected @Nullable UserLifecycleGuard lifecycleGuard;
+    protected @Nullable NotificationService notificationService;
+    protected @Nullable MailServiceImpl mailService;
+    protected @Nullable UserServiceImpl userService;
+    protected @Nullable TemplateServiceImpl templateService;
+    protected @Nullable ScheduleManager scheduleManager;
     protected @Nullable MailBoxAPI api;
-
-    /**
-     * Platform-supplied core service bundle wired into {@link MailBoxApiImpl}.
-     */
-    public record CoreServices(
-            UserService users,
-            MailService mails,
-            TemplateService templates,
-            AttachmentFactory attachments,
-            @Nullable MailBoxUI ui) {
-        public CoreServices {
-            Objects.requireNonNull(users, "users");
-            Objects.requireNonNull(mails, "mails");
-            Objects.requireNonNull(templates, "templates");
-            Objects.requireNonNull(attachments, "attachments");
-        }
-    }
 
     protected MailBox(ConfigLoader configLoader) {
         this.configLoader = Objects.requireNonNull(configLoader, "configLoader");
@@ -151,6 +161,34 @@ public abstract class MailBox {
 
     public ModuleExtensions getExtensions() {
         return extensions;
+    }
+
+    public NotificationService notificationService() {
+        return Objects.requireNonNull(notificationService, "NotificationService is not initialized");
+    }
+
+    public MailServiceImpl mailService() {
+        return Objects.requireNonNull(mailService, "MailService is not initialized");
+    }
+
+    public UserServiceImpl userService() {
+        return Objects.requireNonNull(userService, "UserService is not initialized");
+    }
+
+    public TemplateServiceImpl templateService() {
+        return Objects.requireNonNull(templateService, "TemplateService is not initialized");
+    }
+
+    public ScheduleManager scheduleManager() {
+        return Objects.requireNonNull(scheduleManager, "ScheduleManager is not initialized");
+    }
+
+    public StorageMapper storageMapper() {
+        return Objects.requireNonNull(storageMapper, "StorageMapper is not initialized");
+    }
+
+    public PlayerRuntime playerRuntime() {
+        return Objects.requireNonNull(playerRuntime, "PlayerRuntime is not initialized");
     }
 
     public static void reload() {
@@ -227,26 +265,78 @@ public abstract class MailBox {
             return;
         }
 
-        this.statsCache = new PlayerMailStatsCache(this.dataStore, MailBox::config, this::isPlayerOnline);
+        this.playerRuntime = Objects.requireNonNull(createPlayerRuntime(), "createPlayerRuntime() returned null");
+        this.storageMapper = new StorageMapper(Objects.requireNonNull(createAttachmentCodec(), "createAttachmentCodec() returned null"));
+        this.statsCache = new PlayerMailStatsCache(this.dataStore, MailBox::config, this.playerRuntime::isOnline);
         this.lifecycleGuard = new UserLifecycleGuard();
 
-        CoreServices services = createCoreServices(
+        registerPlatformNotificationChannels(this.extensions);
+        this.notificationService = new NotificationService(
+                MailBox::config,
+                MailBox::messages,
+                this.extensions::notificationChannels,
+                NotificationService.PreferenceStore.dataStore(this.dataStore.notifications()),
+                this.playerRuntime::permissionValue);
+
+        this.mailService = new MailServiceImpl(
+                this.dataStore,
+                this.storageMapper,
+                this.asyncExecutor,
+                MailBox::config,
+                this.extensions::hasAvailableEconomy,
+                bus::post,
+                this.playerRuntime,
+                MailBox::messages,
+                MailServiceImpl.EconomyOperations.defaultFromExtensions(),
+                createPayoutAttachmentFactory(),
+                this.statsCache::invalidateAndRefresh);
+        this.mailService.setLifecycleGuard(this.lifecycleGuard);
+
+        this.userService = new UserServiceImpl(
                 this.dataStore,
                 this.asyncExecutor,
                 bus,
-                this.statsCache,
-                this.lifecycleGuard,
-                manager);
+                this.statsCache::evict,
+                (mailId, returnToSender) -> this.mailService.adminForceCancelCod("system:unregister", mailId, returnToSender),
+                createUserFactory(),
+                this.lifecycleGuard);
+
+        this.templateService = new TemplateServiceImpl(
+                this.dataStore,
+                this.storageMapper,
+                this.asyncExecutor,
+                this.mailService,
+                MailBox::config,
+                this.extensions::hasAvailableEconomy,
+                this.statsCache::invalidateAndRefresh);
+        this.templateService.setLifecycleGuard(this.lifecycleGuard);
+        this.userService.setPostRegisterHook(this.templateService::deliverActiveAnnouncements);
+
+        MailBoxUI ui = createUi(this.userService, this.mailService, this.templateService, manager);
 
         this.api = new MailBoxApiImpl(
-                services.users(),
-                services.mails(),
-                services.templates(),
-                services.attachments(),
-                services.ui(),
+                this.userService,
+                this.mailService,
+                this.templateService,
+                createAttachmentFactory(),
+                ui,
                 bus,
                 manager);
         MailBoxProvider.register(this.api);
+
+        this.scheduleManager = new ScheduleManager(
+                this.dataStore,
+                this.storageMapper,
+                this.mailService::processExpiredCodMails,
+                this.notificationService,
+                this.statsCache::invalidateAndRefresh,
+                createPlatformScheduler(),
+                this.playerRuntime::isOnline,
+                this.playerRuntime::onlinePlayerIds,
+                this.playerRuntime::permissionValue);
+        this.scheduleManager.setLifecycleGuard(this.lifecycleGuard);
+        this.scheduleManager.start();
+
         onApiRegistered(this.api);
 
         // Stage 2: register and enable remaining built-in and external modules.
@@ -259,6 +349,10 @@ public abstract class MailBox {
     public final void onDisable() {
         SystemMailUser.setSystemNameProvider(null);
         onBeforeDisable();
+        if (scheduleManager != null) {
+            scheduleManager.stop();
+            scheduleManager = null;
+        }
         if (moduleManager != null) {
             moduleManager.shutdownNonStorageModules();
         }
@@ -293,6 +387,12 @@ public abstract class MailBox {
                 moduleManager.shutdown();
                 moduleManager = null;
             }
+            mailService = null;
+            userService = null;
+            templateService = null;
+            notificationService = null;
+            storageMapper = null;
+            playerRuntime = null;
             instance = null;
         }
     }
@@ -369,6 +469,35 @@ public abstract class MailBox {
         }
     }
 
+    private static AttachmentFactory unsupportedAttachmentFactory() {
+        return new AttachmentFactory() {
+            @Override
+            public Attachment.Builder<ItemContent> item(MailItem item) {
+                throw new UnsupportedOperationException("No AttachmentFactory configured for this platform");
+            }
+
+            @Override
+            public Attachment.Builder<CommandContent> command(String command) {
+                throw new UnsupportedOperationException("No AttachmentFactory configured for this platform");
+            }
+
+            @Override
+            public Attachment.Builder<MessageContent> message(Component message) {
+                throw new UnsupportedOperationException("No AttachmentFactory configured for this platform");
+            }
+
+            @Override
+            public Attachment.Builder<CurrencyContent> currency(BigDecimal amount, @Nullable CurrencyId currency) {
+                throw new UnsupportedOperationException("No AttachmentFactory configured for this platform");
+            }
+
+            @Override
+            public Attachment.Builder<NbtAttachmentContent> nbt(AttachmentType type, CompoundBinaryTag payload) {
+                throw new UnsupportedOperationException("No AttachmentFactory configured for this platform");
+            }
+        };
+    }
+
     // ---- Platform hooks ----
 
     protected abstract String platformId();
@@ -389,12 +518,47 @@ public abstract class MailBox {
         return UserCodec.platformIndependent();
     }
 
+    protected UserServiceImpl.UserFactory createUserFactory() {
+        return UserServiceImpl.UserFactory.PLATFORM_INDEPENDENT;
+    }
+
+    protected PlayerRuntime createPlayerRuntime() {
+        return PlayerRuntime.headless();
+    }
+
+    protected AttachmentCodec createAttachmentCodec() {
+        return AttachmentCodec.unsupported();
+    }
+
+    protected AttachmentFactory createAttachmentFactory() {
+        return unsupportedAttachmentFactory();
+    }
+
+    protected MailServiceImpl.PayoutAttachmentFactory createPayoutAttachmentFactory() {
+        return MailServiceImpl.PayoutAttachmentFactory.unsupported();
+    }
+
+    protected PlatformScheduler createPlatformScheduler() {
+        return PlatformScheduler.noOp();
+    }
+
     protected Supplier<byte[]> fallbackPreviewBytesSupplier() {
         return () -> new byte[0];
     }
 
     protected RuntimeExtensionRegistrar createRuntimeExtensionRegistrar() {
         return this.extensions;
+    }
+
+    protected void registerPlatformNotificationChannels(ModuleExtensions extensions) {
+    }
+
+    protected @Nullable MailBoxUI createUi(
+            UserServiceImpl users,
+            MailServiceImpl mails,
+            TemplateServiceImpl templates,
+            ModuleManagerImpl moduleManager) {
+        return null;
     }
 
     /**
@@ -411,14 +575,6 @@ public abstract class MailBox {
      */
     protected void registerPlatformBootstrapModules(ModuleManagerImpl manager) {
     }
-
-    protected abstract CoreServices createCoreServices(
-            DataStore dataStore,
-            AsyncExecutor asyncExecutor,
-            EventBusImpl eventBus,
-            PlayerMailStatsCache statsCache,
-            UserLifecycleGuard lifecycleGuard,
-            ModuleManagerImpl moduleManager);
 
     protected void onApiRegistered(MailBoxAPI api) {
     }
@@ -442,10 +598,12 @@ public abstract class MailBox {
     }
 
     protected boolean isPlayerOnline(UUID playerId) {
-        return false;
+        PlayerRuntime runtime = this.playerRuntime;
+        return runtime != null && runtime.isOnline(playerId);
     }
 
     protected Collection<UUID> onlinePlayerIds() {
-        return List.of();
+        PlayerRuntime runtime = this.playerRuntime;
+        return runtime != null ? runtime.onlinePlayerIds() : List.of();
     }
 }

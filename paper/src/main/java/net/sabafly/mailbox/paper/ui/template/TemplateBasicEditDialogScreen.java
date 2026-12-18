@@ -15,7 +15,7 @@ import net.sabafly.mailbox.paper.utils.EconomyUtils;
 import net.sabafly.mailbox.common.configuration.Messages;
 import net.sabafly.mailbox.common.mail.MailTemplateImpl;
 import net.sabafly.mailbox.common.model.SystemMailUser;
-import net.sabafly.mailbox.paper.service.TemplateServiceImpl;
+import net.sabafly.mailbox.common.service.TemplateServiceImpl;
 import net.sabafly.mailbox.paper.ui.core.ScreenNavigator;
 import net.sabafly.mailbox.paper.ui.core.UiManager;
 import net.sabafly.mailbox.paper.ui.dialog.DialogBuilderHelper;

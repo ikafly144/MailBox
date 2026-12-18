@@ -1,5 +1,8 @@
 package net.sabafly.mailbox.paper.service;
 
+import net.sabafly.mailbox.common.service.MailServiceImpl;
+import net.sabafly.mailbox.common.service.TemplateServiceImpl;
+
 import net.sabafly.mailbox.paper.storage.PaperAttachmentCodec;
 import net.sabafly.mailbox.common.concurrent.AsyncExecutor;
 
@@ -69,6 +72,7 @@ class MailServiceMetadataTest {
     private AtomicBoolean vaultEnabled;
     private Map<UUID, Double> balances;
     private List<MailBoxEvent> firedEvents;
+    private TestPlayerRuntime playerRuntime;
     private MailServiceImpl mailService;
     private TemplateServiceImpl templateService;
 
@@ -80,6 +84,7 @@ class MailServiceMetadataTest {
 
     @BeforeEach
     void setUp() {
+        playerRuntime = new TestPlayerRuntime();
         dummyIcon = Mockito.mock(ItemStack.class);
         when(dummyIcon.clone()).thenReturn(dummyIcon);
 
@@ -111,23 +116,23 @@ class MailServiceMetadataTest {
 
         MailServiceImpl.EconomyOperations economyOps = new MailServiceImpl.EconomyOperations() {
             @Override
-            public boolean has(Player player, double amount) {
-                return balances.getOrDefault(player.getUniqueId(), 0.0) >= amount;
+            public boolean has(UUID playerId, double amount) {
+                return balances.getOrDefault(playerId, 0.0) >= amount;
             }
 
             @Override
-            public boolean withdraw(Player player, double amount) {
-                double current = balances.getOrDefault(player.getUniqueId(), 0.0);
+            public boolean withdraw(UUID playerId, double amount) {
+                double current = balances.getOrDefault(playerId, 0.0);
                 if (current < amount) {
                     return false;
                 }
-                balances.put(player.getUniqueId(), current - amount);
+                balances.put(playerId, current - amount);
                 return true;
             }
 
             @Override
-            public boolean deposit(Player player, double amount) {
-                balances.merge(player.getUniqueId(), amount, Double::sum);
+            public boolean deposit(UUID playerId, double amount) {
+                balances.merge(playerId, amount, Double::sum);
                 return true;
             }
 
@@ -147,7 +152,7 @@ class MailServiceMetadataTest {
                 () -> config,
                 vaultEnabled::get,
                 firedEvents::add,
-                (_, task) -> task.run(),
+                playerRuntime,
                 Messages::new,
                 economyOps,
                 payoutFactory,
@@ -186,7 +191,7 @@ class MailServiceMetadataTest {
             when(player.getWorld()).thenReturn(world);
         }
         doAnswer(_ -> null).when(player).give(any(ItemStack.class));
-        return player;
+        return playerRuntime.register(player);
     }
 
     private CommandAttachment sampleCommandAttachment(String name) {
@@ -228,7 +233,7 @@ class MailServiceMetadataTest {
         config.mail.mailPrice = 10;
         config.mail.attachmentPrice = 5;
         Mail replyMail = mailService.sendFromPlayer(
-                sellerPlayer,
+                sellerPlayer.getUniqueId(),
                 buyerUser,
                 "Re: Quest Reward",
                 "Thanks!",
@@ -244,7 +249,7 @@ class MailServiceMetadataTest {
 
         // Player with null world omits SENDER_WORLD safely
         Mail noWorldMail = mailService.sendFromPlayer(
-                buyerPlayer, sellerUser, "Hi", "From null world", List.of()).join();
+                buyerPlayer.getUniqueId(), sellerUser, "Hi", "From null world", List.of()).join();
         assertFalse(noWorldMail.metadata().containsKey(MailMetadataKeys.SENDER_WORLD));
         assertFalse(noWorldMail.metadata().containsKey(MailMetadataKeys.REPLY_TO));
         assertEquals(MailMetadataKeys.SOURCE_PLAYER,
@@ -310,7 +315,7 @@ class MailServiceMetadataTest {
                 .putMetadata(marketKey, "LST-1")
                 .build()).join();
 
-        mailService.payCod(buyerPlayer, codPaidOriginal.id()).join();
+        mailService.payCod(buyerPlayer.getUniqueId(), codPaidOriginal.id()).join();
 
         Page<Mail> payoutResults = mailService.findByMetadata(
                 MailMetadataKeys.RELATED_MAIL_ID, codPaidOriginal.id().toString()).join();
@@ -339,7 +344,7 @@ class MailServiceMetadataTest {
                 .putMetadata(marketKey, "LST-2")
                 .build()).join();
 
-        mailService.rejectCod(buyerPlayer, codRejectOriginal.id()).join();
+        mailService.rejectCod(buyerPlayer.getUniqueId(), codRejectOriginal.id()).join();
 
         Mail rejectReturn = mailService.findByMetadata(
                 MailMetadataKeys.RELATED_MAIL_ID, codRejectOriginal.id().toString()).join().items().getFirst();

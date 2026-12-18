@@ -1,5 +1,7 @@
 package net.sabafly.mailbox.paper.service;
 
+import net.sabafly.mailbox.common.service.MailServiceImpl;
+
 import net.sabafly.mailbox.paper.storage.PaperAttachmentCodec;
 import net.sabafly.mailbox.common.concurrent.AsyncExecutor;
 
@@ -64,6 +66,7 @@ class MailServiceAdminTest {
     private AsyncExecutor executor;
     private Config config;
     private AtomicBoolean vaultEnabled;
+    private TestPlayerRuntime playerRuntime;
     private MailServiceImpl mailService;
 
     private ItemStack dummyIcon;
@@ -77,6 +80,7 @@ class MailServiceAdminTest {
 
     @BeforeEach
     void setUp() {
+        playerRuntime = new TestPlayerRuntime();
         dummyIcon = Mockito.mock(ItemStack.class);
         when(dummyIcon.clone()).thenReturn(dummyIcon);
 
@@ -108,17 +112,17 @@ class MailServiceAdminTest {
 
         MailServiceImpl.EconomyOperations economyOps = new MailServiceImpl.EconomyOperations() {
             @Override
-            public boolean has(Player player, double amount) {
+            public boolean has(UUID playerId, double amount) {
                 return true;
             }
 
             @Override
-            public boolean withdraw(Player player, double amount) {
+            public boolean withdraw(UUID playerId, double amount) {
                 return true;
             }
 
             @Override
-            public boolean deposit(Player player, double amount) {
+            public boolean deposit(UUID playerId, double amount) {
                 return true;
             }
 
@@ -135,10 +139,10 @@ class MailServiceAdminTest {
                 () -> config,
                 vaultEnabled::get,
                 firedEvents::add,
-                (_, task) -> task.run(),
+                playerRuntime,
                 Messages::new,
                 economyOps,
-                MailServiceImpl.PayoutAttachmentFactory.vaultDefault(),
+                (amount, expireDuration) -> { var att = net.sabafly.mailbox.paper.mail.attachments.CurrencyAttachment.createNew(java.math.BigDecimal.valueOf(amount), null); att.setExpireDuration(expireDuration); return att; },
                 _ -> {});
 
         adminPlayer = createMockPlayer(UUID.randomUUID(), "AdminUser");
@@ -167,7 +171,7 @@ class MailServiceAdminTest {
             givenItems.add(item);
             return null;
         }).when(player).give(any(ItemStack.class));
-        return player;
+        return playerRuntime.register(player);
     }
 
     @Test
@@ -241,16 +245,16 @@ class MailServiceAdminTest {
         database.createMail(mapper.toStoredMail(normalMail));
         database.createMail(mapper.toStoredMail(codMail));
 
-        assertTrue(mailService.adminClaimAttachment(adminPlayer, normalMail.id(), att1.getId()).join());
+        assertTrue(mailService.adminClaimAttachment(adminPlayer.getUniqueId(), normalMail.id(), att1.getId()).join());
         assertEquals(1, givenItems.size());
         assertTrue(mailService.findById(normalMail.id()).join().orElseThrow().attachments().getFirst().claimed());
 
         CompletionException codErr = assertThrows(CompletionException.class,
-                () -> mailService.adminClaimAttachment(adminPlayer, codMail.id(), codAtt.getId()).join());
+                () -> mailService.adminClaimAttachment(adminPlayer.getUniqueId(), codMail.id(), codAtt.getId()).join());
         assertInstanceOf(MailException.class, codErr.getCause());
 
         BulkClaimResult bulk = mailService.adminClaimAllAttachments(
-                adminPlayer, targetUser, List.of(normalMail.id(), codMail.id())).join();
+                adminPlayer.getUniqueId(), targetUser, List.of(normalMail.id(), codMail.id())).join();
         assertEquals(1, bulk.attachmentsClaimed());
         assertEquals(1, bulk.mailsAffected());
         assertEquals(1, bulk.attachmentsSkipped());

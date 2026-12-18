@@ -1,5 +1,7 @@
 package net.sabafly.mailbox.paper.service;
 
+import net.sabafly.mailbox.common.service.MailServiceImpl;
+
 import net.sabafly.mailbox.paper.storage.PaperAttachmentCodec;
 import net.sabafly.mailbox.common.concurrent.AsyncExecutor;
 
@@ -34,6 +36,7 @@ class MailServiceBulkLogicTest {
     private H2DataStore database;
     private StorageMapper mapper;
     private AsyncExecutor executor;
+    private TestPlayerRuntime playerRuntime;
     private MailServiceImpl mailService;
     private MailUser receiver;
     private ItemStack dummyIcon;
@@ -41,6 +44,7 @@ class MailServiceBulkLogicTest {
 
     @BeforeEach
     void setUp() {
+        playerRuntime = new TestPlayerRuntime();
         dummyIcon = Mockito.mock(ItemStack.class);
         when(dummyIcon.clone()).thenReturn(dummyIcon);
         ItemCodec stubCodec = new ItemCodec() {
@@ -76,10 +80,10 @@ class MailServiceBulkLogicTest {
                         deleteEvent.setCancelled(true);
                     }
                 },
-                (_, task) -> task.run(),
+                playerRuntime,
                 net.sabafly.mailbox.common.configuration.Messages::new,
-                MailServiceImpl.EconomyOperations.vaultDefault(),
-                MailServiceImpl.PayoutAttachmentFactory.vaultDefault(),
+                MailServiceImpl.EconomyOperations.defaultFromExtensions(),
+                (amount, expireDuration) -> { var att = net.sabafly.mailbox.paper.mail.attachments.CurrencyAttachment.createNew(java.math.BigDecimal.valueOf(amount), null); att.setExpireDuration(expireDuration); return att; },
                 _ -> {});
 
         receiver = SystemMailUser.createUser(UUID.randomUUID(), "Receiver", "receiver", null);

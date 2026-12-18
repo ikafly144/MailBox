@@ -648,4 +648,39 @@ class AttachmentModularizationTest {
                 icon, now, null, ItemCodec.BUKKIT, extensions);
         assertInstanceOf(CurrencyAttachment.class, okExact);
     }
+
+    @Test
+    void apiAttachmentAdapterWithCurrencyPinsCurrencyIdInContentAndNbt() {
+        ItemStack icon = Mockito.mock(ItemStack.class);
+        when(icon.clone()).thenReturn(icon);
+        net.sabafly.mailbox.api.extension.AttachmentHandler handler =
+                Mockito.mock(net.sabafly.mailbox.api.extension.AttachmentHandler.class);
+        net.sabafly.mailbox.api.attachment.CurrencyId goldId =
+                net.sabafly.mailbox.api.attachment.CurrencyId.parse("vault:gold");
+
+        net.sabafly.mailbox.api.attachment.Attachment<net.sabafly.mailbox.api.attachment.CurrencyContent> raw =
+                new net.sabafly.mailbox.api.attachment.Attachment<>() {
+                    @Override public AttachmentType type() { return AttachmentType.CURRENCY; }
+                    @Override public String name() { return "10 Coins"; }
+                    @Override public Component displayName() { return Component.text("10 Coins"); }
+                    @Override public net.sabafly.mailbox.api.attachment.CurrencyContent content() {
+                        return new net.sabafly.mailbox.api.attachment.CurrencyContent(java.math.BigDecimal.TEN, null);
+                    }
+                    @Override public net.sabafly.mailbox.api.attachment.MailItem icon() { return null; }
+                    @Override public Component format() { return Component.text("10 Coins"); }
+                    @Override public Duration expireDuration() { return null; }
+                };
+
+        net.sabafly.mailbox.paper.mail.ApiAttachmentAdapter<net.sabafly.mailbox.api.attachment.CurrencyContent> adapter =
+                new net.sabafly.mailbox.paper.mail.ApiAttachmentAdapter<>(
+                        raw, handler, UUID.randomUUID(), "10 Coins", false,
+                        CurrencyAttachment.encodeNbt(java.math.BigDecimal.TEN, null),
+                        icon, LocalDateTime.now(), null);
+
+        net.sabafly.mailbox.paper.mail.ApiAttachmentAdapter<net.sabafly.mailbox.api.attachment.CurrencyContent> pinned =
+                adapter.withCurrency(goldId);
+        assertNotSame(adapter, pinned);
+        assertEquals(goldId, pinned.content().currency());
+        assertEquals("vault:gold", pinned.toNbt().getString("currency"));
+    }
 }

@@ -3,7 +3,7 @@ package net.sabafly.mailbox.paper.listener;
 import net.sabafly.mailbox.paper.MailBoxPaper;
 import net.sabafly.mailbox.common.schedule.ScheduleManager;
 import net.sabafly.mailbox.common.service.PlayerMailStatsCache;
-import net.sabafly.mailbox.paper.service.TemplateServiceImpl;
+import net.sabafly.mailbox.common.service.TemplateServiceImpl;
 import net.sabafly.mailbox.common.service.UserServiceImpl;
 import net.sabafly.mailbox.api.event.PlayerRegisterEvent;
 import net.sabafly.mailbox.api.exception.MailException;

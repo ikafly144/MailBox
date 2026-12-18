@@ -17,7 +17,8 @@ import net.sabafly.mailbox.common.configuration.Config;
 import net.sabafly.mailbox.common.configuration.Messages;
 import net.sabafly.mailbox.paper.mail.IAttachment;
 import net.sabafly.mailbox.common.model.SystemMailUser;
-import net.sabafly.mailbox.paper.service.MailServiceImpl;
+import net.sabafly.mailbox.common.service.MailServiceImpl;
+import net.sabafly.mailbox.paper.service.PaperPlayerRuntime;
 import net.sabafly.mailbox.paper.ui.core.ScreenNavigator;
 import net.sabafly.mailbox.paper.ui.core.UiComponents;
 import net.sabafly.mailbox.paper.ui.core.UiManager;
@@ -430,7 +431,7 @@ public class ComposeDialogScreen extends DialogScreen {
                     var target = optTarget.get();
                     if (state.adminSystemMode()) {
                         return Objects.requireNonNull(mailService).adminSendMail(
-                                MailServiceImpl.actorLabel(viewer),
+                                PaperPlayerRuntime.actorLabel(viewer),
                                 SystemMailUser.SYSTEM_USER,
                                 target,
                                 state.subject(),
@@ -452,7 +453,7 @@ public class ComposeDialogScreen extends DialogScreen {
                         return CompletableFuture.completedFuture(null);
                     }
                     return Objects.requireNonNull(mailService).sendFromPlayer(
-                            viewer,
+                            viewer.getUniqueId(),
                             target,
                             state.subject(),
                             state.content(),

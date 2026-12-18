@@ -5,6 +5,7 @@ plugins {
 dependencies {
     api(projects.mailboxApi)
     compileOnly(libs.adventure.text.minimessage)
+    compileOnly(libs.adventure.text.serializer.plain)
     compileOnly(libs.gson)
     compileOnly(libs.configurate.yaml)
     implementation(libs.hikaricp) {
@@ -21,6 +22,7 @@ dependencies {
     testImplementation(libs.adventure.api)
     testImplementation(libs.adventure.nbt)
     testImplementation(libs.adventure.text.minimessage)
+    testImplementation(libs.adventure.text.serializer.plain)
     testImplementation(libs.slf4j.api)
     testImplementation(libs.gson)
     testImplementation(libs.configurate.yaml)

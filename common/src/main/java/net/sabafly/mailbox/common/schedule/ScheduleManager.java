@@ -183,6 +183,14 @@ public class ScheduleManager {
         boolean pollNotifications = pushSubscription == null;
         boolean runAutoSend = runLocalScheduling && dataStore.templates().isPresent();
 
+        if (!scheduler.supportsScheduledTasks()) {
+            if (pollNotifications || runAutoSend || runLocalScheduling) {
+                MailBox.logger().warn(
+                        "PlatformScheduler does not support scheduled tasks; skipping periodic notification polling, auto-send, and COD expiration tasks.");
+            }
+            return;
+        }
+
         if (pollNotifications || runAutoSend) {
             task = scheduler.scheduleAtFixedRate(() -> {
                 if (!processingSchedule.compareAndSet(false, true)) {

@@ -1,5 +1,8 @@
 package net.sabafly.mailbox.paper.service;
 
+import net.sabafly.mailbox.common.service.MailServiceImpl;
+import net.sabafly.mailbox.common.service.TemplateServiceImpl;
+
 import net.sabafly.mailbox.paper.storage.PaperAttachmentCodec;
 import net.sabafly.mailbox.common.service.UserServiceImpl;
 
@@ -77,6 +80,7 @@ class UserManagementAndApiGuaranteesTest {
     private AsyncExecutor executor;
     private EventBusImpl eventBus;
     private Config config;
+    private TestPlayerRuntime playerRuntime;
     private MailServiceImpl mailService;
     private UserLifecycleGuard lifecycleGuard;
     private UserServiceImpl userService;
@@ -92,6 +96,7 @@ class UserManagementAndApiGuaranteesTest {
 
     @BeforeEach
     void setUp() {
+        playerRuntime = new TestPlayerRuntime();
         offlinePlayers = new ConcurrentHashMap<>();
         Server mockServer = mock(Server.class);
         when(mockServer.getPluginManager()).thenReturn(mock(org.bukkit.plugin.PluginManager.class));
@@ -136,19 +141,19 @@ class UserManagementAndApiGuaranteesTest {
 
         MailServiceImpl.EconomyOperations economyOps = new MailServiceImpl.EconomyOperations() {
             @Override
-            public boolean has(Player player, double amount) {
+            public boolean has(UUID playerId, double amount) {
                 return true;
             }
 
             @Override
-            public boolean withdraw(Player player, double amount) {
-                withdrawals.add(new EconomyOp(player.getUniqueId(), amount));
+            public boolean withdraw(UUID playerId, double amount) {
+                withdrawals.add(new EconomyOp(playerId, amount));
                 return true;
             }
 
             @Override
-            public boolean deposit(Player player, double amount) {
-                deposits.add(new EconomyOp(player.getUniqueId(), amount));
+            public boolean deposit(UUID playerId, double amount) {
+                deposits.add(new EconomyOp(playerId, amount));
                 return true;
             }
 
@@ -166,10 +171,10 @@ class UserManagementAndApiGuaranteesTest {
                 () -> config,
                 () -> true,
                 eventBus::post,
-                (_, task) -> task.run(),
+                playerRuntime,
                 Messages::new,
                 economyOps,
-                MailServiceImpl.PayoutAttachmentFactory.vaultDefault(),
+                (amount, expireDuration) -> { var att = net.sabafly.mailbox.paper.mail.attachments.CurrencyAttachment.createNew(java.math.BigDecimal.valueOf(amount), null); att.setExpireDuration(expireDuration); return att; },
                 _ -> {});
         mailService.setLifecycleGuard(lifecycleGuard);
 
@@ -434,8 +439,7 @@ class UserManagementAndApiGuaranteesTest {
         MailException listAllEx = assertThrowsMailException(() -> slaveUsers.listAll().join());
         assertEquals(MailException.ErrorCode.UNSUPPORTED_OPERATION, listAllEx.errorCode());
 
-        TemplateServiceImpl slaveTemplates = new TemplateServiceImpl(
-                slaveStore, executor, mailService, () -> config, () -> true, _ -> {});
+        TemplateServiceImpl slaveTemplates = new TemplateServiceImpl(slaveStore, PaperAttachmentCodec.DEFAULT_MAPPER, executor, mailService, () -> config, () -> true, _ -> {});
         MailException countEx = assertThrowsMailException(() -> slaveTemplates.countRegisteredPlayers().join());
         assertEquals(MailException.ErrorCode.UNSUPPORTED_OPERATION, countEx.errorCode());
     }
@@ -888,9 +892,10 @@ class UserManagementAndApiGuaranteesTest {
                 .build()).join();
         Player onlineBuyer = mock(Player.class);
         when(onlineBuyer.getUniqueId()).thenReturn(codBuyerId);
+            playerRuntime.register(onlineBuyer);
         UserLifecycleGuard.UnregisterTicket buyerTicket = lifecycleGuard.beginUnregister(codBuyerId);
         try {
-            MailException payBlockedEx = assertThrowsMailException(() -> mailService.payCod(onlineBuyer, codMail.id()).join());
+            MailException payBlockedEx = assertThrowsMailException(() -> mailService.payCod(onlineBuyer.getUniqueId(), codMail.id()).join());
             assertEquals(MailException.ErrorCode.USER_DISABLED, payBlockedEx.errorCode());
         } finally {
             lifecycleGuard.endUnregister(codBuyerId, buyerTicket.token());
@@ -915,11 +920,12 @@ class UserManagementAndApiGuaranteesTest {
 
         Player onlineBuyer = mock(Player.class);
         when(onlineBuyer.getUniqueId()).thenReturn(buyerId);
+            playerRuntime.register(onlineBuyer);
         when(onlineBuyer.getName()).thenReturn("Round4Buyer");
 
         UserLifecycleGuard.UnregisterTicket sellerTicket = lifecycleGuard.beginUnregister(sellerId);
         try {
-            MailException blocked = assertThrowsMailException(() -> mailService.payCod(onlineBuyer, codMail.id()).join());
+            MailException blocked = assertThrowsMailException(() -> mailService.payCod(onlineBuyer.getUniqueId(), codMail.id()).join());
             assertEquals(MailException.ErrorCode.USER_DISABLED, blocked.errorCode());
         } finally {
             lifecycleGuard.endUnregister(sellerId, sellerTicket.token());
@@ -937,7 +943,7 @@ class UserManagementAndApiGuaranteesTest {
         // 2. payCod when withdraw scheduling fails (returns false) or retired fires -> fails cleanly and releases guards
         mailService.setPlayerSyncScheduler((player, task, retired) -> false);
         try {
-            MailException retiredEx = assertThrowsMailException(() -> mailService.payCod(onlineBuyer, codMail.id()).join());
+            MailException retiredEx = assertThrowsMailException(() -> mailService.payCod(onlineBuyer.getUniqueId(), codMail.id()).join());
             assertEquals(MailException.ErrorCode.USER_NOT_FOUND, retiredEx.errorCode());
         } finally {
             mailService.setPlayerSyncScheduler((player, task, retired) -> {
@@ -961,7 +967,7 @@ class UserManagementAndApiGuaranteesTest {
             return true;
         });
         try {
-            MailException retiredEx = assertThrowsMailException(() -> mailService.payCod(onlineBuyer, codMail.id()).join());
+            MailException retiredEx = assertThrowsMailException(() -> mailService.payCod(onlineBuyer.getUniqueId(), codMail.id()).join());
             assertEquals(MailException.ErrorCode.USER_NOT_FOUND, retiredEx.errorCode());
         } finally {
             mailService.setPlayerSyncScheduler((player, task, retired) -> {
@@ -998,7 +1004,7 @@ class UserManagementAndApiGuaranteesTest {
             return false;
         });
         try {
-            MailException casEx = assertThrowsMailException(() -> mailService.payCod(onlineBuyer, codMail.id()).join());
+            MailException casEx = assertThrowsMailException(() -> mailService.payCod(onlineBuyer.getUniqueId(), codMail.id()).join());
             assertEquals(MailException.ErrorCode.COD_STATE_INVALID, casEx.errorCode());
             assertEquals(List.of(new EconomyOp(buyerId, 25.0)), withdrawals);
             assertEquals(List.of(new EconomyOp(buyerId, 25.0)), deposits);

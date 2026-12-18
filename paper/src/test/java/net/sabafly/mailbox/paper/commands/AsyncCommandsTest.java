@@ -11,7 +11,7 @@ import net.sabafly.mailbox.common.configuration.Messages;
 import net.sabafly.mailbox.paper.mail.PlayerMailUser;
 import net.sabafly.mailbox.common.model.SystemMailUser;
 import net.sabafly.mailbox.paper.mail.IAttachment;
-import net.sabafly.mailbox.paper.service.MailServiceImpl;
+import net.sabafly.mailbox.common.service.MailServiceImpl;
 import net.sabafly.mailbox.common.storage.StorageFutures;
 import net.sabafly.mailbox.common.storage.StorageMapper;
 import net.sabafly.mailbox.api.attachment.AttachmentType;

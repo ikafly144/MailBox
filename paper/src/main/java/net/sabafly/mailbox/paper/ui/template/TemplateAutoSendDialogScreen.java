@@ -11,7 +11,7 @@ import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.sabafly.mailbox.paper.MailBoxPaper;
 import net.sabafly.mailbox.common.configuration.Messages;
 import net.sabafly.mailbox.common.mail.MailTemplateImpl;
-import net.sabafly.mailbox.paper.service.TemplateServiceImpl;
+import net.sabafly.mailbox.common.service.TemplateServiceImpl;
 import net.sabafly.mailbox.paper.ui.core.ScreenNavigator;
 import net.sabafly.mailbox.paper.ui.core.UiManager;
 import net.sabafly.mailbox.paper.ui.dialog.DialogBuilderHelper;

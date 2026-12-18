@@ -9,7 +9,8 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.sabafly.mailbox.common.configuration.Messages;
-import net.sabafly.mailbox.paper.service.MailServiceImpl;
+import net.sabafly.mailbox.common.service.MailServiceImpl;
+import net.sabafly.mailbox.paper.service.PaperPlayerRuntime;
 import net.sabafly.mailbox.paper.ui.core.DialogClickScope;
 import net.sabafly.mailbox.paper.ui.core.ScreenNavigator;
 import net.sabafly.mailbox.paper.ui.core.UiComponents;
@@ -157,7 +158,7 @@ public class AdminMailMetadataDialogScreen extends DialogScreen {
                             return;
                         }
                         mailService.adminSetMetadata(
-                                MailServiceImpl.actorLabel(viewer), mailId, parsedKey, this.valueInput)
+                                PaperPlayerRuntime.actorLabel(viewer), mailId, parsedKey, this.valueInput)
                                 .whenComplete((_, err) -> ThreadUtils.runSync(viewer, () -> {
                                     if (err != null) {
                                         this.statusBanner = Component.text(UiManager.describeError(err),
@@ -187,7 +188,7 @@ public class AdminMailMetadataDialogScreen extends DialogScreen {
     }
 
     private void removeMetadata(Key key, Messages msg) {
-        mailService.adminRemoveMetadata(MailServiceImpl.actorLabel(viewer), mailId, key)
+        mailService.adminRemoveMetadata(PaperPlayerRuntime.actorLabel(viewer), mailId, key)
                 .whenComplete((_, err) -> ThreadUtils.runSync(viewer, () -> {
                     if (err != null) {
                         this.statusBanner = Component.text(UiManager.describeError(err), NamedTextColor.RED);
