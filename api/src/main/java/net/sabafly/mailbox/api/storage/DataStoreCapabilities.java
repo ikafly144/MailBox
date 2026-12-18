@@ -18,10 +18,15 @@ package net.sabafly.mailbox.api.storage;
  * @param supportsTemplates             {@code true} if {@link DataStore#templates()} is present
  * @param supportsAnnouncements         {@code true} if {@link DataStore#announcements()} is present
  * @param supportsMetadataQuery         {@code true} if metadata-filtered mail queries are supported
- * @param supportsGlobalUserEnumeration {@code true} if global user listing and address enumeration
- *                                      ({@link UserStore#getAllUsers()},
+ * @param supportsGlobalUserEnumeration {@code true} if global user listing, search, and address
+ *                                      enumeration ({@link UserStore#getAllUsers()},
  *                                      {@link UserStore#getAllUserAddresses()},
- *                                      {@link net.sabafly.mailbox.api.service.UserService#listAll()})
+ *                                      {@link UserStore#queryUsers},
+ *                                      {@link UserStore#countUsers},
+ *                                      {@link UserStore#searchUserAddresses},
+ *                                      {@link net.sabafly.mailbox.api.service.UserService#listAll()},
+ *                                      {@link net.sabafly.mailbox.api.service.UserService#search},
+ *                                      {@link net.sabafly.mailbox.api.service.UserService#searchAddresses})
  *                                      are supported
  * @param supportsOfflineUserAccess     {@code true} if arbitrary offline users and their mailboxes
  *                                      can be read from this store; when {@code false}, only

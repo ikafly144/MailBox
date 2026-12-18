@@ -4,12 +4,18 @@ import net.kyori.adventure.key.Key;
 import net.sabafly.mailbox.api.exception.MailException;
 import net.sabafly.mailbox.api.model.MailUser;
 import net.sabafly.mailbox.api.model.PlayerUser;
+import net.sabafly.mailbox.api.model.PluginUser;
+import net.sabafly.mailbox.api.model.SystemUser;
 import net.sabafly.mailbox.api.model.UserStatus;
+import net.sabafly.mailbox.api.query.UserQuery;
 import org.jspecify.annotations.Nullable;
 
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -18,8 +24,9 @@ import java.util.concurrent.CompletableFuture;
  * Asynchronous store for {@link MailUser} records, lifecycle state, and address resolution.
  *
  * <p>Implementations with {@link DataStoreCapabilities#supportsGlobalUserEnumeration()}
- * set to {@code false} may fail {@link #getAllUsers()}, {@link #getAllPlayerUsers()}, and
- * {@link #getAllUserAddresses()} with {@link MailException.ErrorCode#UNSUPPORTED_OPERATION}.
+ * set to {@code false} may fail {@link #getAllUsers()}, {@link #getAllPlayerUsers()},
+ * {@link #getAllUserAddresses()}, {@link #queryUsers(UserQuery)}, {@link #countUsers(UserQuery)},
+ * and {@link #searchUserAddresses(String, int)} with {@link MailException.ErrorCode#UNSUPPORTED_OPERATION}.
  * Implementations with {@link DataStoreCapabilities#supportsOfflineUserAccess()} set to
  * {@code false} are only required to serve connected registered players and recipient
  * lookups ({@link #getUser(UUID)} and {@link #getUserByAddress(Key)}) required for mail
@@ -77,4 +84,144 @@ public interface UserStore {
     CompletableFuture<Map<UUID, MailUser>> getUsersByIds(Collection<UUID> ids);
 
     CompletableFuture<List<Key>> getAllUserAddresses();
+
+    /**
+     * Queries registered users matching the given {@link UserQuery} with sorting and pagination.
+     *
+     * <p>Requires {@link DataStoreCapabilities#supportsGlobalUserEnumeration()}.
+     * The default implementation falls back to filtering and sorting {@link #getAllUsers()} in memory.
+     *
+     * @param query search, filter, sort, and pagination criteria
+     * @return matching users for the requested page
+     */
+    default CompletableFuture<List<MailUser>> queryUsers(UserQuery query) {
+        Objects.requireNonNull(query, "query");
+        return getAllUsers().thenApply(users -> users.stream()
+                .filter(user -> matchesUserQuery(user, query))
+                .sorted(userComparator(query.sort()))
+                .skip(query.offset())
+                .limit(query.pageSize())
+                .toList());
+    }
+
+    /**
+     * Counts registered users matching the given {@link UserQuery} (ignoring page and pageSize).
+     *
+     * <p>Requires {@link DataStoreCapabilities#supportsGlobalUserEnumeration()}.
+     * The default implementation falls back to filtering {@link #getAllUsers()} in memory.
+     *
+     * @param query search and filter criteria
+     * @return total number of matching users
+     */
+    default CompletableFuture<Long> countUsers(UserQuery query) {
+        Objects.requireNonNull(query, "query");
+        return getAllUsers().thenApply(users -> users.stream()
+                .filter(user -> matchesUserQuery(user, query))
+                .count());
+    }
+
+    /**
+     * Searches active user addresses matching the given prefix, sorted ascending by address.
+     *
+     * <p>Requires {@link DataStoreCapabilities#supportsGlobalUserEnumeration()}.
+     * A {@code null} or blank prefix matches all active addresses up to {@code limit}.
+     * Prefixes starting with {@code "minecraft:"} match addresses in the {@code minecraft}
+     * namespace against the value portion.
+     *
+     * @param prefix case-insensitive address prefix (optional)
+     * @param limit  maximum number of addresses to return (must be >= 1)
+     * @return matching active user addresses
+     */
+    default CompletableFuture<List<Key>> searchUserAddresses(@Nullable String prefix, int limit) {
+        if (limit < 1) {
+            return CompletableFuture.failedFuture(new IllegalArgumentException("limit must be >= 1: " + limit));
+        }
+        String normalized = prefix == null ? "" : prefix.trim().toLowerCase(Locale.ROOT);
+        return getAllUsers().thenApply(users -> users.stream()
+                .filter(MailUser::isActive)
+                .map(MailUser::key)
+                .filter(key -> matchesAddressPrefix(key, normalized))
+                .sorted(Comparator.comparing(k -> k.asMinimalString().toLowerCase(Locale.ROOT)))
+                .limit(limit)
+                .toList());
+    }
+
+    private static boolean matchesUserQuery(MailUser user, UserQuery query) {
+        switch (query.statusFilter()) {
+            case ACTIVE -> {
+                if (user.status() != UserStatus.ACTIVE) {
+                    return false;
+                }
+            }
+            case DISABLED -> {
+                if (user.status() != UserStatus.DISABLED) {
+                    return false;
+                }
+            }
+            case ALL -> {
+            }
+        }
+        switch (query.userTypeFilter()) {
+            case PLAYER -> {
+                if (!(user instanceof PlayerUser)) {
+                    return false;
+                }
+            }
+            case PLUGIN -> {
+                if (!(user instanceof PluginUser)) {
+                    return false;
+                }
+            }
+            case SYSTEM -> {
+                if (!(user instanceof SystemUser)) {
+                    return false;
+                }
+            }
+            case ALL -> {
+            }
+        }
+        String namespace = query.namespace();
+        if (namespace != null && !user.key().namespace().equalsIgnoreCase(namespace)) {
+            return false;
+        }
+        String searchText = query.searchText();
+        if (searchText != null) {
+            String needle = searchText.toLowerCase(Locale.ROOT);
+            String name = user.name() == null ? "" : user.name().toLowerCase(Locale.ROOT);
+            String minimalAddress = user.key().asMinimalString().toLowerCase(Locale.ROOT);
+            String fullAddress = user.key().asString().toLowerCase(Locale.ROOT);
+            if (!name.contains(needle) && !minimalAddress.contains(needle) && !fullAddress.contains(needle)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static Comparator<MailUser> userComparator(UserQuery.UserSort sort) {
+        Comparator<MailUser> byName = Comparator.comparing(
+                u -> u.name() == null ? "" : u.name().toLowerCase(Locale.ROOT));
+        Comparator<MailUser> byAddress = Comparator.comparing(
+                u -> u.key().asMinimalString().toLowerCase(Locale.ROOT));
+        Comparator<MailUser> byId = Comparator.comparing(u -> u.id().toString());
+        return switch (sort) {
+            case NAME_ASC -> byName.thenComparing(byId);
+            case NAME_DESC -> byName.reversed().thenComparing(byId);
+            case ADDRESS_ASC -> byAddress.thenComparing(byId);
+            case ADDRESS_DESC -> byAddress.reversed().thenComparing(byId);
+        };
+    }
+
+    private static boolean matchesAddressPrefix(Key key, String normalizedPrefix) {
+        if (normalizedPrefix.isEmpty()) {
+            return true;
+        }
+        if (normalizedPrefix.startsWith(Key.MINECRAFT_NAMESPACE + ":")) {
+            if (!Key.MINECRAFT_NAMESPACE.equals(key.namespace())) {
+                return false;
+            }
+            String valuePrefix = normalizedPrefix.substring(Key.MINECRAFT_NAMESPACE.length() + 1);
+            return key.value().toLowerCase(Locale.ROOT).startsWith(valuePrefix);
+        }
+        return key.asMinimalString().toLowerCase(Locale.ROOT).startsWith(normalizedPrefix);
+    }
 }

@@ -29,9 +29,12 @@ import net.sabafly.mailbox.api.exception.MailException;
 import net.sabafly.mailbox.api.model.CodStatus;
 import net.sabafly.mailbox.api.model.MailMetadata;
 import net.sabafly.mailbox.api.model.MailUser;
+import net.sabafly.mailbox.api.model.PlayerUser;
+import net.sabafly.mailbox.api.model.PluginUser;
 import net.sabafly.mailbox.api.model.UserStatus;
 import net.sabafly.mailbox.api.query.AttachmentFilter;
 import net.sabafly.mailbox.api.query.MailQuery;
+import net.sabafly.mailbox.api.query.UserQuery;
 import net.sabafly.mailbox.api.query.MailSort;
 import net.sabafly.mailbox.api.query.MetadataFilter;
 import net.sabafly.mailbox.api.query.ReadFilter;
@@ -92,7 +95,9 @@ public abstract class JdbcDataStore implements DataStore {
                 uuid VARCHAR(36) PRIMARY KEY,
                 user_data LONGBLOB DEFAULT NULL,
                 address TEXT DEFAULT NULL UNIQUE,
-                status VARCHAR(16) NOT NULL DEFAULT 'ACTIVE'
+                status VARCHAR(16) NOT NULL DEFAULT 'ACTIVE',
+                user_type VARCHAR(16) DEFAULT NULL,
+                display_name TEXT DEFAULT NULL
             )
             """;
 
@@ -390,7 +395,14 @@ public abstract class JdbcDataStore implements DataStore {
             addColumnIfMissing(conn, existingColumns, "mailbox_users", "user_data", "LONGBLOB DEFAULT NULL");
             addColumnIfMissing(conn, existingColumns, "mailbox_users", "address", "TEXT DEFAULT NULL UNIQUE");
 
+            Map<String, Set<String>> existingIndexes = new HashMap<>();
+            boolean isMysqlDialect = isMySqlDialect(meta);
+
             addColumnIfMissing(conn, existingColumns, "mailbox_users", "status", "VARCHAR(16) NOT NULL DEFAULT 'ACTIVE'");
+            addColumnIfMissing(conn, existingColumns, "mailbox_users", "user_type", "VARCHAR(16) DEFAULT NULL");
+            addColumnIfMissing(conn, existingColumns, "mailbox_users", "display_name", "TEXT DEFAULT NULL");
+            migrateDisplayNameColumnToText(conn, meta, catalog, schema, actualTableNames, existingIndexes, isMysqlDialect);
+            backfillUserSearchColumns(conn);
             addColumnIfMissing(conn, existingColumns, "mailbox_mails", "cod_price", "DOUBLE NOT NULL DEFAULT 0");
             addColumnIfMissing(conn, existingColumns, "mailbox_mails", "cod_status",
                     "VARCHAR(16) NOT NULL DEFAULT 'NONE'");
@@ -398,7 +410,11 @@ public abstract class JdbcDataStore implements DataStore {
             addColumnIfMissing(conn, existingColumns, "mailbox_mails", "cod_paid_at", "TIMESTAMP DEFAULT NULL");
             addColumnIfMissing(conn, existingColumns, "mailbox_templates", "cod_price", "DOUBLE NOT NULL DEFAULT 0");
 
-            Map<String, Set<String>> existingIndexes = new HashMap<>();
+            addIndexIfMissing(conn, meta, catalog, schema, actualTableNames, existingIndexes,
+                    "mailbox_users", "idx_mailbox_users_status_type", "status, user_type");
+            addIndexIfMissing(conn, meta, catalog, schema, actualTableNames, existingIndexes,
+                    "mailbox_users", "idx_mailbox_users_display_name",
+                    isMysqlDialect ? "display_name(255)" : "display_name");
             addIndexIfMissing(conn, meta, catalog, schema, actualTableNames, existingIndexes,
                     "mailbox_mail_metadata", "idx_mailbox_mail_metadata_key", "meta_key");
             addIndexIfMissing(conn, meta, catalog, schema, actualTableNames, existingIndexes,
@@ -540,8 +556,9 @@ public abstract class JdbcDataStore implements DataStore {
                 return false;
             }
             runner.execute(conn,
-                    "INSERT INTO mailbox_users (uuid, user_data, address, status) VALUES (?, ?, ?, ?)",
-                    userIdStr, UserConverter.toJson(user), user.key().asMinimalString(), user.status().name());
+                    "INSERT INTO mailbox_users (uuid, user_data, address, status, user_type, display_name) VALUES (?, ?, ?, ?, ?, ?)",
+                    userIdStr, UserConverter.toJson(user), user.key().asMinimalString(), user.status().name(),
+                    userTypeOf(user), normalizeDisplayName(user.name()));
             return true;
         } catch (SQLException e) {
             if (isConstraintViolation(e)) {
@@ -556,10 +573,12 @@ public abstract class JdbcDataStore implements DataStore {
         String userIdStr = user.id().toString();
         byte[] userData = UserConverter.toJson(user);
         String address = user.key().asMinimalString();
+        String userType = userTypeOf(user);
+        String displayName = normalizeDisplayName(user.name());
         try (Connection conn = getConnection()) {
             int updated = runner.execute(conn,
-                    "UPDATE mailbox_users SET user_data = ?, address = ? WHERE uuid = ?",
-                    userData, address, userIdStr);
+                    "UPDATE mailbox_users SET user_data = ?, address = ?, user_type = ?, display_name = ? WHERE uuid = ?",
+                    userData, address, userType, displayName, userIdStr);
             return updated > 0;
         } catch (SQLException e) {
             if (isConstraintViolation(e)) {
@@ -567,8 +586,8 @@ public abstract class JdbcDataStore implements DataStore {
                 // update user_data without breaking the unique address constraint.
                 try (Connection conn = getConnection()) {
                     int updated = runner.execute(conn,
-                            "UPDATE mailbox_users SET user_data = ? WHERE uuid = ?",
-                            userData, userIdStr);
+                            "UPDATE mailbox_users SET user_data = ?, user_type = ?, display_name = ? WHERE uuid = ?",
+                            userData, userType, displayName, userIdStr);
                     return updated > 0;
                 } catch (SQLException fallbackEx) {
                     LOGGER.error("Failed to update user profile fallback: {}", user.id(), fallbackEx);
@@ -693,19 +712,21 @@ public abstract class JdbcDataStore implements DataStore {
         String userIdStr = user.id().toString();
         byte[] userData = UserConverter.toJson(user);
         String address = user.key().asMinimalString();
+        String userType = userTypeOf(user);
+        String displayName = normalizeDisplayName(user.name());
         int updated = runner.execute(conn,
-                "UPDATE mailbox_users SET user_data = ?, address = ? WHERE uuid = ?",
-                userData, address, userIdStr);
+                "UPDATE mailbox_users SET user_data = ?, address = ?, user_type = ?, display_name = ? WHERE uuid = ?",
+                userData, address, userType, displayName, userIdStr);
         if (updated == 0) {
             try {
                 runner.execute(conn,
-                        "INSERT INTO mailbox_users (uuid, user_data, address, status) VALUES (?, ?, ?, ?)",
-                        userIdStr, userData, address, user.status().name());
+                        "INSERT INTO mailbox_users (uuid, user_data, address, status, user_type, display_name) VALUES (?, ?, ?, ?, ?, ?)",
+                        userIdStr, userData, address, user.status().name(), userType, displayName);
             } catch (SQLException insertEx) {
                 if (isConstraintViolation(insertEx)) {
                     runner.execute(conn,
-                            "UPDATE mailbox_users SET user_data = ?, address = ? WHERE uuid = ?",
-                            userData, address, userIdStr);
+                            "UPDATE mailbox_users SET user_data = ?, address = ?, user_type = ?, display_name = ? WHERE uuid = ?",
+                            userData, address, userType, displayName, userIdStr);
                 } else {
                     throw insertEx;
                 }
@@ -814,6 +835,243 @@ public abstract class JdbcDataStore implements DataStore {
             throw MailException.databaseError("Failed to get all user addresses", e);
         }
     }
+    private void backfillUserSearchColumns(Connection conn) throws SQLException {
+        List<Object[]> updates = runner.query(conn,
+                "SELECT uuid, user_data, address, status FROM mailbox_users WHERE user_type IS NULL OR display_name IS NULL",
+                rs -> {
+                    List<Object[]> rows = new ArrayList<>();
+                    while (rs.next()) {
+                        String uuidStr = rs.getString("uuid");
+                        try {
+                            MailUser user = readUser(rs);
+                            if (user != null) {
+                                rows.add(new Object[] {
+                                        userTypeOf(user),
+                                        normalizeDisplayName(user.name()),
+                                        uuidStr
+                                });
+                            }
+                        } catch (RuntimeException e) {
+                            LOGGER.warn("Skipping corrupted user row {} during search column backfill", uuidStr, e);
+                        }
+                    }
+                    return rows;
+                });
+        for (Object[] row : updates) {
+            runner.execute(conn,
+                    "UPDATE mailbox_users SET user_type = COALESCE(user_type, ?), display_name = COALESCE(display_name, ?) "
+                            + "WHERE uuid = ? AND (user_type IS NULL OR display_name IS NULL)",
+                    row[0], row[1], row[2]);
+        }
+    }
+
+    private static boolean isMySqlDialect(DatabaseMetaData meta) throws SQLException {
+        String productName = meta.getDatabaseProductName();
+        if (productName == null) {
+            return false;
+        }
+        String lower = productName.toLowerCase(Locale.ROOT);
+        return lower.contains("mysql") || lower.contains("mariadb");
+    }
+
+    private void migrateDisplayNameColumnToText(
+            Connection conn,
+            DatabaseMetaData meta,
+            @Nullable String catalog,
+            @Nullable String schema,
+            Map<String, String> actualTableNames,
+            Map<String, Set<String>> existingIndexes,
+            boolean isMysqlDialect) throws SQLException {
+        String actualTableName = actualTableNames.getOrDefault("mailbox_users", "mailbox_users");
+        boolean needsWidening = false;
+        try (ResultSet cols = meta.getColumns(catalog, schema, actualTableName, null)) {
+            while (cols.next()) {
+                String colName = cols.getString("COLUMN_NAME");
+                if (colName != null && colName.equalsIgnoreCase("display_name")) {
+                    int colSize = cols.getInt("COLUMN_SIZE");
+                    if (colSize > 0 && colSize < 65535) {
+                        needsWidening = true;
+                    }
+                    break;
+                }
+            }
+        }
+        if (!needsWidening) {
+            return;
+        }
+        if (isMysqlDialect) {
+            Set<String> tableIndexes = existingIndexes.computeIfAbsent("mailbox_users", _ -> new HashSet<>());
+            if (tableIndexes.isEmpty()) {
+                try (ResultSet rs = meta.getIndexInfo(catalog, schema, actualTableName, false, true)) {
+                    while (rs.next()) {
+                        String idx = rs.getString("INDEX_NAME");
+                        if (idx != null) {
+                            tableIndexes.add(idx.toLowerCase(Locale.ROOT));
+                        }
+                    }
+                }
+            }
+            if (tableIndexes.remove("idx_mailbox_users_display_name")) {
+                runner.execute(conn, "DROP INDEX idx_mailbox_users_display_name ON mailbox_users");
+            }
+            runner.execute(conn, "ALTER TABLE mailbox_users MODIFY COLUMN display_name TEXT DEFAULT NULL");
+        } else {
+            runner.execute(conn, "ALTER TABLE mailbox_users ALTER COLUMN display_name TEXT DEFAULT NULL");
+        }
+        runner.execute(conn, "UPDATE mailbox_users SET display_name = NULL WHERE LENGTH(display_name) >= 255");
+    }
+
+    private static String userTypeOf(MailUser user) {
+        if (user instanceof PlayerUser) {
+            return "PLAYER";
+        }
+        if (user instanceof PluginUser) {
+            return "PLUGIN";
+        }
+        return "SYSTEM";
+    }
+
+    private static String normalizeDisplayName(@Nullable String name) {
+        return name == null ? "" : name;
+    }
+
+    public List<MailUser> queryUsers(UserQuery query) {
+        Objects.requireNonNull(query, "query");
+        SqlCriteria criteria = buildUserCriteria(query);
+        String orderBy = userOrderByClause(query.sort());
+        String sql = "SELECT * FROM mailbox_users WHERE " + criteria.whereClause() + " "
+                + orderBy + " LIMIT ? OFFSET ?";
+
+        List<Object> params = new ArrayList<>(criteria.params());
+        params.add(query.pageSize());
+        params.add(query.offset());
+
+        try (Connection conn = getConnection()) {
+            return runner.query(conn, sql, rs -> {
+                List<MailUser> users = new ArrayList<>();
+                while (rs.next()) {
+                    MailUser user = readUser(rs);
+                    if (user != null) {
+                        users.add(user);
+                    }
+                }
+                return users;
+            }, params.toArray());
+        } catch (SQLException e) {
+            LOGGER.error("Failed to query users: {}", query, e);
+            throw MailException.databaseError("Failed to query users", e);
+        }
+    }
+
+    public long countUsers(UserQuery query) {
+        Objects.requireNonNull(query, "query");
+        SqlCriteria criteria = buildUserCriteria(query);
+        String sql = "SELECT COUNT(*) FROM mailbox_users WHERE " + criteria.whereClause();
+        try (Connection conn = getConnection()) {
+            Long count = runner.query(conn, sql, rs -> rs.next() ? rs.getLong(1) : 0L, criteria.params().toArray());
+            return count == null ? 0L : count;
+        } catch (SQLException e) {
+            LOGGER.error("Failed to count users: {}", query, e);
+            throw MailException.databaseError("Failed to count users", e);
+        }
+    }
+
+    @SuppressWarnings("PatternValidation")
+    public List<Key> searchUserAddresses(@Nullable String prefix, int limit) {
+        if (limit < 1) {
+            throw new IllegalArgumentException("limit must be >= 1: " + limit);
+        }
+        String normalized = prefix == null ? "" : prefix.trim().toLowerCase(Locale.ROOT);
+        StringBuilder sql = new StringBuilder(
+                "SELECT address FROM mailbox_users WHERE address IS NOT NULL AND status = 'ACTIVE'");
+        List<Object> params = new ArrayList<>();
+        if (!normalized.isEmpty()) {
+            String mcPrefix = Key.MINECRAFT_NAMESPACE + ":";
+            if (normalized.startsWith(mcPrefix)) {
+                String valuePrefix = normalized.substring(mcPrefix.length());
+                sql.append(" AND address NOT LIKE '%:%'");
+                if (!valuePrefix.isEmpty()) {
+                    sql.append(" AND LOWER(address) LIKE ? ESCAPE '!'");
+                    params.add(escapeLike(valuePrefix) + "%");
+                }
+            } else {
+                sql.append(" AND LOWER(address) LIKE ? ESCAPE '!'");
+                params.add(escapeLike(normalized) + "%");
+            }
+        }
+        sql.append(" ORDER BY LOWER(address) ASC LIMIT ?");
+        params.add(limit);
+
+        try (Connection conn = getConnection()) {
+            return runner.query(conn, sql.toString(), rs -> {
+                List<Key> addresses = new ArrayList<>();
+                while (rs.next()) {
+                    String raw = rs.getString("address");
+                    if (raw != null && !raw.isBlank() && Key.parseable(raw)) {
+                        addresses.add(Key.key(raw));
+                    }
+                }
+                return addresses;
+            }, params.toArray());
+        } catch (SQLException e) {
+            LOGGER.error("Failed to search user addresses with prefix '{}'", prefix, e);
+            throw MailException.databaseError("Failed to search user addresses", e);
+        }
+    }
+
+    private SqlCriteria buildUserCriteria(UserQuery query) {
+        StringBuilder where = new StringBuilder("1 = 1");
+        List<Object> params = new ArrayList<>();
+
+        switch (query.statusFilter()) {
+            case ACTIVE -> where.append(" AND status = 'ACTIVE'");
+            case DISABLED -> where.append(" AND status = 'DISABLED'");
+            case ALL -> {
+            }
+        }
+
+        switch (query.userTypeFilter()) {
+            case PLAYER -> where.append(" AND user_type = 'PLAYER'");
+            case PLUGIN -> where.append(" AND user_type = 'PLUGIN'");
+            case SYSTEM -> where.append(" AND user_type = 'SYSTEM'");
+            case ALL -> {
+            }
+        }
+
+        String namespace = query.namespace();
+        if (namespace != null) {
+            if (Key.MINECRAFT_NAMESPACE.equals(namespace)) {
+                where.append(" AND address IS NOT NULL AND address NOT LIKE '%:%'");
+            } else {
+                where.append(" AND LOWER(COALESCE(address, '')) LIKE ? ESCAPE '!'");
+                params.add(escapeLike(namespace) + ":%");
+            }
+        }
+
+        String searchText = query.searchText();
+        if (searchText != null) {
+            String escaped = escapeLike(searchText.toLowerCase(Locale.ROOT));
+            String pattern = "%" + escaped + "%";
+            where.append(" AND (LOWER(COALESCE(address, '')) LIKE ? ESCAPE '!'")
+                    .append(" OR LOWER(COALESCE(display_name, '')) LIKE ? ESCAPE '!'")
+                    .append(" OR (address IS NOT NULL AND address NOT LIKE '%:%' AND CONCAT('minecraft:', LOWER(address)) LIKE ? ESCAPE '!'))");
+            params.add(pattern);
+            params.add(pattern);
+            params.add(pattern);
+        }
+
+        return new SqlCriteria(where.toString(), params);
+    }
+
+    private static String userOrderByClause(UserQuery.UserSort sort) {
+        return switch (sort) {
+            case NAME_ASC -> "ORDER BY LOWER(COALESCE(display_name, '')) ASC, uuid ASC";
+            case NAME_DESC -> "ORDER BY LOWER(COALESCE(display_name, '')) DESC, uuid ASC";
+            case ADDRESS_ASC -> "ORDER BY LOWER(COALESCE(address, '')) ASC, uuid ASC";
+            case ADDRESS_DESC -> "ORDER BY LOWER(COALESCE(address, '')) DESC, uuid ASC";
+        };
+    }
+
 
     private static @Nullable UUID parseNullableUuid(@Nullable String raw) {
         if (raw == null || raw.isBlank()) {
@@ -3326,6 +3584,26 @@ public abstract class JdbcDataStore implements DataStore {
         @Override
         public CompletableFuture<List<Key>> getAllUserAddresses() {
             return supplyAsync(JdbcDataStore.this::getAllUserAddresses);
+        }
+
+        @Override
+        public CompletableFuture<List<MailUser>> queryUsers(UserQuery query) {
+            Objects.requireNonNull(query, "query");
+            return supplyAsync(() -> JdbcDataStore.this.queryUsers(query));
+        }
+
+        @Override
+        public CompletableFuture<Long> countUsers(UserQuery query) {
+            Objects.requireNonNull(query, "query");
+            return supplyAsync(() -> JdbcDataStore.this.countUsers(query));
+        }
+
+        @Override
+        public CompletableFuture<List<Key>> searchUserAddresses(@Nullable String prefix, int limit) {
+            if (limit < 1) {
+                return CompletableFuture.failedFuture(new IllegalArgumentException("limit must be >= 1: " + limit));
+            }
+            return supplyAsync(() -> JdbcDataStore.this.searchUserAddresses(prefix, limit));
         }
     }
 

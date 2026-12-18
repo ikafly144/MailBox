@@ -16,6 +16,8 @@ import net.sabafly.mailbox.api.model.SystemUser;
 import net.sabafly.mailbox.api.model.UserStatus;
 import net.sabafly.mailbox.api.query.CodFilter;
 import net.sabafly.mailbox.api.query.MailQuery;
+import net.sabafly.mailbox.api.query.Page;
+import net.sabafly.mailbox.api.query.UserQuery;
 import net.sabafly.mailbox.api.service.UserService;
 import net.sabafly.mailbox.api.storage.DataStore;
 import net.sabafly.mailbox.api.storage.StoredMail;
@@ -502,5 +504,30 @@ public class UserServiceImpl implements UserService {
                     "Active DataStore '" + dataStore.id() + "' does not support global user enumeration"));
         }
         return dataStore.users().getAllUsers();
+    }
+
+    @Override
+    public CompletableFuture<Page<MailUser>> search(UserQuery query) {
+        Objects.requireNonNull(query, "query");
+        if (!dataStore.capabilities().supportsGlobalUserEnumeration()) {
+            return CompletableFuture.failedFuture(MailException.unsupportedOperation(
+                    "Active DataStore '" + dataStore.id() + "' does not support global user enumeration"));
+        }
+        CompletableFuture<List<MailUser>> itemsFuture = dataStore.users().queryUsers(query);
+        CompletableFuture<Long> countFuture = dataStore.users().countUsers(query);
+        return itemsFuture.thenCombine(countFuture,
+                (items, total) -> new Page<>(items, query.page(), query.pageSize(), total));
+    }
+
+    @Override
+    public CompletableFuture<List<Key>> searchAddresses(@Nullable String prefix, int limit) {
+        if (limit < 1) {
+            return CompletableFuture.failedFuture(new IllegalArgumentException("limit must be >= 1: " + limit));
+        }
+        if (!dataStore.capabilities().supportsGlobalUserEnumeration()) {
+            return CompletableFuture.failedFuture(MailException.unsupportedOperation(
+                    "Active DataStore '" + dataStore.id() + "' does not support global user enumeration"));
+        }
+        return dataStore.users().searchUserAddresses(prefix, limit);
     }
 }

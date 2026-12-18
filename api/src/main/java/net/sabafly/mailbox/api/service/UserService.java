@@ -7,6 +7,8 @@ import net.sabafly.mailbox.api.model.PlayerUser;
 import net.sabafly.mailbox.api.model.PluginUser;
 import net.sabafly.mailbox.api.model.SystemUser;
 import net.sabafly.mailbox.api.model.UserStatus;
+import net.sabafly.mailbox.api.query.Page;
+import net.sabafly.mailbox.api.query.UserQuery;
 import net.sabafly.mailbox.api.storage.DataStoreCapabilities;
 import net.sabafly.mailbox.api.storage.MailStore;
 import org.jspecify.annotations.Nullable;
@@ -32,8 +34,8 @@ import java.util.concurrent.CompletableFuture;
  * {@code true} and incoming pending COD mails must be returned).
  * Lookups for arbitrary offline users depend on
  * {@link DataStoreCapabilities#supportsOfflineUserAccess()}, and global user enumeration
- * ({@link #listAll()}) depends on
- * {@link DataStoreCapabilities#supportsGlobalUserEnumeration()}; unsupported operations
+ * and search ({@link #listAll()}, {@link #search(UserQuery)}, {@link #searchAddresses(String, int)})
+ * depend on {@link DataStoreCapabilities#supportsGlobalUserEnumeration()}; unsupported operations
  * fail with {@link MailException.ErrorCode#UNSUPPORTED_OPERATION}.
  */
 public interface UserService {
@@ -180,4 +182,28 @@ public interface UserService {
      * @return all registered mail users
      */
     CompletableFuture<List<MailUser>> listAll();
+
+    /**
+     * Searches registered users with filtering, sorting, and pagination.
+     *
+     * <p>Requires {@link DataStoreCapabilities#supportsGlobalUserEnumeration()};
+     * otherwise fails with {@link MailException.ErrorCode#UNSUPPORTED_OPERATION}.
+     *
+     * @param query search, filter, sort, and pagination criteria
+     * @return a {@link Page} of matching {@link MailUser} records
+     */
+    CompletableFuture<Page<MailUser>> search(UserQuery query);
+
+    /**
+     * Searches active user addresses matching the given prefix, suitable for lightweight
+     * autocomplete and command tab-completion.
+     *
+     * <p>Requires {@link DataStoreCapabilities#supportsGlobalUserEnumeration()};
+     * otherwise fails with {@link MailException.ErrorCode#UNSUPPORTED_OPERATION}.
+     *
+     * @param prefix case-insensitive address prefix (optional; {@code null} or blank matches all)
+     * @param limit  maximum number of addresses to return (must be >= 1)
+     * @return matching active user addresses in ascending order
+     */
+    CompletableFuture<List<Key>> searchAddresses(@Nullable String prefix, int limit);
 }
