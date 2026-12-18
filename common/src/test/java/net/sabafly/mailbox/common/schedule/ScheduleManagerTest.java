@@ -138,8 +138,14 @@ class ScheduleManagerTest {
         @Override
         public void setExpireDuration(@Nullable Duration expireDuration) { this.expireDuration = expireDuration; }
         @Override
-        public CommonAttachment<CommandContent> create(boolean isTemplate) {
-            return new FakeCommandAttachment(UUID.randomUUID(), name, command, isTemplate, expireDuration);
+        public CommonAttachment<CommandContent> create(boolean opened) {
+            FakeCommandAttachment copy = new FakeCommandAttachment(UUID.randomUUID(), name, command, false, expireDuration);
+            copy.setOpened(opened);
+            return copy;
+        }
+        @Override
+        public CommonAttachment<CommandContent> createTemplateCopy() {
+            return new FakeCommandAttachment(UUID.randomUUID(), name, command, true, expireDuration);
         }
         @Override
         public boolean checkRequirement(UUID playerId) { return true; }

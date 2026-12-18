@@ -423,12 +423,15 @@ public interface IAttachment<T extends IAttachment<T, C>, C extends AttachmentCo
         };
     }
 
+    @Override
     T create(boolean opened);
 
+    @Override
     default T create() {
         return create(false);
     }
 
+    @Override
     T createTemplateCopy();
 
     @Override

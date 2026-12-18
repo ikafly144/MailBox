@@ -75,9 +75,14 @@ public interface CommonAttachment<C extends AttachmentContent<?>> extends MailAt
     }
 
     /**
-     * Creates a fresh copy of this attachment with the given template flag.
+     * Creates a fresh non-template copy of this attachment for delivery with the given opened state.
      */
-    CommonAttachment<C> create(boolean isTemplate);
+    CommonAttachment<C> create(boolean opened);
+
+    /**
+     * Creates a fresh template copy of this attachment.
+     */
+    CommonAttachment<C> createTemplateCopy();
 
     /**
      * Checks whether the specified online player meets any sender-side requirements

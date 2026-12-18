@@ -19,6 +19,6 @@ public interface AttachmentCodec {
     CommonAttachment<?> fromApi(Attachment<?> attachment);
 
     default CommonAttachment<?> templateFromApi(Attachment<?> attachment) {
-        return fromApi(attachment).create(true);
+        return fromApi(attachment).createTemplateCopy();
     }
 }
