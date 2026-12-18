@@ -8,8 +8,9 @@ import net.sabafly.mailbox.common.concurrent.AsyncExecutor;
 import net.sabafly.mailbox.common.configuration.Config;
 import net.sabafly.mailbox.common.configuration.ConfigLoader;
 import net.sabafly.mailbox.common.configuration.Messages;
-import net.sabafly.mailbox.paper.module.extension.ModuleExtensions;
-import net.sabafly.mailbox.paper.notification.NotificationService;
+import net.sabafly.mailbox.common.module.extension.ModuleExtensions;
+import net.sabafly.mailbox.common.notification.NotificationService;
+import net.sabafly.mailbox.paper.module.extension.PaperAttachmentContributors;
 import net.sabafly.mailbox.paper.ui.core.UiManager;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.jspecify.annotations.NullMarked;
@@ -96,12 +97,20 @@ public final class MailBoxPaper extends JavaPlugin {
     }
 
     public static Optional<ModuleExtensions> tryExtensions() {
-        MailBoxPaper plugin = instance;
-        return plugin == null ? Optional.empty() : Optional.of(plugin.core.extensions());
+        return MailBox.tryExtensions();
     }
 
     public static ModuleExtensions extensions() {
-        return getInstance().core.extensions();
+        return MailBox.extensions();
+    }
+
+    public static Optional<PaperAttachmentContributors> tryAttachmentContributors() {
+        MailBoxPaper plugin = instance;
+        return plugin == null ? Optional.empty() : Optional.of(plugin.core.attachmentContributors());
+    }
+
+    public static PaperAttachmentContributors attachmentContributors() {
+        return getInstance().core.attachmentContributors();
     }
 
     public static Config config() {

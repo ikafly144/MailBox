@@ -4,6 +4,7 @@ plugins {
 
 dependencies {
     api(projects.mailboxApi)
+    compileOnly(libs.adventure.text.minimessage)
     compileOnly(libs.gson)
     compileOnly(libs.configurate.yaml)
     implementation(libs.hikaricp) {
@@ -19,6 +20,7 @@ dependencies {
     testImplementation(libs.mockito.core)
     testImplementation(libs.adventure.api)
     testImplementation(libs.adventure.nbt)
+    testImplementation(libs.adventure.text.minimessage)
     testImplementation(libs.slf4j.api)
     testImplementation(libs.gson)
     testImplementation(libs.configurate.yaml)

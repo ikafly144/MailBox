@@ -2,14 +2,17 @@ package net.sabafly.mailbox.paper.module.builtin.vault;
 
 import net.milkbowl.vault.economy.Economy;
 import net.milkbowl.vault.economy.EconomyResponse;
-import net.sabafly.mailbox.paper.module.extension.EconomyProvider;
-import org.bukkit.entity.Player;
+import net.sabafly.mailbox.api.extension.EconomyProvider;
+import org.bukkit.Bukkit;
+import org.bukkit.OfflinePlayer;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 
 import java.math.BigDecimal;
 import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
+import java.util.function.Function;
 
 /**
  * Fallback {@link EconomyProvider} backed by legacy Vault's
@@ -24,9 +27,15 @@ public final class LegacyVaultEconomyProvider implements EconomyProvider {
     public static final String DEFAULT_CURRENCY = VaultEconomyProvider.FALLBACK_DEFAULT_CURRENCY;
 
     private final Economy economy;
+    private final Function<UUID, OfflinePlayer> offlinePlayerLookup;
 
     public LegacyVaultEconomyProvider(Economy economy) {
+        this(economy, Bukkit::getOfflinePlayer);
+    }
+
+    public LegacyVaultEconomyProvider(Economy economy, Function<UUID, OfflinePlayer> offlinePlayerLookup) {
         this.economy = Objects.requireNonNull(economy, "economy");
+        this.offlinePlayerLookup = Objects.requireNonNull(offlinePlayerLookup, "offlinePlayerLookup");
     }
 
     @Override
@@ -71,16 +80,17 @@ public final class LegacyVaultEconomyProvider implements EconomyProvider {
     }
 
     @Override
-    public boolean has(Player player, BigDecimal amount, String currency) {
-        return has(player, null, amount, currency);
+    public boolean has(UUID playerId, BigDecimal amount, String currency) {
+        return has(playerId, null, amount, currency);
     }
 
     @Override
-    public boolean has(Player player, @Nullable String worldName, BigDecimal amount, String currency) {
+    public boolean has(UUID playerId, @Nullable String worldName, BigDecimal amount, String currency) {
         double value = toFiniteNonNegative(amount);
         if (Double.isNaN(value)) {
             return false;
         }
+        OfflinePlayer player = offlinePlayerLookup.apply(playerId);
         if (worldName != null && !worldName.isBlank()) {
             return economy.has(player, worldName, value);
         }
@@ -88,16 +98,17 @@ public final class LegacyVaultEconomyProvider implements EconomyProvider {
     }
 
     @Override
-    public boolean withdraw(Player player, BigDecimal amount, String currency) {
-        return withdraw(player, null, amount, currency);
+    public boolean withdraw(UUID playerId, BigDecimal amount, String currency) {
+        return withdraw(playerId, null, amount, currency);
     }
 
     @Override
-    public boolean withdraw(Player player, @Nullable String worldName, BigDecimal amount, String currency) {
+    public boolean withdraw(UUID playerId, @Nullable String worldName, BigDecimal amount, String currency) {
         double value = toFiniteNonNegative(amount);
         if (Double.isNaN(value)) {
             return false;
         }
+        OfflinePlayer player = offlinePlayerLookup.apply(playerId);
         EconomyResponse response = (worldName != null && !worldName.isBlank())
                 ? economy.withdrawPlayer(player, worldName, value)
                 : economy.withdrawPlayer(player, value);
@@ -105,16 +116,17 @@ public final class LegacyVaultEconomyProvider implements EconomyProvider {
     }
 
     @Override
-    public boolean deposit(Player player, BigDecimal amount, String currency) {
-        return deposit(player, null, amount, currency);
+    public boolean deposit(UUID playerId, BigDecimal amount, String currency) {
+        return deposit(playerId, null, amount, currency);
     }
 
     @Override
-    public boolean deposit(Player player, @Nullable String worldName, BigDecimal amount, String currency) {
+    public boolean deposit(UUID playerId, @Nullable String worldName, BigDecimal amount, String currency) {
         double value = toFiniteNonNegative(amount);
         if (Double.isNaN(value)) {
             return false;
         }
+        OfflinePlayer player = offlinePlayerLookup.apply(playerId);
         EconomyResponse response = (worldName != null && !worldName.isBlank())
                 ? economy.depositPlayer(player, worldName, value)
                 : economy.depositPlayer(player, value);

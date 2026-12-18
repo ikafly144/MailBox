@@ -1,30 +1,28 @@
-package net.sabafly.mailbox.paper.notification;
+package net.sabafly.mailbox.common.notification;
 
-import net.sabafly.mailbox.api.extension.NotificationKind;
-
-import net.sabafly.mailbox.api.extension.MailNotification;
-
+import net.kyori.adventure.audience.Audience;
 import net.kyori.adventure.key.Key;
 import net.kyori.adventure.sound.Sound;
 import net.kyori.adventure.text.Component;
-import net.kyori.adventure.text.minimessage.tag.Tag;
-import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;
+import net.sabafly.mailbox.api.extension.MailNotification;
+import net.sabafly.mailbox.api.extension.NotificationChannel;
+import net.sabafly.mailbox.api.extension.NotificationKind;
 import net.sabafly.mailbox.common.configuration.Messages;
-import net.sabafly.mailbox.paper.utils.PlaceholderUtils;
-import net.sabafly.mailbox.paper.utils.ThreadUtils;
-import org.bukkit.entity.Player;
 import org.jspecify.annotations.NullMarked;
 
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
 import java.util.function.BiConsumer;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 import static net.kyori.adventure.text.minimessage.MiniMessage.miniMessage;
 
 /**
- * Built-in core {@link NotificationChannel} that delivers mail notifications
- * via player chat and sound effects.
+ * Built-in platform-independent {@link NotificationChannel} that delivers mail
+ * notifications via Adventure {@link Audience} chat messages and sound effects.
  */
 @NullMarked
 public final class ChatNotificationChannel implements NotificationChannel {
@@ -41,41 +39,28 @@ public final class ChatNotificationChannel implements NotificationChannel {
 
     @FunctionalInterface
     public interface CountMessageRenderer {
-        Component render(Player player, String template, long count);
+        Component render(UUID playerId, String template, long count);
     }
 
     @FunctionalInterface
     public interface HelpMessageRenderer {
-        Component render(Player player, String template, String command);
+        Component render(UUID playerId, String template, String command);
     }
 
     private final Supplier<Messages> messagesSupplier;
-    private final BiConsumer<Player, Runnable> syncRunner;
+    private final Function<UUID, Optional<Audience>> audienceLookup;
+    private final BiConsumer<UUID, Runnable> syncRunner;
     private final CountMessageRenderer countRenderer;
     private final HelpMessageRenderer helpRenderer;
 
-    public ChatNotificationChannel(Supplier<Messages> messagesSupplier) {
-        this(
-                messagesSupplier,
-                ThreadUtils::runSync,
-                (player, template, count) -> PlaceholderUtils.deserialize(
-                        player,
-                        template,
-                        TagResolver.builder().tag("count", Tag.inserting(Component.text(count))).build())
-                        .asComponent(),
-                (player, template, command) -> PlaceholderUtils.deserialize(
-                        player,
-                        template,
-                        TagResolver.builder().tag("command", Tag.inserting(Component.text(command))).build())
-                        .asComponent());
-    }
-
     public ChatNotificationChannel(
             Supplier<Messages> messagesSupplier,
-            BiConsumer<Player, Runnable> syncRunner,
+            Function<UUID, Optional<Audience>> audienceLookup,
+            BiConsumer<UUID, Runnable> syncRunner,
             CountMessageRenderer countRenderer,
             HelpMessageRenderer helpRenderer) {
         this.messagesSupplier = Objects.requireNonNull(messagesSupplier, "messagesSupplier");
+        this.audienceLookup = Objects.requireNonNull(audienceLookup, "audienceLookup");
         this.syncRunner = Objects.requireNonNull(syncRunner, "syncRunner");
         this.countRenderer = Objects.requireNonNull(countRenderer, "countRenderer");
         this.helpRenderer = Objects.requireNonNull(helpRenderer, "helpRenderer");
@@ -107,24 +92,28 @@ public final class ChatNotificationChannel implements NotificationChannel {
     }
 
     @Override
-    public void send(Player player, MailNotification notification) {
-        sendBatch(player, List.of(notification));
+    public void send(UUID playerId, MailNotification notification) {
+        sendBatch(playerId, List.of(notification));
     }
 
     @Override
-    public void sendBatch(Player player, List<MailNotification> notifications) {
+    public void sendBatch(UUID playerId, List<MailNotification> notifications) {
+        Objects.requireNonNull(playerId, "playerId");
+        Objects.requireNonNull(notifications, "notifications");
         if (notifications.isEmpty()) {
             return;
         }
         Messages msg = messagesSupplier.get();
-        syncRunner.accept(player, () -> {
-            if (!player.isOnline()) {
+        syncRunner.accept(playerId, () -> {
+            Optional<Audience> audienceOpt = audienceLookup.apply(playerId);
+            if (audienceOpt.isEmpty()) {
                 return;
             }
+            Audience audience = audienceOpt.get();
             Sound sound = null;
             for (MailNotification notification : notifications) {
                 String template = templateFor(notification.kind(), msg);
-                player.sendMessage(countRenderer.render(player, template, notification.count()));
+                audience.sendMessage(countRenderer.render(playerId, template, notification.count()));
                 if (sound == null) {
                     sound = notification.kind() == NotificationKind.NEW_MAIL
                             ? NEW_MAIL_SOUND
@@ -132,9 +121,9 @@ public final class ChatNotificationChannel implements NotificationChannel {
                 }
             }
             if (sound != null) {
-                player.playSound(sound);
+                audience.playSound(sound);
             }
-            player.sendMessage(helpRenderer.render(player, msg.howToOpenMail, "/mail"));
+            audience.sendMessage(helpRenderer.render(playerId, msg.howToOpenMail, "/mail"));
         });
     }
 

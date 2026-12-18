@@ -2,8 +2,9 @@ package net.sabafly.mailbox.paper.module.builtin.vault;
 
 import net.milkbowl.vault2.economy.Economy;
 import net.milkbowl.vault2.economy.EconomyResponse;
-import net.sabafly.mailbox.paper.module.extension.EconomyProvider;
 import net.sabafly.mailbox.api.attachment.CurrencyId;
+import net.sabafly.mailbox.api.extension.EconomyProvider;
+import org.bukkit.Bukkit;
 import org.bukkit.World;
 import org.bukkit.entity.Player;
 import org.jspecify.annotations.NullMarked;
@@ -33,6 +34,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
+import java.util.function.Function;
 
 /**
  * {@link EconomyProvider} backed by VaultUnlocked's {@link Economy} (vault2)
@@ -62,6 +65,7 @@ public final class VaultEconomyProvider implements EconomyProvider {
     private final Economy economy;
     private final String pluginName;
     private final @Nullable Path mappingFile;
+    private final Function<UUID, @Nullable String> playerWorldLookup;
     private final Object mappingLock = new Object();
     private final Map<String, String> persistedRawToKey = new LinkedHashMap<>();
     private final Map<String, String> persistedKeyToRaw = new LinkedHashMap<>();
@@ -71,9 +75,18 @@ public final class VaultEconomyProvider implements EconomyProvider {
     }
 
     public VaultEconomyProvider(Economy economy, String pluginName, @Nullable Path mappingFile) {
+        this(economy, pluginName, mappingFile, VaultEconomyProvider::lookupOnlineWorldName);
+    }
+
+    public VaultEconomyProvider(
+            Economy economy,
+            String pluginName,
+            @Nullable Path mappingFile,
+            Function<UUID, @Nullable String> playerWorldLookup) {
         this.economy = Objects.requireNonNull(economy, "economy");
         this.pluginName = Objects.requireNonNull(pluginName, "pluginName");
         this.mappingFile = mappingFile;
+        this.playerWorldLookup = Objects.requireNonNull(playerWorldLookup, "playerWorldLookup");
         if (mappingFile != null) {
             loadPersistedMappings(mappingFile);
         }
@@ -157,44 +170,44 @@ public final class VaultEconomyProvider implements EconomyProvider {
     }
 
     @Override
-    public boolean has(Player player, BigDecimal amount, String currency) {
-        return has(player, null, amount, currency);
+    public boolean has(UUID playerId, BigDecimal amount, String currency) {
+        return has(playerId, null, amount, currency);
     }
 
     @Override
-    public boolean has(Player player, @Nullable String worldName, BigDecimal amount, String currency) {
+    public boolean has(UUID playerId, @Nullable String worldName, BigDecimal amount, String currency) {
         if (economy.hasMultiCurrencySupport()) {
-            String world = resolveWorldName(player, worldName);
-            return economy.has(pluginName, player.getUniqueId(), world, resolveRawCurrency(currency), amount);
+            String world = resolveWorldName(playerId, worldName);
+            return economy.has(pluginName, playerId, world, resolveRawCurrency(currency), amount);
         }
-        return economy.has(pluginName, player.getUniqueId(), amount);
+        return economy.has(pluginName, playerId, amount);
     }
 
     @Override
-    public boolean withdraw(Player player, BigDecimal amount, String currency) {
-        return withdraw(player, null, amount, currency);
+    public boolean withdraw(UUID playerId, BigDecimal amount, String currency) {
+        return withdraw(playerId, null, amount, currency);
     }
 
     @Override
-    public boolean withdraw(Player player, @Nullable String worldName, BigDecimal amount, String currency) {
+    public boolean withdraw(UUID playerId, @Nullable String worldName, BigDecimal amount, String currency) {
         EconomyResponse response = economy.hasMultiCurrencySupport()
-                ? economy.withdraw(pluginName, player.getUniqueId(), resolveWorldName(player, worldName),
+                ? economy.withdraw(pluginName, playerId, resolveWorldName(playerId, worldName),
                         resolveRawCurrency(currency), amount)
-                : economy.withdraw(pluginName, player.getUniqueId(), amount);
+                : economy.withdraw(pluginName, playerId, amount);
         return response != null && response.transactionSuccess();
     }
 
     @Override
-    public boolean deposit(Player player, BigDecimal amount, String currency) {
-        return deposit(player, null, amount, currency);
+    public boolean deposit(UUID playerId, BigDecimal amount, String currency) {
+        return deposit(playerId, null, amount, currency);
     }
 
     @Override
-    public boolean deposit(Player player, @Nullable String worldName, BigDecimal amount, String currency) {
+    public boolean deposit(UUID playerId, @Nullable String worldName, BigDecimal amount, String currency) {
         EconomyResponse response = economy.hasMultiCurrencySupport()
-                ? economy.deposit(pluginName, player.getUniqueId(), resolveWorldName(player, worldName),
+                ? economy.deposit(pluginName, playerId, resolveWorldName(playerId, worldName),
                         resolveRawCurrency(currency), amount)
-                : economy.deposit(pluginName, player.getUniqueId(), amount);
+                : economy.deposit(pluginName, playerId, amount);
         return response != null && response.transactionSuccess();
     }
 
@@ -370,12 +383,21 @@ public final class VaultEconomyProvider implements EconomyProvider {
         return prefix + suffix;
     }
 
-    private static String resolveWorldName(Player player, @Nullable String explicitWorld) {
+    private String resolveWorldName(UUID playerId, @Nullable String explicitWorld) {
         if (explicitWorld != null) {
             return explicitWorld;
         }
+        String world = playerWorldLookup.apply(playerId);
+        return world != null ? world : "";
+    }
+
+    private static @Nullable String lookupOnlineWorldName(UUID playerId) {
+        Player player = Bukkit.getPlayer(playerId);
+        if (player == null) {
+            return null;
+        }
         @Nullable World world = player.getWorld();
-        return world != null ? world.getName() : "";
+        return world != null ? world.getName() : null;
     }
 
     /**

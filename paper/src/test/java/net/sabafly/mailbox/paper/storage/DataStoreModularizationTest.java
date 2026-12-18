@@ -9,7 +9,7 @@ import org.bukkit.OfflinePlayer;
 import net.sabafly.mailbox.common.module.ModuleManagerImpl;
 import net.sabafly.mailbox.common.storage.h2.H2DataStoreConfig;
 import net.sabafly.mailbox.common.storage.mysql.MySqlDataStoreConfig;
-import net.sabafly.mailbox.paper.notification.NotificationService;
+import net.sabafly.mailbox.common.notification.NotificationService;
 import net.sabafly.mailbox.paper.schedule.ScheduleManager;
 import net.sabafly.mailbox.common.concurrent.AsyncExecutor;
 import net.sabafly.mailbox.common.event.EventBusImpl;

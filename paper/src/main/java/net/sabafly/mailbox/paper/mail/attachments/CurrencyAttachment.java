@@ -5,7 +5,7 @@ import net.kyori.adventure.nbt.CompoundBinaryTag;
 import net.kyori.adventure.nbt.StringBinaryTag;
 import net.kyori.adventure.text.Component;
 import net.sabafly.mailbox.api.attachment.AttachmentNbt;
-import net.sabafly.mailbox.paper.module.extension.ResolvedCurrency;
+import net.sabafly.mailbox.api.extension.ResolvedCurrency;
 import net.sabafly.mailbox.paper.utils.EconomyUtils;
 import net.sabafly.mailbox.api.attachment.Attachment;
 import net.sabafly.mailbox.api.attachment.AttachmentType;
@@ -93,7 +93,7 @@ public class CurrencyAttachment extends BaseAttachment<CurrencyAttachment, Curre
                 .orElseThrow(() -> new IllegalStateException(
                         "Economy provider is not available for currency: "
                                 + (content().currency() != null ? content().currency().asString() : "default")));
-        if (!resolved.deposit(player, content().amount())) {
+        if (!resolved.deposit(player.getUniqueId(), content().amount())) {
             throw new IllegalStateException("Failed to deposit currency to player " + player.getUniqueId());
         }
         player.sendMessage(miniMessage().deserialize(messages().deposit
@@ -104,14 +104,14 @@ public class CurrencyAttachment extends BaseAttachment<CurrencyAttachment, Curre
     @Override
     public boolean checkRequirement(Player player) {
         return EconomyUtils.resolve(content().currency())
-                .map(resolved -> resolved.has(player, content().amount()))
+                .map(resolved -> resolved.has(player.getUniqueId(), content().amount()))
                 .orElse(false);
     }
 
     @Override
     public boolean consumeRequirement(Player player) {
         return EconomyUtils.resolve(content().currency())
-                .map(resolved -> resolved.withdraw(player, content().amount()))
+                .map(resolved -> resolved.withdraw(player.getUniqueId(), content().amount()))
                 .orElse(false);
     }
 

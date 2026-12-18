@@ -1,17 +1,15 @@
-package net.sabafly.mailbox.paper.notification;
-
-import net.sabafly.mailbox.api.extension.NotificationKind;
-
-import net.sabafly.mailbox.api.extension.MailNotification;
+package net.sabafly.mailbox.common.notification;
 
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
-import net.sabafly.mailbox.common.configuration.Config;
-import net.sabafly.mailbox.common.configuration.Messages;
+import net.kyori.adventure.util.TriState;
+import net.sabafly.mailbox.api.extension.MailNotification;
+import net.sabafly.mailbox.api.extension.NotificationChannel;
+import net.sabafly.mailbox.api.extension.NotificationKind;
 import net.sabafly.mailbox.api.storage.LoginNotificationSummary;
 import net.sabafly.mailbox.api.storage.NotificationStore;
-import net.sabafly.mailbox.paper.ui.core.ScreenNavigator;
-import org.bukkit.entity.Player;
+import net.sabafly.mailbox.common.configuration.Config;
+import net.sabafly.mailbox.common.configuration.Messages;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -29,13 +27,16 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiFunction;
 import java.util.function.BooleanSupplier;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
- * Coordinates mail notifications across registered {@link NotificationChannel}s
- * using server-level channel toggles, per-player preferences, and channel
- * defaults. Each enabled channel executes independently with no fallback.
+ * Platform-independent coordinator for mail notifications across registered
+ * {@link NotificationChannel}s using server-level channel toggles, per-player
+ * preferences, and channel defaults. Each enabled channel executes
+ * independently with no fallback.
  */
 @NullMarked
 public class NotificationService {
@@ -88,7 +89,7 @@ public class NotificationService {
     }
 
     /**
-     * Outcome of a serialized {@link #toggleChannel(Player, String, ScreenNavigator)}
+     * Outcome of a serialized {@link #toggleChannel(UUID, String, Object)}
      * operation.
      */
     public record ToggleResult(
@@ -172,7 +173,7 @@ public class NotificationService {
     }
 
     /**
-     * Per-(player, channel) generation & serialized mutation queue ensuring that
+     * Per-(player, channel) generation &amp; serialized mutation queue ensuring that
      * disabling a channel invalidates any in-flight or pending activation
      * requests, completes disable hooks before subsequent activations, prevents
      * stale preference reads during an in-flight disable from delivering, and
@@ -282,6 +283,7 @@ public class NotificationService {
     private final Supplier<Messages> messagesSupplier;
     private final Supplier<List<NotificationChannel>> channelsSupplier;
     private final PreferenceStore preferenceStore;
+    private final BiFunction<UUID, String, TriState> permissionLookup;
     private final ConcurrentHashMap<PlayerChannelKey, ChannelMutationState> mutationStates =
             new ConcurrentHashMap<>();
 
@@ -289,11 +291,13 @@ public class NotificationService {
             Supplier<Config> configSupplier,
             Supplier<Messages> messagesSupplier,
             Supplier<List<NotificationChannel>> channelsSupplier,
-            PreferenceStore preferenceStore) {
+            PreferenceStore preferenceStore,
+            BiFunction<UUID, String, TriState> permissionLookup) {
         this.configSupplier = Objects.requireNonNull(configSupplier, "configSupplier");
         this.messagesSupplier = Objects.requireNonNull(messagesSupplier, "messagesSupplier");
         this.channelsSupplier = Objects.requireNonNull(channelsSupplier, "channelsSupplier");
         this.preferenceStore = Objects.requireNonNull(preferenceStore, "preferenceStore");
+        this.permissionLookup = Objects.requireNonNull(permissionLookup, "permissionLookup");
     }
 
     /**
@@ -323,13 +327,12 @@ public class NotificationService {
 
     /**
      * Returns the current status of all available channels that are permitted by
-     * server configuration for {@code playerId}.
+     * server configuration and player permissions for {@code playerId}.
      */
-    public CompletableFuture<List<ChannelStatus>> listChannelStatuses(Player player) {
-        Objects.requireNonNull(player, "player");
-        UUID playerId = player.getUniqueId();
+    public CompletableFuture<List<ChannelStatus>> listChannelStatuses(UUID playerId) {
+        Objects.requireNonNull(playerId, "playerId");
         List<NotificationChannel> channels = channelsSupplier.get();
-        Map<String, Boolean> permissionSnapshot = snapshotPermissions(player, channels);
+        Map<String, Boolean> permissionSnapshot = snapshotPermissions(playerId, channels);
         return preferenceStore.getPreferences(playerId).thenApply(prefs -> {
             Config cfg = configSupplier.get();
             List<ChannelStatus> result = new ArrayList<>();
@@ -354,18 +357,27 @@ public class NotificationService {
         });
     }
 
+    public CompletableFuture<NotificationChannel.ActivationResult> requestEnableChannel(
+            UUID playerId,
+            String channelId) {
+        return requestEnableChannel(playerId, channelId, null);
+    }
+
     /**
-     * Requests enabling {@code channelId} for {@code player}, waiting for any
+     * Requests enabling {@code channelId} for {@code playerId}, waiting for any
      * preceding disable write and {@link NotificationChannel#onDisableForPlayer}
      * hook to finish before re-validating server config/availability and
      * invoking {@link NotificationChannel#requestEnable}, without holding the
      * mutation queue open while external setup runs.
+     *
+     * @param uiContext optional platform-specific UI object exposed via
+     *                  {@link NotificationChannel.ActivationContext#extension(Class)}
      */
     public CompletableFuture<NotificationChannel.ActivationResult> requestEnableChannel(
-            Player player,
+            UUID playerId,
             String channelId,
-            @Nullable ScreenNavigator navigator) {
-        Objects.requireNonNull(player, "player");
+            @Nullable Object uiContext) {
+        Objects.requireNonNull(playerId, "playerId");
         Objects.requireNonNull(channelId, "channelId");
         Config cfg = configSupplier.get();
         Optional<NotificationChannel> opt = findChannel(channelId);
@@ -375,7 +387,7 @@ public class NotificationService {
                             Component.text("Notification channel not found or unavailable: " + channelId, NamedTextColor.RED)));
         }
         NotificationChannel channel = opt.get();
-        if (!isChannelAvailableSafely(channel, player.getUniqueId())) {
+        if (!isChannelAvailableSafely(channel, playerId)) {
             return CompletableFuture.completedFuture(
                     NotificationChannel.ActivationResult.denied(
                             Component.text("Notification channel not found or unavailable: " + channelId, NamedTextColor.RED)));
@@ -386,13 +398,12 @@ public class NotificationService {
                     NotificationChannel.ActivationResult.denied(
                             Component.text("Notification channel is disabled by server configuration: " + canonicalId, NamedTextColor.RED)));
         }
-        if (!NotificationPermissions.hasPermission(player, canonicalId)) {
+        if (!hasPermission(playerId, canonicalId)) {
             return CompletableFuture.completedFuture(
                     NotificationChannel.ActivationResult.denied(
                             Component.text("Missing permission: " + NotificationPermissions.permissionNode(canonicalId), NamedTextColor.RED)));
         }
 
-        UUID playerId = player.getUniqueId();
         ChannelMutationState state = mutationState(playerId, canonicalId);
         long requestGeneration;
         CompletableFuture<Void> barrier;
@@ -409,7 +420,6 @@ public class NotificationService {
                 }
                 effectiveGeneration = state.currentGeneration();
             }
-            // Re-validate channel registration, availability, and server config after waiting on barrier
             Optional<NotificationChannel> latestOpt = findChannel(canonicalId);
             if (latestOpt.isEmpty() || !isChannelAvailableSafely(latestOpt.get(), playerId)) {
                 return CompletableFuture.completedFuture(
@@ -422,55 +432,58 @@ public class NotificationService {
                         NotificationChannel.ActivationResult.denied(
                                 Component.text("Notification channel is disabled by server configuration: " + canonicalId, NamedTextColor.RED)));
             }
-            if (!NotificationPermissions.hasPermission(player, canonicalId)) {
+            if (!hasPermission(playerId, canonicalId)) {
                 return CompletableFuture.completedFuture(
                         NotificationChannel.ActivationResult.denied(
                                 Component.text("Missing permission: " + NotificationPermissions.permissionNode(canonicalId), NamedTextColor.RED)));
             }
             ActivationSaveTracker saveTracker = new ActivationSaveTracker();
             CompletableFuture<NotificationChannel.ActivationResult> flow = invokeRequestEnable(
-                    player, playerId, latestChannel, canonicalId, navigator, state, effectiveGeneration, saveTracker);
-            return finalizeActivationFlow(player, playerId, latestChannel, canonicalId, state, effectiveGeneration, saveTracker, flow, false);
+                    playerId, latestChannel, canonicalId, uiContext, state, effectiveGeneration, saveTracker);
+            return finalizeActivationFlow(playerId, latestChannel, canonicalId, state, effectiveGeneration, saveTracker, flow, false);
         });
     }
 
     /**
-     * Disables {@code channelId} for {@code player}, invalidates any pending
+     * Disables {@code channelId} for {@code playerId}, invalidates any pending
      * activation requests, persists the preference (even if the channel is
      * temporarily unavailable), and notifies the channel's
      * {@link NotificationChannel#onDisableForPlayer} inside the serialized
      * per-(player, channel) queue so it completes before any subsequent enable.
      */
-    public CompletableFuture<Boolean> disableChannel(Player player, String channelId) {
-        Objects.requireNonNull(player, "player");
+    public CompletableFuture<Boolean> disableChannel(UUID playerId, String channelId) {
+        Objects.requireNonNull(playerId, "playerId");
         Objects.requireNonNull(channelId, "channelId");
         Optional<NotificationChannel> opt = findChannel(channelId);
         if (opt.isEmpty()) {
             return CompletableFuture.completedFuture(false);
         }
         NotificationChannel channel = opt.get();
-        UUID playerId = player.getUniqueId();
         String canonicalId = canonicalChannelId(channel.id());
         ChannelMutationState state = mutationState(playerId, canonicalId);
         return state.enqueueDisable(
                         true,
                         () -> preferenceStore.setPreference(playerId, canonicalId, false),
-                        () -> invokeDisableHookSafely(channel, canonicalId, player))
+                        () -> invokeDisableHookSafely(channel, canonicalId, playerId))
                 .thenApply(_ -> true);
+    }
+
+    public CompletableFuture<ToggleResult> toggleChannel(UUID playerId, String channelId) {
+        return toggleChannel(playerId, channelId, null);
     }
 
     /**
      * Atomically reads the current effective state of {@code channelId} for
-     * {@code player} and toggles it within the per-(player, channel) serialized
+     * {@code playerId} and toggles it within the per-(player, channel) serialized
      * mutation queue so rapid consecutive toggles alternate predictably, while
      * releasing the queue immediately when an external {@code requestEnable}
      * future is pending so subsequent disables never deadlock.
      */
     public CompletableFuture<ToggleResult> toggleChannel(
-            Player player,
+            UUID playerId,
             String channelId,
-            @Nullable ScreenNavigator navigator) {
-        Objects.requireNonNull(player, "player");
+            @Nullable Object uiContext) {
+        Objects.requireNonNull(playerId, "playerId");
         Objects.requireNonNull(channelId, "channelId");
         Config cfg = configSupplier.get();
         Optional<NotificationChannel> opt = findChannel(channelId);
@@ -479,12 +492,11 @@ public class NotificationService {
         }
         NotificationChannel channel = opt.get();
         String canonicalId = canonicalChannelId(channel.id());
-        if (!isChannelAvailableSafely(channel, player.getUniqueId())
+        if (!isChannelAvailableSafely(channel, playerId)
                 || !cfg.notification.channel(canonicalId).enabled) {
             return CompletableFuture.completedFuture(ToggleResult.notFound());
         }
 
-        UUID playerId = player.getUniqueId();
         ChannelMutationState state = mutationState(playerId, canonicalId);
         long acceptedDisableSeq = state.currentExplicitDisableSeq();
 
@@ -512,12 +524,12 @@ public class NotificationService {
                     state.beginInQueueDisable();
                     return CompletableFuture.completedFuture(null)
                             .thenCompose(_ -> preferenceStore.setPreference(playerId, canonicalId, false))
-                            .thenRun(() -> invokeDisableHookSafely(latestChannel, canonicalId, player))
+                            .thenRun(() -> invokeDisableHookSafely(latestChannel, canonicalId, playerId))
                             .whenComplete((_, _) -> state.endInQueueDisable())
                             .thenApply(_ -> (ToggleQueueOutcome) new ToggleQueueOutcome.Completed(
                                     ToggleResult.disabledResult()));
                 }
-                if (!NotificationPermissions.hasPermission(player, canonicalId)) {
+                if (!hasPermission(playerId, canonicalId)) {
                     return CompletableFuture.completedFuture(
                             new ToggleQueueOutcome.Completed(
                                     ToggleResult.enableAttempt(
@@ -534,21 +546,19 @@ public class NotificationService {
                 }
                 ActivationSaveTracker saveTracker = new ActivationSaveTracker();
                 CompletableFuture<NotificationChannel.ActivationResult> flow = invokeRequestEnable(
-                        player, playerId, latestChannel, canonicalId, navigator, state, enableGeneration, saveTracker);
+                        playerId, latestChannel, canonicalId, uiContext, state, enableGeneration, saveTracker);
                 if (flow.isDone() && !flow.isCompletedExceptionally()) {
                     NotificationChannel.ActivationResult immediate = flow.getNow(null);
                     if (immediate == null || immediate.status() != NotificationChannel.ActivationResult.Status.ACTIVATED) {
                         return finalizeActivationFlow(
-                                        player, playerId, latestChannel, canonicalId, state, enableGeneration, saveTracker, flow, true)
+                                        playerId, latestChannel, canonicalId, state, enableGeneration, saveTracker, flow, true)
                                 .thenApply(res -> new ToggleQueueOutcome.Completed(ToggleResult.enableAttempt(res)));
                     }
-                    // Try claiming direct in-queue persistence atomically; if another thread already
-                    // called completeActivation() and queued onto tail, release queue first.
                     boolean[] claimedDirect = {false};
                     CompletableFuture<Boolean> claimedFuture = saveTracker.saveOnce(() -> {
                         claimedDirect[0] = true;
                         if (state.currentGeneration() != enableGeneration
-                                || !NotificationPermissions.hasPermission(player, canonicalId)
+                                || !hasPermission(playerId, canonicalId)
                                 || !isChannelStillSelected(canonicalId, latestChannel)) {
                             return CompletableFuture.completedFuture(false);
                         }
@@ -574,37 +584,40 @@ public class NotificationService {
         return queued.thenCompose(outcome -> switch (outcome) {
             case ToggleQueueOutcome.Completed completed -> CompletableFuture.completedFuture(completed.result());
             case ToggleQueueOutcome.ExternalFlowPending pending -> finalizeActivationFlow(
-                    player, playerId, pending.targetChannel(), canonicalId, state, pending.requestGeneration(),
+                    playerId, pending.targetChannel(), canonicalId, state, pending.requestGeneration(),
                     pending.saveTracker(), pending.flow(), false)
                     .thenApply(ToggleResult::enableAttempt);
         });
     }
 
     private CompletableFuture<NotificationChannel.ActivationResult> invokeRequestEnable(
-            Player player,
             UUID playerId,
             NotificationChannel channel,
             String canonicalId,
-            @Nullable ScreenNavigator navigator,
+            @Nullable Object uiContext,
             ChannelMutationState state,
             long requestGeneration,
             ActivationSaveTracker saveTracker) {
         NotificationChannel.ActivationContext context = new NotificationChannel.ActivationContext() {
             @Override
-            public Player player() {
-                return player;
+            public UUID playerId() {
+                return playerId;
             }
 
             @Override
-            public Optional<ScreenNavigator> navigator() {
-                return Optional.ofNullable(navigator);
+            public <T> Optional<T> extension(Class<T> type) {
+                Objects.requireNonNull(type, "type");
+                if (uiContext != null && type.isInstance(uiContext)) {
+                    return Optional.of(type.cast(uiContext));
+                }
+                return Optional.empty();
             }
 
             @Override
             public CompletableFuture<Boolean> completeActivation() {
                 return saveTracker.saveOnce(() -> state.enqueueActivateIfValid(
                         requestGeneration,
-                        () -> NotificationPermissions.hasPermission(player, canonicalId)
+                        () -> hasPermission(playerId, canonicalId)
                                 && isChannelStillSelected(canonicalId, channel),
                         () -> preferenceStore.setPreference(playerId, canonicalId, true)));
             }
@@ -630,7 +643,6 @@ public class NotificationService {
     }
 
     private CompletableFuture<NotificationChannel.ActivationResult> finalizeActivationFlow(
-            Player player,
             UUID playerId,
             NotificationChannel targetChannel,
             String canonicalId,
@@ -656,7 +668,7 @@ public class NotificationService {
                 if (alreadySerialized) {
                     CompletableFuture<Boolean> save = saveTracker.saveOnce(() -> {
                         if (state.currentGeneration() != requestGeneration
-                                || !NotificationPermissions.hasPermission(player, canonicalId)
+                                || !hasPermission(playerId, canonicalId)
                                 || !isChannelStillSelected(canonicalId, targetChannel)) {
                             return CompletableFuture.completedFuture(false);
                         }
@@ -669,7 +681,7 @@ public class NotificationService {
                 }
                 return saveTracker.saveOnce(() -> state.enqueueActivateIfValid(
                                 requestGeneration,
-                                () -> NotificationPermissions.hasPermission(player, canonicalId)
+                                () -> hasPermission(playerId, canonicalId)
                                         && isChannelStillSelected(canonicalId, targetChannel),
                                 () -> preferenceStore.setPreference(playerId, canonicalId, true)))
                         .thenApply(applied -> Boolean.TRUE.equals(applied)
@@ -694,23 +706,26 @@ public class NotificationService {
         }
     }
 
-    private void invokeDisableHookSafely(NotificationChannel channel, String canonicalId, Player player) {
+    private void invokeDisableHookSafely(NotificationChannel channel, String canonicalId, UUID playerId) {
         try {
-            channel.onDisableForPlayer(player);
+            channel.onDisableForPlayer(playerId);
         } catch (Throwable t) {
             LOGGER.warn("Notification channel '{}' onDisableForPlayer failed for {}",
-                    canonicalId, player.getUniqueId(), t);
+                    canonicalId, playerId, t);
         }
     }
 
-    public void notifyNewMail(Player player, int count) {
+    public void notifyNewMail(UUID playerId, int count) {
+        Objects.requireNonNull(playerId, "playerId");
         if (count <= 0) {
             return;
         }
-        dispatch(player, List.of(new MailNotification(NotificationKind.NEW_MAIL, count, false)));
+        dispatch(playerId, List.of(new MailNotification(NotificationKind.NEW_MAIL, count, false)));
     }
 
-    public void notifyLogin(Player player, LoginNotificationSummary summary, int unreadNotifications) {
+    public void notifyLogin(UUID playerId, LoginNotificationSummary summary, int unreadNotifications) {
+        Objects.requireNonNull(playerId, "playerId");
+        Objects.requireNonNull(summary, "summary");
         List<MailNotification> notifications = new ArrayList<>(4);
         if (unreadNotifications > 0) {
             notifications.add(new MailNotification(NotificationKind.NEW_MAIL, unreadNotifications, true));
@@ -728,17 +743,16 @@ public class NotificationService {
         if (notifications.isEmpty()) {
             return;
         }
-        dispatch(player, notifications);
+        dispatch(playerId, notifications);
     }
 
-    private void dispatch(Player player, List<MailNotification> notifications) {
+    private void dispatch(UUID playerId, List<MailNotification> notifications) {
         List<NotificationChannel> channels = channelsSupplier.get();
         if (channels.isEmpty()) {
             return;
         }
-        UUID playerId = player.getUniqueId();
         Map<String, DispatchSnapshot> snapshotGenerations = new HashMap<>(channels.size());
-        Map<String, Boolean> permissionSnapshot = snapshotPermissions(player, channels);
+        Map<String, Boolean> permissionSnapshot = snapshotPermissions(playerId, channels);
         for (NotificationChannel channel : channels) {
             try {
                 String canonicalId = canonicalChannelId(channel.id());
@@ -783,9 +797,9 @@ public class NotificationService {
                         continue;
                     }
                     if (filtered.size() == 1 && !filtered.getFirst().loginSummary()) {
-                        channel.send(player, filtered.getFirst());
+                        channel.send(playerId, filtered.getFirst());
                     } else {
-                        channel.sendBatch(player, filtered);
+                        channel.sendBatch(playerId, filtered);
                     }
                 } catch (Throwable t) {
                     LOGGER.warn("Notification channel '{}' failed to deliver to {}",
@@ -795,14 +809,19 @@ public class NotificationService {
         });
     }
 
-    private Map<String, Boolean> snapshotPermissions(Player player, List<NotificationChannel> channels) {
+    private boolean hasPermission(UUID playerId, String canonicalChannelId) {
+        Function<String, TriState> lookup = node -> permissionLookup.apply(playerId, node);
+        return NotificationPermissions.hasPermission(lookup, canonicalChannelId);
+    }
+
+    private Map<String, Boolean> snapshotPermissions(UUID playerId, List<NotificationChannel> channels) {
         Map<String, Boolean> snapshot = new HashMap<>(channels.size());
         for (NotificationChannel channel : channels) {
             try {
                 String canonicalId = canonicalChannelId(channel.id());
-                snapshot.put(canonicalId, NotificationPermissions.hasPermission(player, canonicalId));
+                snapshot.put(canonicalId, hasPermission(playerId, canonicalId));
             } catch (Throwable t) {
-                LOGGER.warn("Notification channel failed while checking permissions for {}", player.getUniqueId(), t);
+                LOGGER.warn("Notification channel failed while checking permissions for {}", playerId, t);
             }
         }
         return snapshot;

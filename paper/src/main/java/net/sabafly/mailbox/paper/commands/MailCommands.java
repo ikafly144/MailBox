@@ -25,14 +25,14 @@ import net.sabafly.mailbox.api.module.ModuleDescriptor;
 import net.sabafly.mailbox.api.module.ModuleState;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.sabafly.mailbox.paper.MailBoxPaper;
-import net.sabafly.mailbox.paper.notification.NotificationService;
-import net.sabafly.mailbox.paper.notification.NotificationChannel;
-import net.sabafly.mailbox.paper.notification.NotificationPermissions;
+import net.sabafly.mailbox.api.extension.NotificationChannel;
+import net.sabafly.mailbox.common.notification.NotificationPermissions;
+import net.sabafly.mailbox.common.notification.NotificationService;
 import java.util.Locale;
 import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import net.sabafly.mailbox.api.attachment.CurrencyId;
-import net.sabafly.mailbox.paper.module.extension.CurrencyPermissions;
-import net.sabafly.mailbox.paper.module.extension.ResolvedCurrency;
+import net.sabafly.mailbox.api.extension.ResolvedCurrency;
+import net.sabafly.mailbox.common.module.extension.CurrencyPermissions;
 import java.math.BigDecimal;
 import net.sabafly.mailbox.paper.module.extension.AttachmentCommandContributor;
 import net.sabafly.mailbox.api.attachment.AttachmentFactory;
@@ -432,7 +432,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                 .requires(_ -> EconomyUtils.isAvailable())
                                 .requires(ctx -> MailBoxPaper.tryExtensions()
                                                 .map(ext -> CurrencyPermissions.hasAnyCurrencyPermission(
-                                                                ctx.getSender(), ext.availableCurrencies()))
+                                                                ctx.getSender()::permissionValue, ext.availableCurrencies()))
                                                 .orElse(false))
                                 .then(attachmentIcon(
                                                 Commands.argument("amount", StringArgumentType.word())
@@ -443,7 +443,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                                                         String stripped = remaining.startsWith("\"") ? remaining.substring(1) : remaining;
                                                                                                         MailBoxPaper.tryExtensions().ifPresent(ext -> {
                                                                                                                 for (ResolvedCurrency resolved : ext.availableCurrencies()) {
-                                                                                                                        if (!CurrencyPermissions.hasPermission(ctx.getSource().getSender(), resolved.id())) {
+                                                                                                                        if (!CurrencyPermissions.hasPermission(ctx.getSource().getSender()::permissionValue, resolved.id())) {
                                                                                                                                 continue;
                                                                                                                         }
                                                                                                                         String key = resolved.id().asString();
@@ -483,8 +483,8 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                 return attachmentName(argNode, builderSupplier);
                         }
                 };
-                MailBoxPaper.tryExtensions().ifPresent(ext -> {
-                        for (AttachmentCommandContributor contributor : ext.attachmentCommandContributors()) {
+                MailBoxPaper.tryAttachmentContributors().ifPresent(ext -> {
+                        for (AttachmentCommandContributor contributor : ext.commandContributors()) {
                                 typeNode.then(contributor.buildNode(support));
                         }
                 });
@@ -568,7 +568,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                 CurrencyId targetId = requestedId != null
                                                 ? requestedId
                                                 : EconomyUtils.resolve(null).map(ResolvedCurrency::id).orElse(null);
-                                if (targetId == null || !CurrencyPermissions.hasPermission(sender, targetId)) {
+                                if (targetId == null || !CurrencyPermissions.hasPermission(sender::permissionValue, targetId)) {
                                         String requiredNode = targetId != null
                                                         ? CurrencyPermissions.permissionNode(targetId)
                                                         : CurrencyPermissions.WILDCARD;
@@ -1250,7 +1250,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                 throw ERROR_PLAYER_REQUIRED.create();
                                                         }
                                                         var msg = messages();
-                                                        MailBoxPaper.notificationService().listChannelStatuses(player)
+                                                        MailBoxPaper.notificationService().listChannelStatuses(player.getUniqueId())
                                                                         .whenComplete((statuses, err) -> ThreadUtils.runSync(player, () -> {
                                                                                 if (err != null) {
                                                                                         player.sendMessage(Component.text(UiManager.describeError(err), NamedTextColor.RED));
@@ -1316,7 +1316,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                 for (NotificationChannel channel : ext.availableNotificationChannels()) {
                                                         String canonicalId = channel.id().trim().toLowerCase(Locale.ROOT);
                                                         if (cfg.notification.channel(canonicalId).enabled
-                                                                        && (!requirePermission || NotificationPermissions.hasPermission(subject, canonicalId))
+                                                                        && (!requirePermission || NotificationPermissions.hasPermission(subject::permissionValue, canonicalId))
                                                                         && canonicalId.startsWith(remaining)) {
                                                                 builder.suggest(canonicalId);
                                                         }
@@ -1328,7 +1328,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
 
         private static void executeNotifyToggle(Player player, String channelId) {
                 var msg = messages();
-                MailBoxPaper.notificationService().toggleChannel(player, channelId, null)
+                MailBoxPaper.notificationService().toggleChannel(player.getUniqueId(), channelId, null)
                                 .whenComplete((toggleResult, err) -> ThreadUtils.runSync(player, () -> {
                                         if (err != null) {
                                                 player.sendMessage(Component.text(UiManager.describeError(err), NamedTextColor.RED));
@@ -1377,7 +1377,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
 
         private static void executeNotifyEnable(Player player, String channelId) {
                 var msg = messages();
-                MailBoxPaper.notificationService().requestEnableChannel(player, channelId, null)
+                MailBoxPaper.notificationService().requestEnableChannel(player.getUniqueId(), channelId, null)
                                 .whenComplete((result, err) -> ThreadUtils.runSync(player, () -> {
                                         if (err != null) {
                                                 player.sendMessage(Component.text(UiManager.describeError(err), NamedTextColor.RED));
@@ -1407,7 +1407,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
 
         private static void executeNotifyDisable(Player player, String channelId) {
                 var msg = messages();
-                MailBoxPaper.notificationService().disableChannel(player, channelId)
+                MailBoxPaper.notificationService().disableChannel(player.getUniqueId(), channelId)
                                 .whenComplete((found, err) -> ThreadUtils.runSync(player, () -> {
                                         if (err != null) {
                                                 player.sendMessage(Component.text(UiManager.describeError(err), NamedTextColor.RED));

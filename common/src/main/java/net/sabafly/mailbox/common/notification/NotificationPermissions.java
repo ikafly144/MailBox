@@ -1,14 +1,14 @@
-package net.sabafly.mailbox.paper.notification;
+package net.sabafly.mailbox.common.notification;
 
 import net.kyori.adventure.util.TriState;
-import org.bukkit.permissions.Permissible;
 import org.jspecify.annotations.NullMarked;
 
 import java.util.Locale;
 import java.util.Objects;
+import java.util.function.Function;
 
 /**
- * Evaluates per-channel notification permissions using Paper's {@link TriState}
+ * Evaluates per-channel notification permissions using Adventure's {@link TriState}
  * precedence:
  * <ol>
  *   <li>{@code mailbox.notification.channel.<id>}</li>
@@ -27,8 +27,7 @@ public final class NotificationPermissions {
     }
 
     /**
-     * Returns the permission node for a specific notification channel, e.g.
-     * {@code mailbox.notification.channel.toast}.
+     * Normalizes and validates a notification channel identifier.
      */
     public static String normalizeChannelId(String channelId) {
         Objects.requireNonNull(channelId, "channelId");
@@ -39,22 +38,29 @@ public final class NotificationPermissions {
         return normalized;
     }
 
+    /**
+     * Returns the permission node for a specific notification channel, e.g.
+     * {@code mailbox.notification.channel.toast}.
+     */
     public static String permissionNode(String channelId) {
         return PREFIX + normalizeChannelId(channelId);
     }
 
     /**
-     * Checks whether {@code subject} is permitted to use {@code channelId}.
+     * Checks whether the subject represented by {@code permissionLookup} is
+     * permitted to use {@code channelId}.
      */
-    public static boolean hasPermission(Permissible subject, String channelId) {
-        Objects.requireNonNull(subject, "subject");
+    public static boolean hasPermission(
+            Function<String, TriState> permissionLookup,
+            String channelId) {
+        Objects.requireNonNull(permissionLookup, "permissionLookup");
         Objects.requireNonNull(channelId, "channelId");
 
-        TriState specific = subject.permissionValue(permissionNode(channelId));
+        TriState specific = permissionLookup.apply(permissionNode(channelId));
         if (specific != null && specific != TriState.NOT_SET) {
             return specific == TriState.TRUE;
         }
 
-        return subject.permissionValue(WILDCARD) == TriState.TRUE;
+        return permissionLookup.apply(WILDCARD) == TriState.TRUE;
     }
 }

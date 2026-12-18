@@ -2,7 +2,7 @@ package net.sabafly.mailbox.paper.module.builtin.vault;
 
 import net.milkbowl.vault2.economy.Economy;
 import net.milkbowl.vault2.economy.EconomyResponse;
-import net.sabafly.mailbox.paper.module.extension.ModuleExtensions;
+import net.sabafly.mailbox.common.module.extension.ModuleExtensions;
 import net.sabafly.mailbox.api.attachment.CurrencyId;
 import org.bukkit.World;
 import org.bukkit.entity.Player;
@@ -42,7 +42,7 @@ class VaultEconomyProviderTest {
         when(economy.deposit("MailBox", uuid, new BigDecimal("12.50")))
                 .thenReturn(new EconomyResponse(new BigDecimal("12.50"), new BigDecimal("12.50"), EconomyResponse.ResponseType.SUCCESS, ""));
 
-        var provider = new VaultEconomyProvider(economy, "MailBox");
+        var provider = new VaultEconomyProvider(economy, "MailBox", null, _ -> player.getWorld() != null ? player.getWorld().getName() : null);
         assertEquals("vault2", provider.namespace());
         assertEquals(10, provider.priority());
         assertTrue(provider.isAvailable());
@@ -50,9 +50,9 @@ class VaultEconomyProviderTest {
         assertEquals(Set.of("coins"), provider.currencies());
         assertEquals("Coins", provider.currencyNamePlural("coins"));
         assertEquals("$12.50", provider.format(new BigDecimal("12.50"), "coins"));
-        assertTrue(provider.has(player, new BigDecimal("12.50"), "coins"));
-        assertTrue(provider.withdraw(player, new BigDecimal("12.50"), "coins"));
-        assertTrue(provider.deposit(player, new BigDecimal("12.50"), "coins"));
+        assertTrue(provider.has(uuid, new BigDecimal("12.50"), "coins"));
+        assertTrue(provider.withdraw(uuid, new BigDecimal("12.50"), "coins"));
+        assertTrue(provider.deposit(uuid, new BigDecimal("12.50"), "coins"));
 
         verify(economy).withdraw("MailBox", uuid, new BigDecimal("12.50"));
         verify(economy).deposit("MailBox", uuid, new BigDecimal("12.50"));
@@ -80,14 +80,14 @@ class VaultEconomyProviderTest {
         when(economy.deposit("MailBox", uuid, "world", "Gems", new BigDecimal("50")))
                 .thenReturn(new EconomyResponse(new BigDecimal("50"), new BigDecimal("50"), EconomyResponse.ResponseType.SUCCESS, ""));
 
-        var provider = new VaultEconomyProvider(economy, "MailBox");
+        var provider = new VaultEconomyProvider(economy, "MailBox", null, _ -> player.getWorld() != null ? player.getWorld().getName() : null);
         assertEquals("gold", provider.defaultCurrency());
         assertEquals(Set.of("gold", "gems"), provider.currencies());
         assertEquals("Gems", provider.currencyNamePlural("gems"));
         assertEquals("50 Gems", provider.format(new BigDecimal("50"), "gems"));
-        assertTrue(provider.has(player, new BigDecimal("50"), "gems"));
-        assertTrue(provider.withdraw(player, new BigDecimal("50"), "gems"));
-        assertTrue(provider.deposit(player, new BigDecimal("50"), "gems"));
+        assertTrue(provider.has(uuid, new BigDecimal("50"), "gems"));
+        assertTrue(provider.withdraw(uuid, new BigDecimal("50"), "gems"));
+        assertTrue(provider.deposit(uuid, new BigDecimal("50"), "gems"));
 
         verify(economy).withdraw("MailBox", uuid, "world", "Gems", new BigDecimal("50"));
         verify(economy).deposit("MailBox", uuid, "world", "Gems", new BigDecimal("50"));
@@ -113,7 +113,7 @@ class VaultEconomyProviderTest {
         when(economy.deposit(eq("MailBox"), eq(uuid), anyString(), anyString(), any()))
                 .thenReturn(new EconomyResponse(BigDecimal.TEN, BigDecimal.TEN, EconomyResponse.ResponseType.SUCCESS, ""));
 
-        var provider = new VaultEconomyProvider(economy, "MailBox");
+        var provider = new VaultEconomyProvider(economy, "MailBox", null, _ -> player.getWorld() != null ? player.getWorld().getName() : null);
         Set<String> keys = provider.currencies();
         assertEquals(4, keys.size(), "Colliding currencies must map to distinct keys");
         for (String key : keys) {
@@ -122,12 +122,12 @@ class VaultEconomyProviderTest {
 
         String defKey = provider.defaultCurrency();
         assertTrue(keys.contains(defKey));
-        assertTrue(provider.withdraw(player, "world_a", BigDecimal.TEN, defKey));
+        assertTrue(provider.withdraw(uuid, "world_a", BigDecimal.TEN, defKey));
         verify(economy).withdraw("MailBox", uuid, "world_a", "Gold_Coins", BigDecimal.TEN);
 
         // Simulate player changing to world_b before refunding to original world_a
         when(world.getName()).thenReturn("world_b");
-        assertTrue(provider.deposit(player, "world_a", BigDecimal.TEN, defKey));
+        assertTrue(provider.deposit(uuid, "world_a", BigDecimal.TEN, defKey));
         verify(economy).deposit("MailBox", uuid, "world_a", "Gold_Coins", BigDecimal.TEN);
     }
 
@@ -150,7 +150,7 @@ class VaultEconomyProviderTest {
         when(economy.deposit(eq("MailBox"), eq(uuid), anyString(), anyString(), any()))
                 .thenReturn(new EconomyResponse(BigDecimal.TEN, BigDecimal.TEN, EconomyResponse.ResponseType.SUCCESS, ""));
 
-        var provider = new VaultEconomyProvider(economy, "MailBox", mappingFile);
+        var provider = new VaultEconomyProvider(economy, "MailBox", mappingFile, _ -> player.getWorld() != null ? player.getWorld().getName() : null);
         assertEquals("gold_coins", provider.defaultCurrency());
         assertEquals(Set.of("gold_coins"), provider.currencies());
 
@@ -160,14 +160,14 @@ class VaultEconomyProviderTest {
         assertEquals(2, afterAdd.size());
         assertTrue(afterAdd.contains("gold_coins"));
         assertEquals("gold_coins", provider.defaultCurrency());
-        assertTrue(provider.deposit(player, BigDecimal.TEN, "gold_coins"));
+        assertTrue(provider.deposit(uuid, BigDecimal.TEN, "gold_coins"));
         verify(economy).deposit("MailBox", uuid, "world", "Gold Coins", BigDecimal.TEN);
 
         // Recreate provider from persisted currencies.yml with reversed enumeration order
-        var reloaded = new VaultEconomyProvider(economy, "MailBox", mappingFile);
+        var reloaded = new VaultEconomyProvider(economy, "MailBox", mappingFile, _ -> "world");
         assertEquals("gold_coins", reloaded.defaultCurrency());
         assertEquals(afterAdd, reloaded.currencies());
-        assertTrue(reloaded.deposit(player, BigDecimal.ONE, "gold_coins"));
+        assertTrue(reloaded.deposit(uuid, BigDecimal.ONE, "gold_coins"));
         verify(economy).deposit("MailBox", uuid, "world", "Gold Coins", BigDecimal.ONE);
     }
 
@@ -212,7 +212,7 @@ class VaultEconomyProviderTest {
         when(economy.getDefaultCurrency("MailBox")).thenReturn("Gold_Coins");
         when(economy.currencies()).thenReturn(List.of("Gold_Coins"));
 
-        var provider = new VaultEconomyProvider(economy, "MailBox", mappingFile);
+        var provider = new VaultEconomyProvider(economy, "MailBox", mappingFile, _ -> null);
         assertTrue(provider.currencies().isEmpty(),
                 "Unsaved currency IDs must not be exposed when persistence fails");
 
@@ -224,7 +224,7 @@ class VaultEconomyProviderTest {
 
         // After restart with "Gold Coins" added, persisted "Gold_Coins" -> "gold_coins" wins
         when(economy.currencies()).thenReturn(List.of("Gold Coins", "Gold_Coins"));
-        var reloaded = new VaultEconomyProvider(economy, "MailBox", mappingFile);
+        var reloaded = new VaultEconomyProvider(economy, "MailBox", mappingFile, _ -> "world");
         assertEquals("gold_coins", reloaded.defaultCurrency());
         assertTrue(reloaded.currencies().contains("gold_coins"));
         assertEquals(2, reloaded.currencies().size());
@@ -262,7 +262,7 @@ class VaultEconomyProviderTest {
         //  construct provider, then make mappingFile a directory or point a second provider
         //  where save fails? Actually, loadPersistedMapping reads mappingFile at construction;
         //  after construction, replacing mappingFile with a directory makes Files.move/write fail!)
-        var provider = new VaultEconomyProvider(economy, "MailBox", mappingFile);
+        var provider = new VaultEconomyProvider(economy, "MailBox", mappingFile, _ -> player.getWorld() != null ? player.getWorld().getName() : null);
         // Replace mappingFile with a directory containing a file so Files.move(..., REPLACE_EXISTING) fails reliably even as root
         Files.delete(mappingFile);
         Files.createDirectory(mappingFile);
@@ -282,7 +282,7 @@ class VaultEconomyProviderTest {
         var explicit = extensions.resolveCurrency(CurrencyId.parse("vault2:default"));
         assertTrue(explicit.isPresent());
         assertEquals(Set.of("default"), provider.currencies());
-        assertTrue(provider.deposit(player, BigDecimal.TEN, "default"));
+        assertTrue(provider.deposit(uuid, BigDecimal.TEN, "default"));
         verify(economy).deposit("MailBox", uuid, "world", "Default", BigDecimal.TEN);
     }
 

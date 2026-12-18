@@ -1,20 +1,20 @@
 package net.sabafly.mailbox.paper.module.builtin.attachments;
 
 import net.kyori.adventure.nbt.CompoundBinaryTag;
+import net.sabafly.mailbox.api.attachment.AttachmentType;
+import net.sabafly.mailbox.api.module.MailBoxModule;
+import net.sabafly.mailbox.api.module.ModuleContext;
+import net.sabafly.mailbox.api.module.ModuleDescriptor;
+import net.sabafly.mailbox.api.module.ModulePhase;
+import net.sabafly.mailbox.common.module.extension.ExtensionRegistration;
+import net.sabafly.mailbox.common.module.extension.ModuleExtensions;
 import net.sabafly.mailbox.paper.database.ItemCodec;
 import net.sabafly.mailbox.paper.mail.IAttachment;
 import net.sabafly.mailbox.paper.mail.attachments.CommandAttachment;
 import net.sabafly.mailbox.paper.mail.attachments.CurrencyAttachment;
 import net.sabafly.mailbox.paper.mail.attachments.ItemAttachment;
 import net.sabafly.mailbox.paper.mail.attachments.MessageAttachment;
-import net.sabafly.mailbox.paper.module.extension.AttachmentHandler;
-import net.sabafly.mailbox.paper.module.extension.ExtensionRegistration;
-import net.sabafly.mailbox.paper.module.extension.ModuleExtensions;
-import net.sabafly.mailbox.api.attachment.AttachmentType;
-import net.sabafly.mailbox.api.module.MailBoxModule;
-import net.sabafly.mailbox.api.module.ModuleContext;
-import net.sabafly.mailbox.api.module.ModuleDescriptor;
-import net.sabafly.mailbox.api.module.ModulePhase;
+import net.sabafly.mailbox.paper.module.extension.PaperAttachmentHandler;
 import org.bukkit.inventory.ItemStack;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
@@ -27,7 +27,7 @@ import java.util.Objects;
 import java.util.UUID;
 
 /**
- * Built-in module that registers the four core {@link AttachmentHandler}
+ * Built-in module that registers the four core {@link PaperAttachmentHandler}
  * implementations ({@code mailbox:item}, {@code mailbox:currency},
  * {@code mailbox:command}, {@code mailbox:message}) into
  * {@link ModuleExtensions}.
@@ -80,7 +80,7 @@ public final class BuiltinAttachmentsModule implements MailBoxModule {
         );
     }
 
-    private static final class ItemHandler implements AttachmentHandler {
+    private static final class ItemHandler implements PaperAttachmentHandler {
         @Override
         public AttachmentType type() {
             return AttachmentType.ITEM;
@@ -103,10 +103,9 @@ public final class BuiltinAttachmentsModule implements MailBoxModule {
             return ItemAttachment.deserialize(
                     id, name, received, legacyData, previewItem, receivedTime, expireDuration, codec);
         }
-
     }
 
-    private static final class CurrencyHandler implements AttachmentHandler {
+    private static final class CurrencyHandler implements PaperAttachmentHandler {
         @Override
         public AttachmentType type() {
             return AttachmentType.CURRENCY;
@@ -129,10 +128,9 @@ public final class BuiltinAttachmentsModule implements MailBoxModule {
             return CurrencyAttachment.deserialize(
                     id, name, received, legacyData, previewItem, receivedTime, expireDuration);
         }
-
     }
 
-    private static final class CommandHandler implements AttachmentHandler {
+    private static final class CommandHandler implements PaperAttachmentHandler {
         @Override
         public AttachmentType type() {
             return AttachmentType.COMMAND;
@@ -155,10 +153,9 @@ public final class BuiltinAttachmentsModule implements MailBoxModule {
             return CommandAttachment.deserialize(
                     id, name, received, legacyData, previewItem, receivedTime, expireDuration);
         }
-
     }
 
-    private static final class MessageHandler implements AttachmentHandler {
+    private static final class MessageHandler implements PaperAttachmentHandler {
         @Override
         public AttachmentType type() {
             return AttachmentType.MESSAGE;
@@ -181,6 +178,5 @@ public final class BuiltinAttachmentsModule implements MailBoxModule {
             return MessageAttachment.deserialize(
                     id, name, received, legacyData, previewItem, receivedTime, expireDuration);
         }
-
     }
 }

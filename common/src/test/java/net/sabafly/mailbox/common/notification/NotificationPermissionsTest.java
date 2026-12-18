@@ -1,23 +1,17 @@
-package net.sabafly.mailbox.paper.notification;
+package net.sabafly.mailbox.common.notification;
 
 import net.kyori.adventure.util.TriState;
-import org.bukkit.permissions.Permissible;
 import org.junit.jupiter.api.Test;
-import org.mockito.Mockito;
 
 import java.util.Map;
+import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.when;
 
 class NotificationPermissionsTest {
 
-    private static Permissible mockPermissible(Map<String, TriState> values) {
-        Permissible subject = Mockito.mock(Permissible.class);
-        when(subject.permissionValue(anyString()))
-                .thenAnswer(inv -> values.getOrDefault(inv.getArgument(0, String.class), TriState.NOT_SET));
-        return subject;
+    private static Function<String, TriState> permissions(Map<String, TriState> values) {
+        return node -> values.getOrDefault(node, TriState.NOT_SET);
     }
 
     @Test
@@ -28,7 +22,7 @@ class NotificationPermissionsTest {
 
     @Test
     void rejectsBlankAndWildcardChannelIds() {
-        Permissible subject = mockPermissible(Map.of("mailbox.notification.channel.*", TriState.TRUE));
+        Function<String, TriState> subject = permissions(Map.of("mailbox.notification.channel.*", TriState.TRUE));
         assertThrows(IllegalArgumentException.class, () -> NotificationPermissions.permissionNode("*"));
         assertThrows(IllegalArgumentException.class, () -> NotificationPermissions.permissionNode(" * "));
         assertThrows(IllegalArgumentException.class, () -> NotificationPermissions.permissionNode("   "));
@@ -37,7 +31,7 @@ class NotificationPermissionsTest {
 
     @Test
     void wildcardTrueAllowsAnyChannelAndSpecificFalseOverridesIt() {
-        Permissible subject = mockPermissible(Map.of(
+        Function<String, TriState> subject = permissions(Map.of(
                 "mailbox.notification.channel.*", TriState.TRUE,
                 "mailbox.notification.channel.toast", TriState.FALSE));
 
@@ -48,7 +42,7 @@ class NotificationPermissionsTest {
 
     @Test
     void specificTrueOverridesWildcardFalse() {
-        Permissible subject = mockPermissible(Map.of(
+        Function<String, TriState> subject = permissions(Map.of(
                 "mailbox.notification.channel.*", TriState.FALSE,
                 "mailbox.notification.channel.chat", TriState.TRUE));
 
@@ -58,10 +52,10 @@ class NotificationPermissionsTest {
 
     @Test
     void deniesWhenAllPermissionNodesAreUnsetOrFalse() {
-        Permissible unset = mockPermissible(Map.of());
+        Function<String, TriState> unset = permissions(Map.of());
         assertFalse(NotificationPermissions.hasPermission(unset, "chat"));
 
-        Permissible deniedAll = mockPermissible(Map.of("mailbox.notification.channel.*", TriState.FALSE));
+        Function<String, TriState> deniedAll = permissions(Map.of("mailbox.notification.channel.*", TriState.FALSE));
         assertFalse(NotificationPermissions.hasPermission(deniedAll, "chat"));
     }
 }

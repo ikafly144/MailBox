@@ -1,9 +1,9 @@
 package net.sabafly.mailbox.paper.utils;
 
 import net.sabafly.mailbox.paper.MailBoxPaper;
-import net.sabafly.mailbox.paper.module.extension.EconomyProvider;
-import net.sabafly.mailbox.paper.module.extension.ModuleExtensions;
-import net.sabafly.mailbox.paper.module.extension.ResolvedCurrency;
+import net.sabafly.mailbox.api.extension.EconomyProvider;
+import net.sabafly.mailbox.api.extension.ResolvedCurrency;
+import net.sabafly.mailbox.common.module.extension.ModuleExtensions;
 import net.sabafly.mailbox.api.attachment.CurrencyId;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
