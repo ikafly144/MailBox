@@ -19,7 +19,7 @@ import net.sabafly.mailbox.paper.MailBoxPaper;
 import net.sabafly.mailbox.paper.commands.arguments.MailUserArgumentType;
 import net.sabafly.mailbox.paper.commands.arguments.MailUserRef;
 import net.sabafly.mailbox.common.configuration.Messages;
-import net.sabafly.mailbox.paper.mail.MailImpl;
+import net.sabafly.mailbox.common.mail.MailImpl;
 import net.sabafly.mailbox.common.model.SystemMailUser;
 import net.sabafly.mailbox.paper.service.MailServiceImpl;
 import net.sabafly.mailbox.paper.ui.core.UiComponents;

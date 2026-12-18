@@ -1,13 +1,14 @@
 package net.sabafly.mailbox.paper.database;
 
+import net.sabafly.mailbox.paper.storage.PaperAttachmentCodec;
 import net.kyori.adventure.key.Key;
 import net.sabafly.mailbox.common.storage.h2.H2DataStore;
-import net.sabafly.mailbox.paper.storage.StorageMapper;
+import net.sabafly.mailbox.common.storage.StorageMapper;
 import net.sabafly.mailbox.api.storage.StoredMail;
 import net.sabafly.mailbox.api.storage.StoredMailTemplate;
 import net.sabafly.mailbox.paper.mail.IAttachment;
-import net.sabafly.mailbox.paper.mail.MailImpl;
-import net.sabafly.mailbox.paper.mail.MailTemplateImpl;
+import net.sabafly.mailbox.common.mail.MailImpl;
+import net.sabafly.mailbox.common.mail.MailTemplateImpl;
 import net.sabafly.mailbox.paper.mail.PluginMailUser;
 import net.sabafly.mailbox.common.model.SystemMailUser;
 import net.sabafly.mailbox.paper.mail.attachments.CommandAttachment;
@@ -69,7 +70,7 @@ class DatabaseQueryTest {
                 };
 
                 String jdbcUrl = "jdbc:h2:mem:db_query_test_" + UUID.randomUUID() + ";mode=MySQL;DB_CLOSE_DELAY=-1";
-                mapper = new StorageMapper(stubCodec);
+                mapper = PaperAttachmentCodec.mapper(stubCodec);
                 database = new H2DataStore(jdbcUrl, Runnable::run);
                 database.initialize().join();
 
@@ -476,9 +477,9 @@ class DatabaseQueryTest {
         MessageAttachment tplAtt = new MessageAttachment(
                 tplAttId, "TplOrig", false, dummyIcon, now, null,
                 net.kyori.adventure.text.Component.text("tpl"));
-        net.sabafly.mailbox.paper.mail.MailTemplateImpl tpl1 = new net.sabafly.mailbox.paper.mail.MailTemplateImpl(
+        net.sabafly.mailbox.common.mail.MailTemplateImpl tpl1 = new net.sabafly.mailbox.common.mail.MailTemplateImpl(
                 tpl1Id, "Tpl1", "body", List.of(tplAtt), false, bob, null, null, null, null);
-        net.sabafly.mailbox.paper.mail.MailTemplateImpl tpl2 = new net.sabafly.mailbox.paper.mail.MailTemplateImpl(
+        net.sabafly.mailbox.common.mail.MailTemplateImpl tpl2 = new net.sabafly.mailbox.common.mail.MailTemplateImpl(
                 tpl2Id, "Tpl2", "body", List.of(), false, bob, null, null, null, null);
         database.createMailTemplate(mapper.toStoredTemplate(tpl1));
         database.createMailTemplate(mapper.toStoredTemplate(tpl2));
@@ -498,7 +499,7 @@ class DatabaseQueryTest {
     @Test
     void tryDeliverAutoSendMailRejectsWhenExpectedIntervalDoesNotMatchDb() {
         LocalDateTime now = LocalDateTime.now();
-        net.sabafly.mailbox.paper.mail.MailTemplateImpl template = new net.sabafly.mailbox.paper.mail.MailTemplateImpl(
+        net.sabafly.mailbox.common.mail.MailTemplateImpl template = new net.sabafly.mailbox.common.mail.MailTemplateImpl(
                 UUID.randomUUID(), "IntervalCheck", "Body", List.of(), true,
                 bob, now.minusHours(1), now.plusHours(1), java.time.Duration.ofHours(1), null);
         database.createMailTemplate(mapper.toStoredTemplate(template));

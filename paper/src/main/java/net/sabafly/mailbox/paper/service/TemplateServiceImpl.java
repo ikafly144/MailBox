@@ -1,23 +1,24 @@
 package net.sabafly.mailbox.paper.service;
 
+import net.sabafly.mailbox.paper.storage.PaperAttachmentCodec;
 import net.sabafly.mailbox.common.concurrent.AsyncExecutor;
 import net.sabafly.mailbox.common.service.UserLifecycleGuard;
 
 import net.sabafly.mailbox.paper.MailBoxPaper;
 import net.sabafly.mailbox.paper.utils.EconomyUtils;
 import net.sabafly.mailbox.common.configuration.Config;
-import net.sabafly.mailbox.paper.storage.StorageMapper;
+import net.sabafly.mailbox.common.storage.StorageMapper;
 import net.sabafly.mailbox.api.storage.AnnouncementStore;
 import net.sabafly.mailbox.api.storage.DataStore;
 import net.sabafly.mailbox.api.storage.StoredTemplateAnnouncement;
 import net.sabafly.mailbox.api.storage.TemplateStore;
 import static net.sabafly.mailbox.common.storage.StorageFutures.await;
-import net.sabafly.mailbox.paper.mail.MailImpl;
-import net.sabafly.mailbox.paper.mail.MailTemplateImpl;
+import net.sabafly.mailbox.common.mail.MailImpl;
+import net.sabafly.mailbox.common.mail.MailTemplateImpl;
 import net.sabafly.mailbox.api.model.PlayerUser;
 import net.sabafly.mailbox.api.model.SystemUser;
 import net.sabafly.mailbox.common.model.SystemMailUser;
-import net.sabafly.mailbox.paper.mail.TemplateAnnouncementImpl;
+import net.sabafly.mailbox.common.mail.TemplateAnnouncementImpl;
 import net.sabafly.mailbox.api.attachment.AttachmentType;
 import net.sabafly.mailbox.api.exception.MailException;
 import net.sabafly.mailbox.api.model.Mail;
@@ -80,7 +81,7 @@ public class TemplateServiceImpl implements TemplateService {
             Supplier<Config> configSupplier,
             BooleanSupplier vaultEnabledSupplier,
             Consumer<UUID> statsInvalidator) {
-        this(dataStore, StorageMapper.DEFAULT, executor, mailService, configSupplier, vaultEnabledSupplier, statsInvalidator);
+        this(dataStore, PaperAttachmentCodec.DEFAULT_MAPPER, executor, mailService, configSupplier, vaultEnabledSupplier, statsInvalidator);
     }
 
     public TemplateServiceImpl(
@@ -127,7 +128,7 @@ public class TemplateServiceImpl implements TemplateService {
                 throw MailException.templateAlreadyExists(draft.subject());
             }
             MailUser sender = draft.sender() != null ? draft.sender() : SystemMailUser.SYSTEM_USER;
-            MailTemplateImpl template = MailTemplateImpl.fromDraft(draft, sender);
+            MailTemplateImpl template = MailTemplateImpl.fromDraft(draft, sender, mapper::fromApiAttachment);
             await(requireTemplateStore().createTemplate(mapper.toStoredTemplate(template)));
             return template;
         });
@@ -145,8 +146,7 @@ public class TemplateServiceImpl implements TemplateService {
             }
             MailTemplateImpl impl = template instanceof MailTemplateImpl existing
                     ? new MailTemplateImpl(existing)
-                    : MailTemplateImpl.fromDraft(
-                            MailTemplateDraft.builder()
+                    : MailTemplateImpl.fromDraft(MailTemplateDraft.builder()
                                     .subject(template.subject())
                                     .content(template.content())
                                     .sender(template.sender())
@@ -158,8 +158,7 @@ public class TemplateServiceImpl implements TemplateService {
                                     .permission(template.permission())
                                     .codPrice(template.codPrice())
                                     .metadata(template.metadata())
-                                    .build(),
-                            template.sender());
+                                    .build(), template.sender(), mapper::fromApiAttachment);
             await(requireTemplateStore().updateTemplate(mapper.toStoredTemplate(impl)));
             return impl;
         });

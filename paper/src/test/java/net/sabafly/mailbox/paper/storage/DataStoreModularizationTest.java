@@ -10,7 +10,10 @@ import net.sabafly.mailbox.common.module.ModuleManagerImpl;
 import net.sabafly.mailbox.common.storage.h2.H2DataStoreConfig;
 import net.sabafly.mailbox.common.storage.mysql.MySqlDataStoreConfig;
 import net.sabafly.mailbox.common.notification.NotificationService;
-import net.sabafly.mailbox.paper.schedule.ScheduleManager;
+import net.kyori.adventure.util.TriState;
+import net.sabafly.mailbox.common.schedule.PlatformScheduler;
+import net.sabafly.mailbox.common.schedule.ScheduleManager;
+import net.sabafly.mailbox.paper.storage.PaperAttachmentCodec;
 import net.sabafly.mailbox.common.concurrent.AsyncExecutor;
 import net.sabafly.mailbox.common.event.EventBusImpl;
 import net.sabafly.mailbox.paper.service.MailServiceImpl;
@@ -249,7 +252,15 @@ class DataStoreModularizationTest {
         NotificationService notificationService = mock(NotificationService.class);
 
         ScheduleManager scheduleManager = new ScheduleManager(
-                plugin, proxyStore, mailService, notificationService, _ -> {});
+                proxyStore,
+                PaperAttachmentCodec.DEFAULT_MAPPER,
+                mailService::processExpiredCodMails,
+                notificationService,
+                _ -> {},
+                mock(PlatformScheduler.class),
+                _ -> false,
+                List::of,
+                (_, _) -> TriState.NOT_SET);
         scheduleManager.start();
 
         assertFalse(scheduleManager.isPeriodicSchedulingActive());

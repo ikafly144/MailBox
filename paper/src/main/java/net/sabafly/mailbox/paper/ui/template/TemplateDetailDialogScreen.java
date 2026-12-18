@@ -7,7 +7,8 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.sabafly.mailbox.common.configuration.Messages;
-import net.sabafly.mailbox.paper.mail.MailTemplateImpl;
+import net.sabafly.mailbox.common.mail.MailTemplateImpl;
+import net.sabafly.mailbox.paper.mail.IAttachment;
 import net.sabafly.mailbox.paper.service.TemplateServiceImpl;
 import net.sabafly.mailbox.paper.ui.compose.AttachmentListDialogScreen;
 import net.sabafly.mailbox.paper.ui.core.DialogClickScope;
@@ -125,7 +126,7 @@ public class TemplateDetailDialogScreen extends DialogScreen {
                         Placeholder.parsed("count", String.valueOf(loaded.activeAnnouncements()))),
                 BODY_WIDTH));
 
-        for (var attachment : template.attachmentsInternal()) {
+        for (var attachment : IAttachment.asPaperList(template.attachmentsInternal())) {
             List<Component> lore = UiComponents.draftAttachmentLore(attachment, true, msg);
             Component desc = attachment.getName();
             if (!lore.isEmpty()) {
@@ -160,7 +161,7 @@ public class TemplateDetailDialogScreen extends DialogScreen {
                         navigator.push(AttachmentListDialogScreen.withAsyncSave(
                                 viewer,
                                 navigator,
-                                template.attachmentsInternal(),
+                                IAttachment.asPaperList(template.attachmentsInternal()),
                                 true,
                                 template.codPrice() > 0.0,
                                 updated -> {

@@ -1,8 +1,5 @@
-package net.sabafly.mailbox.paper.mail;
+package net.sabafly.mailbox.common.mail;
 
-import lombok.Setter;
-import net.sabafly.mailbox.paper.MailBoxPaper;
-import net.sabafly.mailbox.common.configuration.Config;
 import net.sabafly.mailbox.api.attachment.Attachment;
 import net.sabafly.mailbox.api.model.CodStatus;
 import net.sabafly.mailbox.api.model.MailMetadata;
@@ -10,6 +7,8 @@ import net.sabafly.mailbox.api.model.MailMetadataKeys;
 import net.sabafly.mailbox.api.model.MailTemplate;
 import net.sabafly.mailbox.api.model.MailTemplateDraft;
 import net.sabafly.mailbox.api.model.MailUser;
+import net.sabafly.mailbox.common.MailBox;
+import net.sabafly.mailbox.common.configuration.Config;
 import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
@@ -22,6 +21,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.stream.Collectors;
 
@@ -29,24 +29,15 @@ import java.util.stream.Collectors;
 public class MailTemplateImpl implements Comparable<MailTemplateImpl>, MailTemplate {
 
     private final UUID id;
-    @Setter
     private String subject;
-    @Setter
     private String content;
-    private List<IAttachment<?, ?>> attachments;
-    @Setter
+    private List<CommonAttachment<?>> attachments;
     private boolean autoSend;
-    @Setter
     private MailUser sender;
-    @Setter
     private @Nullable LocalDateTime startTime;
-    @Setter
     private @Nullable LocalDateTime endTime;
-    @Setter
     private @Nullable Duration interval;
-    @Setter
     private @Nullable String permission;
-    @Setter
     private double codPrice;
     private MailMetadata metadata;
 
@@ -70,7 +61,7 @@ public class MailTemplateImpl implements Comparable<MailTemplateImpl>, MailTempl
             UUID id,
             String subject,
             String content,
-            List<IAttachment<?, ?>> attachments,
+            List<? extends CommonAttachment<?>> attachments,
             boolean autoSend,
             MailUser sender,
             @Nullable LocalDateTime startTime,
@@ -85,7 +76,7 @@ public class MailTemplateImpl implements Comparable<MailTemplateImpl>, MailTempl
             UUID id,
             String subject,
             String content,
-            List<IAttachment<?, ?>> attachments,
+            List<? extends CommonAttachment<?>> attachments,
             boolean autoSend,
             MailUser sender,
             @Nullable LocalDateTime startTime,
@@ -101,7 +92,7 @@ public class MailTemplateImpl implements Comparable<MailTemplateImpl>, MailTempl
             UUID id,
             String subject,
             String content,
-            List<IAttachment<?, ?>> attachments,
+            List<? extends CommonAttachment<?>> attachments,
             boolean autoSend,
             MailUser sender,
             @Nullable LocalDateTime startTime,
@@ -128,7 +119,7 @@ public class MailTemplateImpl implements Comparable<MailTemplateImpl>, MailTempl
             MailUser sender,
             String subject,
             String content,
-            List<IAttachment<?, ?>> attachments) {
+            List<? extends CommonAttachment<?>> attachments) {
         return new MailTemplateImpl(
                 UUID.randomUUID(),
                 subject,
@@ -144,9 +135,15 @@ public class MailTemplateImpl implements Comparable<MailTemplateImpl>, MailTempl
                 MailMetadata.empty());
     }
 
-    public static MailTemplateImpl fromDraft(MailTemplateDraft draft, MailUser defaultSender) {
-        List<IAttachment<?, ?>> internal = draft.attachments().stream()
-                .map(IAttachment::fromApi)
+    public static MailTemplateImpl fromDraft(
+            MailTemplateDraft draft,
+            MailUser defaultSender,
+            Function<Attachment<?>, CommonAttachment<?>> attachmentConverter) {
+        Objects.requireNonNull(draft, "draft");
+        Objects.requireNonNull(defaultSender, "defaultSender");
+        Objects.requireNonNull(attachmentConverter, "attachmentConverter");
+        List<CommonAttachment<?>> internal = draft.attachments().stream()
+                .map(attachmentConverter)
                 .collect(Collectors.toCollection(ArrayList::new));
         return new MailTemplateImpl(
                 UUID.randomUUID(),
@@ -189,11 +186,11 @@ public class MailTemplateImpl implements Comparable<MailTemplateImpl>, MailTempl
     }
 
     @ApiStatus.Internal
-    public List<IAttachment<?, ?>> attachmentsInternal() {
+    public List<CommonAttachment<?>> attachmentsInternal() {
         return attachments;
     }
 
-    public void setAttachments(List<IAttachment<?, ?>> attachments) {
+    public void setAttachments(List<? extends CommonAttachment<?>> attachments) {
         this.attachments = new ArrayList<>(attachments);
     }
 
@@ -237,6 +234,43 @@ public class MailTemplateImpl implements Comparable<MailTemplateImpl>, MailTempl
         return metadata;
     }
 
+
+    public void setSubject(String subject) {
+        this.subject = Objects.requireNonNull(subject, "subject");
+    }
+
+    public void setContent(String content) {
+        this.content = Objects.requireNonNull(content, "content");
+    }
+
+    public void setAutoSend(boolean autoSend) {
+        this.autoSend = autoSend;
+    }
+
+    public void setSender(MailUser sender) {
+        this.sender = Objects.requireNonNull(sender, "sender");
+    }
+
+    public void setStartTime(@Nullable LocalDateTime startTime) {
+        this.startTime = startTime;
+    }
+
+    public void setEndTime(@Nullable LocalDateTime endTime) {
+        this.endTime = endTime;
+    }
+
+    public void setInterval(@Nullable Duration interval) {
+        this.interval = interval;
+    }
+
+    public void setPermission(@Nullable String permission) {
+        this.permission = permission;
+    }
+
+    public void setCodPrice(double codPrice) {
+        this.codPrice = codPrice;
+    }
+
     public void setMetadata(MailMetadata metadata) {
         this.metadata = Objects.requireNonNull(metadata, "metadata");
     }
@@ -255,10 +289,10 @@ public class MailTemplateImpl implements Comparable<MailTemplateImpl>, MailTempl
     }
 
     private MailImpl createMailWithMetadata(MailUser receiver, MailMetadata mailMetadata) {
-        List<IAttachment<?, ?>> newAttachments = attachments.stream()
-                .map(IAttachment::create)
+        List<CommonAttachment<?>> newAttachments = attachments.stream()
+                .map(CommonAttachment::create)
                 .collect(Collectors.toList());
-        String dateFormat = MailBoxPaper.tryConfig()
+        String dateFormat = MailBox.tryConfig()
                 .map(c -> c.mail.dateFormat)
                 .orElse(Config.MailConfig.DEFAULT_DATE_FORMAT);
         String formattedDate = LocalDateTime.now().format(DateTimeFormatter.ofPattern(dateFormat));
@@ -273,7 +307,7 @@ public class MailTemplateImpl implements Comparable<MailTemplateImpl>, MailTempl
                 .replaceAll("\\{date}", Matcher.quoteReplacement(formattedDate));
         CodStatus codStatus = codPrice > 0.0 ? CodStatus.PENDING : CodStatus.NONE;
         LocalDateTime codExpiresAt = codPrice > 0.0
-                ? MailBoxPaper.tryConfig()
+                ? MailBox.tryConfig()
                         .map(c -> c.cod.getExpirationDuration())
                         .map(d -> LocalDateTime.now().plus(d))
                         .orElse(null)

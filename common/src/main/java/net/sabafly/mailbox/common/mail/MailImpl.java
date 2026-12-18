@@ -1,13 +1,12 @@
-package net.sabafly.mailbox.paper.mail;
+package net.sabafly.mailbox.common.mail;
 
-import net.sabafly.mailbox.paper.utils.PlaceholderUtils;
 import net.sabafly.mailbox.api.attachment.MailAttachment;
 import net.sabafly.mailbox.api.model.CodStatus;
 import net.sabafly.mailbox.api.model.Mail;
 import net.sabafly.mailbox.api.model.MailMetadata;
 import net.sabafly.mailbox.api.model.MailUser;
 import net.sabafly.mailbox.api.model.PlayerUser;
-import org.bukkit.Bukkit;
+import net.sabafly.mailbox.common.MailBox;
 import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
@@ -21,7 +20,7 @@ import java.util.Objects;
 import java.util.UUID;
 
 import static net.kyori.adventure.text.minimessage.MiniMessage.miniMessage;
-import static net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText;
+import net.kyori.adventure.text.Component;
 
 @NullMarked
 public class MailImpl implements Comparable<MailImpl>, Mail {
@@ -31,7 +30,7 @@ public class MailImpl implements Comparable<MailImpl>, Mail {
     private final MailUser receiver;
     private final String subject;
     private final String content;
-    private final List<IAttachment<?, ?>> attachments;
+    private final List<CommonAttachment<?>> attachments;
     private boolean read;
     private final LocalDateTime sentTime;
     private final double codPrice;
@@ -41,7 +40,7 @@ public class MailImpl implements Comparable<MailImpl>, Mail {
     private MailMetadata metadata;
 
     public static String escapeMiniMessage(String plain) {
-        return miniMessage().serialize(plainText().deserialize(plain));
+        return miniMessage().serialize(Component.text(plain));
     }
 
     public static MailImpl createFromUserNow(
@@ -49,7 +48,7 @@ public class MailImpl implements Comparable<MailImpl>, Mail {
             MailUser receiver,
             String subject,
             String plainContent,
-            List<IAttachment<?, ?>> attachments) {
+            List<? extends CommonAttachment<?>> attachments) {
         return new MailImpl(
                 UUID.randomUUID(),
                 sender,
@@ -66,7 +65,7 @@ public class MailImpl implements Comparable<MailImpl>, Mail {
             MailUser receiver,
             String subject,
             String content,
-            List<IAttachment<?, ?>> attachments) {
+            List<? extends CommonAttachment<?>> attachments) {
         return createFromTemplateNow(sender, receiver, subject, content, attachments, 0.0, CodStatus.NONE, null,
                 MailMetadata.empty());
     }
@@ -76,7 +75,7 @@ public class MailImpl implements Comparable<MailImpl>, Mail {
             MailUser receiver,
             String subject,
             String content,
-            List<IAttachment<?, ?>> attachments,
+            List<? extends CommonAttachment<?>> attachments,
             double codPrice,
             CodStatus codStatus,
             @Nullable LocalDateTime codExpiresAt) {
@@ -89,7 +88,7 @@ public class MailImpl implements Comparable<MailImpl>, Mail {
             MailUser receiver,
             String subject,
             String content,
-            List<IAttachment<?, ?>> attachments,
+            List<? extends CommonAttachment<?>> attachments,
             double codPrice,
             CodStatus codStatus,
             @Nullable LocalDateTime codExpiresAt,
@@ -111,11 +110,10 @@ public class MailImpl implements Comparable<MailImpl>, Mail {
     }
 
     private static String applyPlaceholder(MailUser user, String text) {
-        if (user instanceof PlayerMailUser playerMailUser) {
-            return PlaceholderUtils.setPlaceholder(playerMailUser.player(), text);
-        }
-        if (user instanceof PlayerUser playerUser && Bukkit.getServer() != null) {
-            return PlaceholderUtils.setPlaceholder(Bukkit.getOfflinePlayer(playerUser.id()), text);
+        if (user instanceof PlayerUser playerUser) {
+            return MailBox.tryExtensions()
+                    .map(ext -> ext.resolvePlaceholders(playerUser.id(), text))
+                    .orElse(text);
         }
         return text;
     }
@@ -126,7 +124,7 @@ public class MailImpl implements Comparable<MailImpl>, Mail {
             MailUser receiver,
             String subject,
             String content,
-            List<IAttachment<?, ?>> attachments,
+            List<? extends CommonAttachment<?>> attachments,
             boolean read,
             LocalDateTime sentTime) {
         this(id, sender, receiver, subject, content, attachments, read, sentTime, 0.0, CodStatus.NONE, null, null,
@@ -139,7 +137,7 @@ public class MailImpl implements Comparable<MailImpl>, Mail {
             MailUser receiver,
             String subject,
             String content,
-            List<IAttachment<?, ?>> attachments,
+            List<? extends CommonAttachment<?>> attachments,
             boolean read,
             LocalDateTime sentTime,
             double codPrice,
@@ -156,7 +154,7 @@ public class MailImpl implements Comparable<MailImpl>, Mail {
             MailUser receiver,
             String subject,
             String content,
-            List<IAttachment<?, ?>> attachments,
+            List<? extends CommonAttachment<?>> attachments,
             boolean read,
             LocalDateTime sentTime,
             double codPrice,
@@ -299,11 +297,11 @@ public class MailImpl implements Comparable<MailImpl>, Mail {
     }
 
     @ApiStatus.Internal
-    public List<IAttachment<?, ?>> attachmentsInternal() {
+    public List<CommonAttachment<?>> attachmentsInternal() {
         return attachments;
     }
 
-    public void setAttachments(List<IAttachment<?, ?>> mailAttachments) {
+    public void setAttachments(List<? extends CommonAttachment<?>> mailAttachments) {
         attachments.clear();
         attachments.addAll(mailAttachments);
     }

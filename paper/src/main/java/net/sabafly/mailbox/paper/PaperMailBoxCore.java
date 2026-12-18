@@ -36,7 +36,9 @@ import net.sabafly.mailbox.paper.module.builtin.vault.VaultModule;
 import net.sabafly.mailbox.paper.module.extension.PaperAttachmentContributors;
 import net.sabafly.mailbox.paper.utils.PlaceholderUtils;
 import net.sabafly.mailbox.paper.utils.ThreadUtils;
-import net.sabafly.mailbox.paper.schedule.ScheduleManager;
+import net.sabafly.mailbox.common.schedule.ScheduleManager;
+import net.sabafly.mailbox.paper.schedule.PaperPlatformScheduler;
+import net.sabafly.mailbox.paper.storage.PaperAttachmentCodec;
 import net.sabafly.mailbox.paper.service.MailServiceImpl;
 import net.sabafly.mailbox.paper.service.PaperUserFactory;
 import net.sabafly.mailbox.paper.service.TemplateServiceImpl;
@@ -282,7 +284,19 @@ final class PaperMailBoxCore extends MailBox {
         UserServiceImpl us = Objects.requireNonNull(userService);
         NotificationService ns = Objects.requireNonNull(notificationService);
 
-        scheduleManager = new ScheduleManager(host, store, ms, ns, cache::invalidateAndRefresh);
+        scheduleManager = new ScheduleManager(
+                store,
+                PaperAttachmentCodec.DEFAULT_MAPPER,
+                ms::processExpiredCodMails,
+                ns,
+                cache::invalidateAndRefresh,
+                new PaperPlatformScheduler(host),
+                id -> Bukkit.getPlayer(id) != null,
+                () -> Bukkit.getOnlinePlayers().stream().map(Player::getUniqueId).toList(),
+                (id, perm) -> {
+                    Player p = Bukkit.getPlayer(id);
+                    return p == null ? TriState.NOT_SET : p.permissionValue(perm);
+                });
         scheduleManager.setLifecycleGuard(guard);
         scheduleManager.start();
 

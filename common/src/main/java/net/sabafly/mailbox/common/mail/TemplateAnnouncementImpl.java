@@ -1,13 +1,13 @@
-package net.sabafly.mailbox.paper.mail;
+package net.sabafly.mailbox.common.mail;
 
-import net.sabafly.mailbox.paper.MailBoxPaper;
-import net.sabafly.mailbox.common.configuration.Config;
 import net.sabafly.mailbox.api.attachment.Attachment;
 import net.sabafly.mailbox.api.model.CodStatus;
 import net.sabafly.mailbox.api.model.MailMetadata;
 import net.sabafly.mailbox.api.model.MailMetadataKeys;
 import net.sabafly.mailbox.api.model.MailUser;
 import net.sabafly.mailbox.api.model.TemplateAnnouncement;
+import net.sabafly.mailbox.common.MailBox;
+import net.sabafly.mailbox.common.configuration.Config;
 import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
@@ -29,7 +29,7 @@ public class TemplateAnnouncementImpl implements TemplateAnnouncement {
     private final String subject;
     private final String content;
     private final MailUser sender;
-    private final List<IAttachment<?, ?>> attachments;
+    private final List<CommonAttachment<?>> attachments;
     private final double codPrice;
     private final MailMetadata metadata;
     private final LocalDateTime announcedAt;
@@ -43,7 +43,7 @@ public class TemplateAnnouncementImpl implements TemplateAnnouncement {
             String subject,
             String content,
             MailUser sender,
-            List<IAttachment<?, ?>> attachments,
+            List<? extends CommonAttachment<?>> attachments,
             double codPrice,
             MailMetadata metadata,
             LocalDateTime announcedAt,
@@ -70,8 +70,8 @@ public class TemplateAnnouncementImpl implements TemplateAnnouncement {
             @Nullable LocalDateTime endAt) {
         Objects.requireNonNull(template, "template");
         Objects.requireNonNull(announcedAt, "announcedAt");
-        List<IAttachment<?, ?>> snapshotAttachments = template.attachmentsInternal().stream()
-                .map(IAttachment::create)
+        List<CommonAttachment<?>> snapshotAttachments = template.attachmentsInternal().stream()
+                .map(CommonAttachment::create)
                 .collect(Collectors.toCollection(ArrayList::new));
         return new TemplateAnnouncementImpl(
                 UUID.randomUUID(),
@@ -106,10 +106,10 @@ public class TemplateAnnouncementImpl implements TemplateAnnouncement {
 
     public MailImpl createMail(MailUser receiver) {
         Objects.requireNonNull(receiver, "receiver");
-        List<IAttachment<?, ?>> newAttachments = attachments.stream()
-                .map(IAttachment::create)
+        List<CommonAttachment<?>> newAttachments = attachments.stream()
+                .map(CommonAttachment::create)
                 .collect(Collectors.toList());
-        String dateFormat = MailBoxPaper.tryConfig()
+        String dateFormat = MailBox.tryConfig()
                 .map(c -> c.mail.dateFormat)
                 .orElse(Config.MailConfig.DEFAULT_DATE_FORMAT);
         String formattedDate = LocalDateTime.now().format(DateTimeFormatter.ofPattern(dateFormat));
@@ -123,7 +123,7 @@ public class TemplateAnnouncementImpl implements TemplateAnnouncement {
                 .replaceAll("\\{date}", Matcher.quoteReplacement(formattedDate));
         CodStatus codStatus = codPrice > 0.0 ? CodStatus.PENDING : CodStatus.NONE;
         LocalDateTime codExpiresAt = codPrice > 0.0
-                ? MailBoxPaper.tryConfig()
+                ? MailBox.tryConfig()
                         .map(c -> c.cod.getExpirationDuration())
                         .map(d -> LocalDateTime.now().plus(d))
                         .orElse(null)
@@ -177,7 +177,7 @@ public class TemplateAnnouncementImpl implements TemplateAnnouncement {
     }
 
     @ApiStatus.Internal
-    public List<IAttachment<?, ?>> attachmentsInternal() {
+    public List<CommonAttachment<?>> attachmentsInternal() {
         return attachments;
     }
 

@@ -1,5 +1,6 @@
 package net.sabafly.mailbox.paper.commands;
 
+import net.sabafly.mailbox.paper.storage.PaperAttachmentCodec;
 import com.google.common.collect.Streams;
 import com.mojang.brigadier.Command;
 import com.mojang.brigadier.arguments.DoubleArgumentType;
@@ -42,8 +43,9 @@ import net.sabafly.mailbox.paper.commands.arguments.MailTemplateRef;
 import net.sabafly.mailbox.paper.commands.arguments.MailUserArgumentType;
 import net.sabafly.mailbox.paper.commands.arguments.MailUserRef;
 import net.sabafly.mailbox.common.configuration.Messages;
+import net.sabafly.mailbox.common.mail.CommonAttachment;
 import net.sabafly.mailbox.paper.mail.IAttachment;
-import net.sabafly.mailbox.paper.mail.MailTemplateImpl;
+import net.sabafly.mailbox.common.mail.MailTemplateImpl;
 import net.sabafly.mailbox.api.model.PlayerUser;
 import net.sabafly.mailbox.common.model.SystemMailUser;
 import net.sabafly.mailbox.paper.mail.attachments.AttachmentFactoryImpl;
@@ -74,7 +76,7 @@ import java.util.function.BiConsumer;
 import java.util.function.Function;
 
 import static net.kyori.adventure.text.minimessage.MiniMessage.miniMessage;
-import net.sabafly.mailbox.paper.storage.StorageMapper;
+import net.sabafly.mailbox.common.storage.StorageMapper;
 import net.sabafly.mailbox.api.exception.MailException;
 import net.sabafly.mailbox.api.service.TemplateService;
 import net.sabafly.mailbox.api.storage.DataStore;
@@ -183,7 +185,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                                                                                         targetUuids,
                                                                                                                                         templateRef,
                                                                                                                                         dataStore(),
-                                                                                                                                        StorageMapper.DEFAULT,
+                                                                                                                                        PaperAttachmentCodec.DEFAULT_MAPPER,
                                                                                                                                         MailBoxPaper.api().templates(),
                                                                                                                                         messages(),
                                                                                                                                         MailCommands::dispatchToSender);
@@ -203,7 +205,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                                                                         context.getSource().getSender(),
                                                                                                                         subject,
                                                                                                                         dataStore(),
-                                                                                                                        StorageMapper.DEFAULT,
+                                                                                                                        PaperAttachmentCodec.DEFAULT_MAPPER,
                                                                                                                         messages(),
                                                                                                                         MailCommands::dispatchToSender);
                                                                                                         return Command.SINGLE_SUCCESS;
@@ -221,7 +223,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                                                                         context.getSource().getSender(),
                                                                                                                         templateRef,
                                                                                                                         dataStore(),
-                                                                                                                        StorageMapper.DEFAULT,
+                                                                                                                        PaperAttachmentCodec.DEFAULT_MAPPER,
                                                                                                                         messages(),
                                                                                                                         MailCommands::dispatchToSender);
                                                                                                         return Command.SINGLE_SUCCESS;
@@ -249,7 +251,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                                                                                                         templateRef,
                                                                                                                                                         newSubject,
                                                                                                                                                         dataStore(),
-                                                                                                                                                        StorageMapper.DEFAULT,
+                                                                                                                                                        PaperAttachmentCodec.DEFAULT_MAPPER,
                                                                                                                                                         messages(),
                                                                                                                                                         MailCommands::dispatchToSender);
                                                                                                                                         return Command.SINGLE_SUCCESS;
@@ -272,7 +274,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                                                                                                         templateRef,
                                                                                                                                                         serializedContent,
                                                                                                                                                         dataStore(),
-                                                                                                                                                        StorageMapper.DEFAULT,
+                                                                                                                                                        PaperAttachmentCodec.DEFAULT_MAPPER,
                                                                                                                                                         messages(),
                                                                                                                                                         MailCommands::dispatchToSender);
                                                                                                                                         return Command.SINGLE_SUCCESS;
@@ -295,7 +297,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                                                                                                         templateRef,
                                                                                                                                                         newSenderRef,
                                                                                                                                                         dataStore(),
-                                                                                                                                                        StorageMapper.DEFAULT,
+                                                                                                                                                        PaperAttachmentCodec.DEFAULT_MAPPER,
                                                                                                                                                         messages(),
                                                                                                                                                         MailCommands::dispatchToSender);
                                                                                                                                         return Command.SINGLE_SUCCESS;
@@ -318,7 +320,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                                                                                                         templateRef,
                                                                                                                                                         price,
                                                                                                                                                         dataStore(),
-                                                                                                                                                        StorageMapper.DEFAULT,
+                                                                                                                                                        PaperAttachmentCodec.DEFAULT_MAPPER,
                                                                                                                                                         messages(),
                                                                                                                                                         MailCommands::dispatchToSender);
                                                                                                                                         return Command.SINGLE_SUCCESS;
@@ -335,7 +337,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                                                                                                         context.getSource().getSender(),
                                                                                                                                                         templateRef,
                                                                                                                                                         dataStore(),
-                                                                                                                                                        StorageMapper.DEFAULT,
+                                                                                                                                                        PaperAttachmentCodec.DEFAULT_MAPPER,
                                                                                                                                                         messages(),
                                                                                                                                                         MailCommands::dispatchToSender);
                                                                                                                                         return Command.SINGLE_SUCCESS;
@@ -362,7 +364,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                                                                                                                                         templateRef,
                                                                                                                                                                         index,
                                                                                                                                                                         dataStore(),
-                                                                                                                                                                        StorageMapper.DEFAULT,
+                                                                                                                                                                        PaperAttachmentCodec.DEFAULT_MAPPER,
                                                                                                                                                                         messages(),
                                                                                                                                                                         MailCommands::dispatchToSender);
                                                                                                                                                         return Command.SINGLE_SUCCESS;
@@ -586,7 +588,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                         attachment,
                                         internal,
                                         dataStore(),
-                                        StorageMapper.DEFAULT,
+                                        PaperAttachmentCodec.DEFAULT_MAPPER,
                                         messages(),
                                         MailCommands::dispatchToSender);
                         return Command.SINGLE_SUCCESS;
@@ -627,7 +629,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                 templateRef,
                                 untilRaw,
                                 dataStore(),
-                                StorageMapper.DEFAULT,
+                                PaperAttachmentCodec.DEFAULT_MAPPER,
                                 MailBoxPaper.api().templates(),
                                 messages(),
                                 MailBoxPaper.config().mail.dateFormat,
@@ -988,7 +990,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                         StorageMapper mapper,
                         Messages msg,
                         BiConsumer<CommandSender, Runnable> dispatcher) {
-                record AttachmentListOutcome(MailTemplateImpl template, List<IAttachment<?, ?>> attachments) {
+                record AttachmentListOutcome(MailTemplateImpl template, List<CommonAttachment<?>> attachments) {
                 }
                 return templateRef.resolveRequired(store, mapper)
                                 .thenCompose(template -> store.attachments().getTemplateAttachments(template.id())
@@ -1032,7 +1034,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                         BiConsumer<CommandSender, Runnable> dispatcher) {
                 record AttachmentDeleteOutcome(
                                 MailTemplateImpl template,
-                                @org.jspecify.annotations.Nullable IAttachment<?, ?> deleted) {
+                                @org.jspecify.annotations.Nullable CommonAttachment<?> deleted) {
                 }
                 return templateRef.resolveRequired(store, mapper)
                                 .thenCompose(template -> store.attachments().getTemplateAttachments(template.id())

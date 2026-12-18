@@ -1,5 +1,6 @@
 package net.sabafly.mailbox.paper.service;
 
+import net.sabafly.mailbox.paper.storage.PaperAttachmentCodec;
 import net.sabafly.mailbox.common.service.UserServiceImpl;
 
 import net.sabafly.mailbox.common.concurrent.AsyncExecutor;
@@ -16,7 +17,7 @@ import net.sabafly.mailbox.common.model.SystemMailUser;
 import net.sabafly.mailbox.paper.mail.attachments.ItemAttachment;
 import net.sabafly.mailbox.common.module.ModuleManagerImpl;
 import net.sabafly.mailbox.common.storage.h2.H2DataStore;
-import net.sabafly.mailbox.paper.storage.StorageMapper;
+import net.sabafly.mailbox.common.storage.StorageMapper;
 import net.sabafly.mailbox.api.MailBoxAPI;
 import net.sabafly.mailbox.api.event.PlayerRegisterEvent;
 import net.sabafly.mailbox.api.event.UserStatusChangeEvent;
@@ -118,7 +119,7 @@ class UserManagementAndApiGuaranteesTest {
             }
         };
 
-        StorageMapper mapper = new StorageMapper(stubCodec);
+        StorageMapper mapper = PaperAttachmentCodec.mapper(stubCodec);
         config = new Config();
         config.cod.enabled = true;
         config.cod.taxRate = 0.0;

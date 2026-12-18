@@ -1,5 +1,6 @@
 package net.sabafly.mailbox.paper.service;
 
+import net.sabafly.mailbox.paper.storage.PaperAttachmentCodec;
 import net.sabafly.mailbox.common.concurrent.AsyncExecutor;
 
 import net.kyori.adventure.key.Key;
@@ -8,10 +9,10 @@ import net.sabafly.mailbox.common.configuration.Config;
 import net.sabafly.mailbox.common.configuration.Messages;
 import net.sabafly.mailbox.paper.database.ItemCodec;
 import net.sabafly.mailbox.common.storage.h2.H2DataStore;
-import net.sabafly.mailbox.paper.storage.StorageMapper;
+import net.sabafly.mailbox.common.storage.StorageMapper;
 import net.sabafly.mailbox.api.storage.StoredMail;
 import net.sabafly.mailbox.paper.mail.IAttachment;
-import net.sabafly.mailbox.paper.mail.MailImpl;
+import net.sabafly.mailbox.common.mail.MailImpl;
 import net.sabafly.mailbox.paper.mail.PlayerMailUser;
 import net.sabafly.mailbox.common.model.SystemMailUser;
 import net.sabafly.mailbox.paper.mail.attachments.CommandAttachment;
@@ -96,7 +97,7 @@ class MailServiceAdminTest {
             }
         };
 
-        mapper = new StorageMapper(stubCodec);
+        mapper = PaperAttachmentCodec.mapper(stubCodec);
         database = new TestH2("jdbc:h2:mem:admin_test_" + UUID.randomUUID() + ";mode=MySQL;DB_CLOSE_DELAY=-1");
         database.initialize().join();
         executor = new AsyncExecutor("Admin-Test-Worker", 2);

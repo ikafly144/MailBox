@@ -1,13 +1,14 @@
 package net.sabafly.mailbox.paper.service;
 
+import net.sabafly.mailbox.paper.storage.PaperAttachmentCodec;
 import net.sabafly.mailbox.common.concurrent.AsyncExecutor;
 
 import net.sabafly.mailbox.common.configuration.Config;
 import net.sabafly.mailbox.paper.database.ItemCodec;
 import net.sabafly.mailbox.common.storage.h2.H2DataStore;
-import net.sabafly.mailbox.paper.storage.StorageMapper;
+import net.sabafly.mailbox.common.storage.StorageMapper;
 import net.sabafly.mailbox.paper.mail.IAttachment;
-import net.sabafly.mailbox.paper.mail.MailImpl;
+import net.sabafly.mailbox.common.mail.MailImpl;
 import net.sabafly.mailbox.common.model.SystemMailUser;
 import net.sabafly.mailbox.paper.mail.attachments.CommandAttachment;
 import net.sabafly.mailbox.api.event.MailDeleteEvent;
@@ -59,7 +60,7 @@ class MailServiceBulkLogicTest {
             }
         };
 
-        mapper = new StorageMapper(stubCodec);
+        mapper = PaperAttachmentCodec.mapper(stubCodec);
         database = new H2DataStore("jdbc:h2:mem:bulk_test_" + UUID.randomUUID() + ";mode=MySQL;DB_CLOSE_DELAY=-1", Runnable::run);
         database.initialize().join();
         executor = new AsyncExecutor("Test-Worker", 2);

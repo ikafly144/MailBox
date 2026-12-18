@@ -1,5 +1,6 @@
 package net.sabafly.mailbox.paper.service;
 
+import net.sabafly.mailbox.paper.storage.PaperAttachmentCodec;
 import net.sabafly.mailbox.common.concurrent.AsyncExecutor;
 import net.sabafly.mailbox.common.service.UserLifecycleGuard;
 
@@ -35,11 +36,12 @@ import com.google.common.base.Preconditions;
 import net.sabafly.mailbox.paper.commands.arguments.MailUserArgumentType;
 import net.sabafly.mailbox.common.configuration.Config;
 import net.sabafly.mailbox.common.configuration.Messages;
-import net.sabafly.mailbox.paper.storage.StorageMapper;
+import net.sabafly.mailbox.common.storage.StorageMapper;
 import net.sabafly.mailbox.api.storage.DataStore;
 import static net.sabafly.mailbox.common.storage.StorageFutures.await;
+import net.sabafly.mailbox.common.mail.CommonAttachment;
 import net.sabafly.mailbox.paper.mail.IAttachment;
-import net.sabafly.mailbox.paper.mail.MailImpl;
+import net.sabafly.mailbox.common.mail.MailImpl;
 import net.sabafly.mailbox.paper.mail.PlayerMailUser;
 import net.sabafly.mailbox.common.model.SystemMailUser;
 import net.sabafly.mailbox.paper.mail.attachments.ItemAttachment;
@@ -249,7 +251,7 @@ public class MailServiceImpl implements MailService {
       EconomyOperations economyOperations,
       PayoutAttachmentFactory payoutAttachmentFactory,
       Consumer<UUID> statsInvalidator) {
-    this(dataStore, StorageMapper.DEFAULT, executor, configSupplier, vaultEnabledSupplier,
+    this(dataStore, PaperAttachmentCodec.DEFAULT_MAPPER, executor, configSupplier, vaultEnabledSupplier,
         eventDispatcher, playerSyncRunner, messagesSupplier, economyOperations,
         payoutAttachmentFactory, statsInvalidator);
   }
@@ -782,7 +784,7 @@ public class MailServiceImpl implements MailService {
                 "Attachments cannot be claimed when COD status is " +
                     mail.codStatus());
           }
-          IAttachment<?, ?> attachment = mail.attachmentsInternal()
+          CommonAttachment<?> attachment = mail.attachmentsInternal()
               .stream()
               .filter(a -> a.getId().equals(attachmentId))
               .findFirst()
@@ -809,7 +811,7 @@ public class MailServiceImpl implements MailService {
                   syncResult.complete(false);
                   return;
                 }
-                pair.attachment().apply(player);
+                IAttachment.asPaper(pair.attachment()).apply(player);
                 pair.attachment().setOpened(true);
                 syncResult.complete(true);
               } catch (Throwable t) {
@@ -879,14 +881,14 @@ public class MailServiceImpl implements MailService {
           try {
             for (MailImpl mail : mails) {
               if (!mail.canClaimAttachments()) {
-                for (IAttachment<?, ?> attachment : mail.attachmentsInternal()) {
+                for (CommonAttachment<?> attachment : mail.attachmentsInternal()) {
                   if (!attachment.opened()) {
                     preSkipped++;
                   }
                 }
                 continue;
               }
-              for (IAttachment<?, ?> attachment : mail.attachmentsInternal()) {
+              for (CommonAttachment<?> attachment : mail.attachmentsInternal()) {
                 if (attachment.opened()) {
                   continue;
                 }
@@ -941,7 +943,7 @@ public class MailServiceImpl implements MailService {
                     rollbackPairs.add(pair);
                     continue;
                   }
-                  pair.attachment().apply(player);
+                  IAttachment.asPaper(pair.attachment()).apply(player);
                   currentApplied = true;
                   pair.attachment().setOpened(true);
                   claimedPairs.add(pair);
@@ -1393,10 +1395,10 @@ public class MailServiceImpl implements MailService {
             economyOperations.format(original.codPrice()))));
     @Nullable
     Duration returnExpiration = cfg.cod.getReturnExpirationDuration();
-    List<IAttachment<?, ?>> returnedAttachments = original.attachmentsInternal()
+    List<CommonAttachment<?>> returnedAttachments = original.attachmentsInternal()
         .stream()
         .map(att -> {
-          IAttachment<?, ?> cloned = att.create(false);
+          CommonAttachment<?> cloned = att.create(false);
           cloned.setExpireDuration(returnExpiration);
           return cloned;
         })
@@ -1654,7 +1656,7 @@ public class MailServiceImpl implements MailService {
     Objects.requireNonNull(attachmentId, "attachmentId");
     return executor.supplyAsync(() -> {
       MailImpl mail = await(dataStore.mails().getMail(mailId)).map(mapper::fromStoredMail).orElseThrow(() -> MailException.mailNotFound(mailId));
-      IAttachment<?, ?> attachment = mail.attachmentsInternal().stream()
+      CommonAttachment<?> attachment = mail.attachmentsInternal().stream()
           .filter(a -> a.getId().equals(attachmentId))
           .findFirst()
           .orElseThrow(() -> MailException.attachmentNotFound(attachmentId));
@@ -1689,7 +1691,7 @@ public class MailServiceImpl implements MailService {
     Objects.requireNonNull(attachmentId, "attachmentId");
     return executor.supplyAsync(() -> {
       MailImpl mail = await(dataStore.mails().getMail(mailId)).map(mapper::fromStoredMail).orElseThrow(() -> MailException.mailNotFound(mailId));
-      IAttachment<?, ?> attachment = mail.attachmentsInternal().stream()
+      CommonAttachment<?> attachment = mail.attachmentsInternal().stream()
           .filter(a -> a.getId().equals(attachmentId))
           .findFirst()
           .orElseThrow(() -> MailException.attachmentNotFound(attachmentId));
@@ -1887,7 +1889,7 @@ public class MailServiceImpl implements MailService {
       double netAmount, Config cfg) {
   }
 
-  private record MailAttachmentPair(MailImpl mail, IAttachment<?, ?> attachment) {
+  private record MailAttachmentPair(MailImpl mail, CommonAttachment<?> attachment) {
   }
 
   private record PreparedBulkClaim(List<MailAttachmentPair> claimable, int preSkipped) {

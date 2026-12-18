@@ -1,5 +1,6 @@
 package net.sabafly.mailbox.paper.service;
 
+import net.sabafly.mailbox.paper.storage.PaperAttachmentCodec;
 import net.sabafly.mailbox.common.concurrent.AsyncExecutor;
 import net.sabafly.mailbox.common.event.EventBusImpl;
 import net.sabafly.mailbox.common.service.UserLifecycleGuard;
@@ -9,18 +10,18 @@ import net.kyori.adventure.util.TriState;
 import net.sabafly.mailbox.common.configuration.Config;
 import net.sabafly.mailbox.paper.database.ItemCodec;
 import net.sabafly.mailbox.common.storage.h2.H2DataStore;
-import net.sabafly.mailbox.paper.storage.StorageMapper;
+import net.sabafly.mailbox.common.storage.StorageMapper;
 import net.sabafly.mailbox.api.model.UserStatus;
 import net.sabafly.mailbox.api.storage.AnnouncementStore;
 import net.sabafly.mailbox.api.storage.StoredMail;
 import net.sabafly.mailbox.api.storage.StoredMailTemplate;
 import net.sabafly.mailbox.api.storage.StoredTemplateAnnouncement;
-import net.sabafly.mailbox.paper.mail.MailImpl;
-import net.sabafly.mailbox.paper.mail.MailTemplateImpl;
+import net.sabafly.mailbox.common.mail.MailImpl;
+import net.sabafly.mailbox.common.mail.MailTemplateImpl;
 import net.sabafly.mailbox.paper.mail.PlayerMailUser;
 import net.sabafly.mailbox.paper.mail.PluginMailUser;
 import net.sabafly.mailbox.common.model.SystemMailUser;
-import net.sabafly.mailbox.paper.mail.TemplateAnnouncementImpl;
+import net.sabafly.mailbox.common.mail.TemplateAnnouncementImpl;
 import net.sabafly.mailbox.paper.mail.attachments.CommandAttachment;
 import net.sabafly.mailbox.paper.mail.attachments.CurrencyAttachment;
 import net.sabafly.mailbox.api.exception.MailException;
@@ -129,7 +130,7 @@ class TemplateAnnouncementTest {
 
         String jdbc = "jdbc:h2:mem:ann_test_" + UUID.randomUUID().toString().replace("-", "")
                 + ";mode=MySQL;DB_CLOSE_DELAY=-1";
-        mapper = new StorageMapper(codec);
+        mapper = PaperAttachmentCodec.mapper(codec);
         database = new TestH2(jdbc);
         database.initialize().join();
 

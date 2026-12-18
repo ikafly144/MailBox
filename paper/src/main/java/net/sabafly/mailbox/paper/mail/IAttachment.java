@@ -19,7 +19,8 @@ import net.sabafly.mailbox.api.attachment.AttachmentType;
 import net.sabafly.mailbox.api.attachment.CommandContent;
 import net.sabafly.mailbox.api.attachment.CurrencyContent;
 import net.sabafly.mailbox.api.attachment.ItemContent;
-import net.sabafly.mailbox.api.attachment.MailAttachment;
+import net.sabafly.mailbox.common.mail.CommonAttachment;
+import org.bukkit.Bukkit;
 import net.sabafly.mailbox.api.attachment.MailItem;
 import net.sabafly.mailbox.api.attachment.MessageContent;
 import net.sabafly.mailbox.api.attachment.NbtAttachmentContent;
@@ -40,7 +41,7 @@ import java.util.UUID;
 import java.util.function.Function;
 
 @NullMarked
-public interface IAttachment<T extends IAttachment<T, C>, C extends AttachmentContent<?>> extends MailAttachment<C> {
+public interface IAttachment<T extends IAttachment<T, C>, C extends AttachmentContent<?>> extends CommonAttachment<C> {
 
     UUID getId();
 
@@ -71,6 +72,38 @@ public interface IAttachment<T extends IAttachment<T, C>, C extends AttachmentCo
     boolean checkRequirement(Player player);
 
     boolean consumeRequirement(Player player);
+
+    @Override
+    default void apply(UUID playerId) {
+        Player player = Bukkit.getPlayer(playerId);
+        if (player == null) {
+            throw new IllegalStateException("Player is not online: " + playerId);
+        }
+        apply(player);
+    }
+
+    @Override
+    default boolean checkRequirement(UUID playerId) {
+        Player player = Bukkit.getPlayer(playerId);
+        return player != null && checkRequirement(player);
+    }
+
+    @Override
+    default boolean consumeRequirement(UUID playerId) {
+        Player player = Bukkit.getPlayer(playerId);
+        return player != null && consumeRequirement(player);
+    }
+
+    static IAttachment<?, ?> asPaper(CommonAttachment<?> attachment) {
+        if (attachment instanceof IAttachment<?, ?> paper) {
+            return paper;
+        }
+        throw new IllegalArgumentException("Expected Paper IAttachment but got: " + attachment.getClass().getName());
+    }
+
+    static List<IAttachment<?, ?>> asPaperList(List<? extends CommonAttachment<?>> attachments) {
+        return attachments.stream().<IAttachment<?, ?>>map(IAttachment::asPaper).toList();
+    }
 
     boolean opened();
 

@@ -1,15 +1,14 @@
-package net.sabafly.mailbox.paper.storage;
+package net.sabafly.mailbox.common.storage;
 
-import net.sabafly.mailbox.paper.database.ItemCodec;
-import net.sabafly.mailbox.paper.mail.IAttachment;
-import net.sabafly.mailbox.paper.mail.MailImpl;
-import net.sabafly.mailbox.paper.mail.MailTemplateImpl;
-import net.sabafly.mailbox.paper.mail.TemplateAnnouncementImpl;
+import net.sabafly.mailbox.api.attachment.Attachment;
 import net.sabafly.mailbox.api.storage.StoredAttachment;
 import net.sabafly.mailbox.api.storage.StoredMail;
 import net.sabafly.mailbox.api.storage.StoredMailTemplate;
 import net.sabafly.mailbox.api.storage.StoredTemplateAnnouncement;
-import org.bukkit.inventory.ItemStack;
+import net.sabafly.mailbox.common.mail.CommonAttachment;
+import net.sabafly.mailbox.common.mail.MailImpl;
+import net.sabafly.mailbox.common.mail.MailTemplateImpl;
+import net.sabafly.mailbox.common.mail.TemplateAnnouncementImpl;
 import org.jspecify.annotations.NullMarked;
 
 import java.util.ArrayList;
@@ -18,74 +17,56 @@ import java.util.Objects;
 
 /**
  * Bidirectional mapper between platform-independent {@code mailbox-api} storage
- * records ({@link StoredMail}, {@link StoredAttachment}, etc.) and Paper
- * runtime domain implementations ({@link MailImpl}, {@link IAttachment}, etc.).
+ * records ({@link StoredMail}, {@link StoredAttachment}, etc.) and {@code mailbox-common}
+ * runtime domain implementations ({@link MailImpl}, {@link CommonAttachment}, etc.).
  */
 @NullMarked
 public final class StorageMapper {
 
-    public static final StorageMapper DEFAULT = new StorageMapper(ItemCodec.BUKKIT);
+    private final AttachmentCodec attachmentCodec;
 
-    private final ItemCodec itemCodec;
-
-    public StorageMapper(ItemCodec itemCodec) {
-        this.itemCodec = Objects.requireNonNull(itemCodec, "itemCodec");
+    public StorageMapper(AttachmentCodec attachmentCodec) {
+        this.attachmentCodec = Objects.requireNonNull(attachmentCodec, "attachmentCodec");
     }
 
-    public ItemCodec itemCodec() {
-        return itemCodec;
+    public AttachmentCodec attachmentCodec() {
+        return attachmentCodec;
     }
 
-    public StoredAttachment toStoredAttachment(IAttachment<?, ?> attachment) {
+    public CommonAttachment<?> fromApiAttachment(Attachment<?> attachment) {
+        return attachmentCodec.fromApi(attachment);
+    }
+
+    public CommonAttachment<?> templateFromApiAttachment(Attachment<?> attachment) {
+        return attachmentCodec.templateFromApi(attachment);
+    }
+
+    public StoredAttachment toStoredAttachment(CommonAttachment<?> attachment) {
         Objects.requireNonNull(attachment, "attachment");
-        byte[] previewBytes = itemCodec.serialize(attachment.getPreviewItem());
-        byte[] dataBytes = attachment.serialize(itemCodec);
-        return StoredAttachment.fromRawBytes(
-                attachment.getId(),
-                attachment.getType(),
-                attachment.getPlainName(),
-                previewBytes,
-                dataBytes,
-                attachment.opened(),
-                attachment.getReceivedTime(),
-                attachment.expireDuration());
+        return attachmentCodec.toStoredAttachment(attachment);
     }
 
-    public IAttachment<?, ?> fromStoredAttachment(StoredAttachment stored) {
+    public CommonAttachment<?> fromStoredAttachment(StoredAttachment stored) {
         Objects.requireNonNull(stored, "stored");
-        byte[] previewBytes = stored.previewItemBytes();
-        if (previewBytes == null) {
-            previewBytes = itemCodec.fallbackPreviewBytes();
-        }
-        ItemStack previewItem = itemCodec.deserialize(previewBytes);
-        return IAttachment.deserialize(
-                stored.type(),
-                stored.id(),
-                stored.displayName(),
-                stored.received(),
-                stored.toBlobBytes(),
-                previewItem,
-                stored.receiveTime(),
-                stored.expireDuration(),
-                itemCodec);
+        return attachmentCodec.fromStoredAttachment(stored);
     }
 
-    public List<StoredAttachment> toStoredAttachments(List<IAttachment<?, ?>> attachments) {
+    public List<StoredAttachment> toStoredAttachments(List<? extends CommonAttachment<?>> attachments) {
         if (attachments.isEmpty()) {
             return List.of();
         }
         List<StoredAttachment> list = new ArrayList<>(attachments.size());
-        for (IAttachment<?, ?> attachment : attachments) {
+        for (CommonAttachment<?> attachment : attachments) {
             list.add(toStoredAttachment(attachment));
         }
         return list;
     }
 
-    public List<IAttachment<?, ?>> fromStoredAttachments(List<StoredAttachment> stored) {
+    public List<CommonAttachment<?>> fromStoredAttachments(List<StoredAttachment> stored) {
         if (stored.isEmpty()) {
             return new ArrayList<>();
         }
-        List<IAttachment<?, ?>> list = new ArrayList<>(stored.size());
+        List<CommonAttachment<?>> list = new ArrayList<>(stored.size());
         for (StoredAttachment item : stored) {
             list.add(fromStoredAttachment(item));
         }
