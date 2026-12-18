@@ -10,6 +10,7 @@ jacoco {
 val jacocoModules = listOf(
     project(":mailbox-api"),
     project(":mailbox-api-paper"),
+    project(":mailbox-common"),
     project(":mailbox-paper"),
 )
 

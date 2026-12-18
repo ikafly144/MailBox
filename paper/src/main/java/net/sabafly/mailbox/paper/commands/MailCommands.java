@@ -1526,6 +1526,14 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                         sender.sendMessage(Component.text("  Platforms: ", NamedTextColor.GRAY)
                                         .append(Component.text(String.join(", ", d.platforms()), NamedTextColor.WHITE)));
                 }
+                if (d.required()) {
+                        sender.sendMessage(Component.text("  Required: ", NamedTextColor.GRAY)
+                                        .append(Component.text("true", NamedTextColor.YELLOW)));
+                }
+                if (d.restartRequired()) {
+                        sender.sendMessage(Component.text("  Restart Required: ", NamedTextColor.GRAY)
+                                        .append(Component.text("true", NamedTextColor.YELLOW)));
+                }
                 Throwable cause = container.failureCause();
                 if (cause != null) {
                         String reason = cause.getMessage() != null ? cause.getMessage() : cause.getClass().getSimpleName();
@@ -1537,9 +1545,20 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
 
         private static int executeModuleEnable(CommandSender sender, String id) {
                 try {
+                        boolean restartRequired = MailBox.api().modules().find(id)
+                                        .map(c -> c.descriptor().restartRequired())
+                                        .orElse(false);
                         boolean changed = MailBox.api().modules().enable(id);
-                        if (changed) {
+                        if (changed && restartRequired) {
+                                sender.sendMessage(Component.text(
+                                                "Scheduled module '" + id + "' to be enabled on next restart.",
+                                                NamedTextColor.YELLOW));
+                        } else if (changed) {
                                 sender.sendMessage(Component.text("Enabled module '" + id + "'.", NamedTextColor.GREEN));
+                        } else if (restartRequired) {
+                                sender.sendMessage(Component.text(
+                                                "Module '" + id + "' is already scheduled to be enabled.",
+                                                NamedTextColor.YELLOW));
                         } else {
                                 sender.sendMessage(Component.text("Module '" + id + "' is already enabled.", NamedTextColor.YELLOW));
                         }
@@ -1551,9 +1570,20 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
 
         private static int executeModuleDisable(CommandSender sender, String id) {
                 try {
+                        boolean restartRequired = MailBox.api().modules().find(id)
+                                        .map(c -> c.descriptor().restartRequired())
+                                        .orElse(false);
                         boolean changed = MailBox.api().modules().disable(id);
-                        if (changed) {
+                        if (changed && restartRequired) {
+                                sender.sendMessage(Component.text(
+                                                "Scheduled module '" + id + "' to be disabled on next restart.",
+                                                NamedTextColor.YELLOW));
+                        } else if (changed) {
                                 sender.sendMessage(Component.text("Disabled module '" + id + "'.", NamedTextColor.GREEN));
+                        } else if (restartRequired) {
+                                sender.sendMessage(Component.text(
+                                                "Module '" + id + "' is already scheduled to be disabled.",
+                                                NamedTextColor.YELLOW));
                         } else {
                                 sender.sendMessage(Component.text("Module '" + id + "' is already disabled.", NamedTextColor.YELLOW));
                         }

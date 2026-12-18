@@ -9,6 +9,24 @@ package net.sabafly.mailbox.api.module;
 public interface MailBoxModule {
 
     /**
+     * Called once during the host platform's earliest initialization phase
+     * (for example Paper's {@code PluginBootstrap#bootstrap} before server
+     * registries freeze and before {@link net.sabafly.mailbox.api.storage.DataStore}
+     * or {@link net.sabafly.mailbox.api.MailBoxAPI} are initialized).
+     * <p>
+     * Modules that register platform-level resources (such as Paper dialogs,
+     * quick-action tags, or Brigadier commands via {@code PaperBootstrapExtension})
+     * should perform those registrations here. Participating in this callback
+     * does not prevent a module from also receiving {@link #onBootstrap(ModuleContext)}
+     * (for storage providers) or {@link #onLoad(ModuleContext)} / {@link #onEnable(ModuleContext)}
+     * (for runtime modules).
+     *
+     * @param context platform-phase module context
+     */
+    default void onPlatformInit(ModuleContext<ModulePhase.Platform> context) {
+    }
+
+    /**
      * Called for modules declared with {@link ModuleDescriptor#storageProvider()}
      * enabled. During initial startup (Stage 1 bootstrap), this runs before the
      * active {@link net.sabafly.mailbox.api.storage.DataStore} and
@@ -27,6 +45,8 @@ public interface MailBoxModule {
      * transition directly to {@link ModuleState#ENABLED} via this method and do
      * not receive {@link #onLoad(ModuleContext)} or {@link #onEnable(ModuleContext)}
      * callbacks.
+     *
+     * @param context bootstrap-phase module context
      */
     default void onBootstrap(ModuleContext<ModulePhase.Bootstrap> context) {
     }
@@ -41,6 +61,8 @@ public interface MailBoxModule {
      * disabled dependencies), any subscriptions registered during
      * {@code onLoad} are automatically unsubscribed and the load-time event
      * scope is closed.
+     *
+     * @param context runtime-phase module context
      */
     default void onLoad(ModuleContext<ModulePhase.Runtime> context) {
     }
@@ -52,6 +74,8 @@ public interface MailBoxModule {
      * Each enable transition receives a fresh scoped {@link ModuleContext#events()}
      * bus whose subscriptions are automatically unsubscribed and closed when
      * the module is disabled.
+     *
+     * @param context runtime-phase module context
      */
     default void onEnable(ModuleContext<ModulePhase.Runtime> context) {
     }
@@ -60,8 +84,8 @@ public interface MailBoxModule {
      * Called when the module is disabled (at shutdown or via
      * {@link ModuleManager#disable(String)}). Any event subscriptions
      * registered through {@link ModuleContext#events()} and any
-     * {@link net.sabafly.mailbox.api.storage.DataStoreProvider} registrations
-     * are automatically cleaned up after this method returns.
+     * {@link net.sabafly.mailbox.api.storage.DataStoreProvider} or runtime
+     * extension registrations are automatically cleaned up after this method returns.
      */
     default void onDisable() {
     }

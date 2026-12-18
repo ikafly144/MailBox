@@ -110,16 +110,16 @@ public final class PaperMailBox {
 
     public void openInbox(Player viewer) {
         Objects.requireNonNull(viewer, "viewer");
-        api.ui().openInbox(viewer.getUniqueId());
+        api.ui().ifPresent(ui -> ui.openInbox(viewer.getUniqueId()));
     }
 
     public void openInbox(Player viewer, MailUser owner) {
         Objects.requireNonNull(viewer, "viewer");
-        api.ui().openInbox(viewer.getUniqueId(), owner);
+        api.ui().ifPresent(ui -> ui.openInbox(viewer.getUniqueId(), owner));
     }
 
     public void openCompose(Player viewer, @Nullable MailUser recipient) {
         Objects.requireNonNull(viewer, "viewer");
-        api.ui().openCompose(viewer.getUniqueId(), recipient);
+        api.ui().ifPresent(ui -> ui.openCompose(viewer.getUniqueId(), recipient));
     }
 }

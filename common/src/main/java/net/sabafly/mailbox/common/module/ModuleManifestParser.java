@@ -71,6 +71,8 @@ public final class ModuleManifestParser {
         List<String> softDepends = optionalStringList(obj, "softDepends", false);
         List<String> platforms = optionalStringList(obj, "platforms", true);
         boolean storageProvider = optionalBoolean(obj, "storageProvider", false);
+        boolean required = optionalBoolean(obj, "required", false);
+        boolean restartRequired = optionalBoolean(obj, "restartRequired", false);
 
         return ModuleDescriptor.builder(id, name, version)
                 .mainClass(main)
@@ -80,6 +82,8 @@ public final class ModuleManifestParser {
                 .softDepends(softDepends)
                 .platforms(platforms)
                 .storageProvider(storageProvider)
+                .required(required)
+                .restartRequired(restartRequired)
                 .build();
     }
 

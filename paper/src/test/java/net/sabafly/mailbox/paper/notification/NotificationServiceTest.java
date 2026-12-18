@@ -1287,4 +1287,43 @@ class NotificationServiceTest {
             public void send(Player p, MailNotification n) { deliveries.add(id); }
         };
     }
+
+    @Test
+    void staleChannelCompletionCannotPersistPreferenceAfterChannelReplacement() {
+        Config cfg = new Config();
+        Messages msg = new Messages();
+        InMemoryPreferenceStore store = new InMemoryPreferenceStore();
+        Player player = mockOnlinePlayer();
+
+        CompletableFuture<NotificationChannel.ActivationResult> flowA = new CompletableFuture<>();
+        AtomicReference<NotificationChannel.ActivationContext> capturedCtxA = new AtomicReference<>();
+
+        NotificationChannel implA = new NotificationChannel() {
+            @Override public String id() { return "ext"; }
+            @Override public Component displayName() { return Component.text("Impl A"); }
+            @Override public boolean isAvailable() { return true; }
+            @Override public boolean defaultEnabled() { return false; }
+            @Override public void send(Player p, MailNotification n) {}
+            @Override public CompletableFuture<ActivationResult> requestEnable(ActivationContext context) {
+                capturedCtxA.set(context);
+                return flowA;
+            }
+        };
+        NotificationChannel implB = stubChannel("ext", false, true, new ArrayList<>());
+
+        AtomicReference<List<NotificationChannel>> activeChannels = new AtomicReference<>(List.of(implA));
+        var service = new NotificationService(() -> cfg, () -> msg, activeChannels::get, store);
+
+        CompletableFuture<NotificationChannel.ActivationResult> pending =
+                service.requestEnableChannel(player, "ext", null);
+        assertNotNull(capturedCtxA.get());
+
+        // Replace implA with implB under the same channel ID before implA completes
+        activeChannels.set(List.of(implB));
+
+        assertFalse(capturedCtxA.get().completeActivation().join());
+        flowA.complete(NotificationChannel.ActivationResult.activated());
+        assertEquals(NotificationChannel.ActivationResult.Status.DENIED, pending.join().status());
+        assertTrue(store.getPreferences(player.getUniqueId()).join().isEmpty());
+    }
 }

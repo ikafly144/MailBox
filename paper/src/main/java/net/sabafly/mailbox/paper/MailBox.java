@@ -11,14 +11,17 @@ import net.sabafly.mailbox.paper.listener.PlayerListener;
 import net.sabafly.mailbox.common.model.SystemMailUser;
 import net.sabafly.mailbox.common.module.ModuleManagerImpl;
 import net.sabafly.mailbox.paper.module.builtin.attachments.BuiltinAttachmentsModule;
+import net.sabafly.mailbox.paper.module.builtin.commands.CommandsModule;
 import net.sabafly.mailbox.paper.module.builtin.packetevents.PacketEventsModule;
 import net.sabafly.mailbox.paper.module.builtin.placeholderapi.PlaceholderApiModule;
+import net.sabafly.mailbox.paper.module.builtin.quickactions.QuickActionsModule;
 import net.sabafly.mailbox.paper.module.builtin.registration.RegistrationWizardModule;
 import net.sabafly.mailbox.common.module.builtin.storage.h2.H2DataStoreModule;
 import net.sabafly.mailbox.paper.database.ItemCodec;
 import net.sabafly.mailbox.paper.database.UserConverter;
 import net.sabafly.mailbox.common.module.builtin.storage.mysql.MySqlDataStoreModule;
 import net.sabafly.mailbox.paper.module.builtin.vault.VaultModule;
+import net.sabafly.mailbox.paper.module.extension.ApiExtensionBridge;
 import net.sabafly.mailbox.paper.module.extension.ModuleExtensions;
 import net.sabafly.mailbox.paper.notification.ChatNotificationChannel;
 import net.sabafly.mailbox.paper.notification.NotificationService;
@@ -74,13 +77,26 @@ public final class MailBox extends JavaPlugin {
     private @Nullable AsyncExecutor storageExecutor;
     private @Nullable UiManager uiManager;
     private @Nullable MailBoxAPI api;
+    private @Nullable EventBusImpl eventBus;
     private @Nullable ModuleManagerImpl moduleManager;
+    private @Nullable CommandsModule commandsModule;
     private @Nullable ScheduleManager scheduleManager;
     private @Nullable PlayerMailStatsCache statsCache;
     private @Nullable NotificationService notificationService;
 
     public MailBox(ConfigLoader config) {
+        this(config, null, null, null);
+    }
+
+    MailBox(
+            ConfigLoader config,
+            @Nullable EventBusImpl eventBus,
+            @Nullable ModuleManagerImpl moduleManager,
+            @Nullable CommandsModule commandsModule) {
         this.config = Objects.requireNonNull(config, "config");
+        this.eventBus = eventBus;
+        this.moduleManager = moduleManager;
+        this.commandsModule = commandsModule;
     }
 
     public static Logger logger() {
@@ -102,22 +118,36 @@ public final class MailBox extends JavaPlugin {
         this.asyncExecutor = new AsyncExecutor("MailBox-Worker", 4);
         this.storageExecutor = new AsyncExecutor("MailBox-Storage", 4);
 
-        var eventBus = new EventBusImpl();
-        this.moduleManager = new ModuleManagerImpl(
-                getDataPath().resolve("modules"),
-                getDataPath().resolve("modules.yml"),
-                "paper",
-                () -> Objects.requireNonNull(this.api, "MailBoxAPI is not initialized"),
-                eventBus,
-                getClass().getClassLoader());
-
-        // Reserve Stage 2 built-in IDs before Stage 1 JAR discovery so external JARs cannot claim them.
-        this.moduleManager.reserveBuiltinIds(List.of(
-                BuiltinAttachmentsModule.ID,
-                RegistrationWizardModule.ID,
-                VaultModule.ID,
-                PlaceholderApiModule.ID,
-                PacketEventsModule.ID));
+        EventBusImpl eventBus = this.eventBus != null ? this.eventBus : new EventBusImpl();
+        this.eventBus = eventBus;
+        if (this.moduleManager == null) {
+            this.moduleManager = new ModuleManagerImpl(
+                    getDataPath().resolve("modules"),
+                    getDataPath().resolve("modules.yml"),
+                    "paper",
+                    () -> Objects.requireNonNull(this.api, "MailBoxAPI is not initialized"),
+                    eventBus,
+                    getClass().getClassLoader());
+            // Reserve Stage 2 built-in IDs before Stage 1 JAR discovery so external JARs cannot claim them.
+            this.moduleManager.reserveBuiltinIds(List.of(
+                    BuiltinAttachmentsModule.ID,
+                    RegistrationWizardModule.ID,
+                    VaultModule.ID,
+                    PlaceholderApiModule.ID,
+                    PacketEventsModule.ID));
+            String pluginVersion = getPluginMeta().getVersion();
+            List<String> pluginAuthors = getPluginMeta().getAuthors();
+            this.commandsModule = new CommandsModule();
+            this.moduleManager.registerBuiltin(
+                    QuickActionsModule.descriptor(pluginVersion, pluginAuthors),
+                    new QuickActionsModule(this.config));
+            this.moduleManager.registerBuiltin(
+                    CommandsModule.descriptor(pluginVersion, pluginAuthors),
+                    this.commandsModule);
+        } else {
+            this.moduleManager.setApiSupplier(() -> Objects.requireNonNull(this.api, "MailBoxAPI is not initialized"));
+        }
+        this.moduleManager.setRuntimeExtensionRegistrar(new ApiExtensionBridge(this.extensions));
 
         // Stage 1: register and enable storage-provider modules so DataStoreProviders are available.
         registerBuiltinStorageModules(this.moduleManager);
@@ -204,7 +234,9 @@ public final class MailBox extends JavaPlugin {
         this.scheduleManager.start();
 
         new PlayerListener(this.scheduleManager, this.statsCache, templateService, userService).register(this);
-        new MailCommands(this, mailService).registerCommands();
+        if (this.commandsModule != null) {
+            this.commandsModule.bindCommandsSupplier(() -> new MailCommands(this, mailService));
+        }
 
         if (!currentVersion().isStable()) {
             logger().warn("===============================");

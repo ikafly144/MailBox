@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -31,7 +32,7 @@ class PaperMailBoxTest {
         AttachmentFactory attachments = mock(AttachmentFactory.class);
         when(api.users()).thenReturn(users);
         when(api.mails()).thenReturn(mails);
-        when(api.ui()).thenReturn(ui);
+        when(api.ui()).thenReturn(Optional.of(ui));
         when(api.attachments()).thenReturn(attachments);
 
         PaperMailBox paper = PaperMailBox.of(api);
