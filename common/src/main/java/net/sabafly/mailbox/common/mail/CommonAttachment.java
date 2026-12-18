@@ -2,6 +2,9 @@ package net.sabafly.mailbox.common.mail;
 
 import net.kyori.adventure.text.Component;
 import net.sabafly.mailbox.api.attachment.AttachmentContent;
+import net.sabafly.mailbox.api.attachment.AttachmentIcon;
+import net.sabafly.mailbox.api.attachment.AttachmentNbt;
+import net.sabafly.mailbox.api.attachment.MailItem;
 import net.sabafly.mailbox.api.attachment.AttachmentType;
 import net.sabafly.mailbox.api.attachment.MailAttachment;
 import net.sabafly.mailbox.api.attachment.CurrencyId;
@@ -55,6 +58,29 @@ public interface CommonAttachment<C extends AttachmentContent<?>> extends MailAt
 
     default boolean isUnknown() {
         return false;
+    }
+
+    /**
+     * Returns the platform-independent display icon descriptor for this attachment.
+     */
+    default AttachmentIcon attachmentIcon() {
+        return AttachmentIcon.fromNullable(icon());
+    }
+
+    /**
+     * Serializes this attachment's content payload to storage bytes (default: GZIP NBT).
+     */
+    default byte[] serialize() {
+        return AttachmentNbt.toGzipBytes(toNbt());
+    }
+
+    /**
+     * Serializes this attachment's preview icon to GZIP NBT bytes if an explicit icon is set,
+     * or returns {@code null} when using {@link AttachmentIcon.Default}.
+     */
+    default @Nullable byte[] serializePreviewBytes() {
+        MailItem item = attachmentIcon().toMailItem();
+        return item != null ? item.toGzipBytes() : null;
     }
 
     default CommonAttachment<C> withCurrency(CurrencyId currencyId) {

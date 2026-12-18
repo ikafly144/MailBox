@@ -1,19 +1,12 @@
 package net.sabafly.mailbox.common;
 
-import net.kyori.adventure.nbt.CompoundBinaryTag;
+import net.kyori.adventure.key.Key;
 import net.kyori.adventure.text.Component;
 import net.sabafly.mailbox.api.MailBoxAPI;
 import net.sabafly.mailbox.api.MailBoxProvider;
-import net.sabafly.mailbox.api.attachment.Attachment;
 import net.sabafly.mailbox.api.attachment.AttachmentFactory;
-import net.sabafly.mailbox.api.attachment.AttachmentType;
-import net.sabafly.mailbox.api.attachment.CommandContent;
-import net.sabafly.mailbox.api.attachment.CurrencyContent;
 import net.sabafly.mailbox.api.attachment.CurrencyId;
-import net.sabafly.mailbox.api.attachment.ItemContent;
 import net.sabafly.mailbox.api.attachment.MailItem;
-import net.sabafly.mailbox.api.attachment.MessageContent;
-import net.sabafly.mailbox.api.attachment.NbtAttachmentContent;
 import net.sabafly.mailbox.api.model.SystemUser;
 import net.sabafly.mailbox.api.service.MailBoxUI;
 import net.sabafly.mailbox.api.storage.DataStore;
@@ -24,7 +17,11 @@ import net.sabafly.mailbox.common.configuration.ConfigLoader;
 import net.sabafly.mailbox.common.configuration.Messages;
 import net.sabafly.mailbox.common.event.EventBusImpl;
 import net.sabafly.mailbox.common.model.SystemMailUser;
+import net.sabafly.mailbox.common.mail.CommonAttachment;
+import net.sabafly.mailbox.common.mail.attachments.CommonAttachmentFactory;
+import net.sabafly.mailbox.common.mail.attachments.CommonCurrencyAttachment;
 import net.sabafly.mailbox.common.module.ModuleManagerImpl;
+import net.sabafly.mailbox.common.module.builtin.attachments.CommonBuiltinAttachmentsModule;
 import net.sabafly.mailbox.common.module.RuntimeExtensionRegistrar;
 import net.sabafly.mailbox.common.module.builtin.storage.h2.H2DataStoreModule;
 import net.sabafly.mailbox.common.module.builtin.storage.mysql.MySqlDataStoreModule;
@@ -47,6 +44,7 @@ import net.sabafly.mailbox.common.service.TemplateServiceImpl;
 import net.sabafly.mailbox.common.service.UserLifecycleGuard;
 import net.sabafly.mailbox.common.service.UserServiceImpl;
 import net.sabafly.mailbox.common.storage.AttachmentCodec;
+import net.sabafly.mailbox.common.storage.CommonAttachmentCodec;
 import net.sabafly.mailbox.common.storage.StorageFutures;
 import net.sabafly.mailbox.common.storage.StorageMapper;
 import net.sabafly.mailbox.common.storage.UserCodec;
@@ -57,6 +55,7 @@ import org.slf4j.LoggerFactory;
 
 import java.math.BigDecimal;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
@@ -85,7 +84,8 @@ public abstract class MailBox {
     private static final Logger FALLBACK_LOGGER = LoggerFactory.getLogger(MailBox.class);
     private static final List<String> COMMON_BUILTIN_IDS = List.of(
             H2DataStoreModule.MODULE_ID,
-            MySqlDataStoreModule.MODULE_ID);
+            MySqlDataStoreModule.MODULE_ID,
+            CommonBuiltinAttachmentsModule.ID);
 
     private static volatile @Nullable MailBox instance;
     private static volatile @Nullable Logger logger;
@@ -375,6 +375,11 @@ public abstract class MailBox {
         onApiRegistered(this.api);
 
         // Stage 2: register and enable remaining built-in and external modules.
+        if (enableCommonBuiltinAttachmentsModule()) {
+            manager.registerBuiltin(
+                    CommonBuiltinAttachmentsModule.descriptor(pluginVersion(), pluginAuthors()),
+                    new CommonBuiltinAttachmentsModule(this.extensions));
+        }
         registerPlatformModules(manager);
         manager.loadAndEnableRemainingModules();
 
@@ -505,35 +510,6 @@ public abstract class MailBox {
         }
     }
 
-    private static AttachmentFactory unsupportedAttachmentFactory() {
-        return new AttachmentFactory() {
-            @Override
-            public Attachment.Builder<ItemContent> item(MailItem item) {
-                throw new UnsupportedOperationException("No AttachmentFactory configured for this platform");
-            }
-
-            @Override
-            public Attachment.Builder<CommandContent> command(String command) {
-                throw new UnsupportedOperationException("No AttachmentFactory configured for this platform");
-            }
-
-            @Override
-            public Attachment.Builder<MessageContent> message(Component message) {
-                throw new UnsupportedOperationException("No AttachmentFactory configured for this platform");
-            }
-
-            @Override
-            public Attachment.Builder<CurrencyContent> currency(BigDecimal amount, @Nullable CurrencyId currency) {
-                throw new UnsupportedOperationException("No AttachmentFactory configured for this platform");
-            }
-
-            @Override
-            public Attachment.Builder<NbtAttachmentContent> nbt(AttachmentType type, CompoundBinaryTag payload) {
-                throw new UnsupportedOperationException("No AttachmentFactory configured for this platform");
-            }
-        };
-    }
-
     // ---- Platform hooks ----
 
     protected abstract String platformId();
@@ -562,16 +538,32 @@ public abstract class MailBox {
         return PlayerRuntime.headless();
     }
 
+    protected boolean enableCommonBuiltinAttachmentsModule() {
+        return true;
+    }
+
     protected AttachmentCodec createAttachmentCodec() {
-        return AttachmentCodec.unsupported();
+        return new CommonAttachmentCodec(this.extensions, fallbackPreviewBytesSupplier());
     }
 
     protected AttachmentFactory createAttachmentFactory() {
-        return unsupportedAttachmentFactory();
+        return new CommonAttachmentFactory();
     }
 
     protected MailServiceImpl.PayoutAttachmentFactory createPayoutAttachmentFactory() {
-        return MailServiceImpl.PayoutAttachmentFactory.unsupported();
+        return new MailServiceImpl.PayoutAttachmentFactory() {
+            @Override
+            public CommonAttachment<?> create(double amount, @Nullable Duration expireDuration) {
+                return create(amount, null, expireDuration);
+            }
+
+            @Override
+            public CommonAttachment<?> create(double amount, @Nullable CurrencyId currency, @Nullable Duration expireDuration) {
+                CommonCurrencyAttachment attachment = CommonCurrencyAttachment.createNew(BigDecimal.valueOf(amount), currency);
+                attachment.setExpireDuration(expireDuration);
+                return attachment;
+            }
+        };
     }
 
     protected PlatformScheduler createPlatformScheduler() {
@@ -579,7 +571,8 @@ public abstract class MailBox {
     }
 
     protected Supplier<byte[]> fallbackPreviewBytesSupplier() {
-        return () -> new byte[0];
+        byte[] defaultPreview = MailItem.of(Key.key("minecraft:paper")).toGzipBytes();
+        return () -> defaultPreview.clone();
     }
 
     protected RuntimeExtensionRegistrar createRuntimeExtensionRegistrar() {
