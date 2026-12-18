@@ -9,7 +9,8 @@ import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.sabafly.mailbox.common.configuration.Config;
 import net.sabafly.mailbox.common.configuration.Messages;
-import net.sabafly.mailbox.paper.service.MailServiceImpl;
+import net.sabafly.mailbox.common.service.MailServiceImpl;
+import net.sabafly.mailbox.paper.service.PaperPlayerRuntime;
 import net.sabafly.mailbox.paper.ui.core.DialogClickScope;
 import net.sabafly.mailbox.paper.ui.core.ScreenNavigator;
 import net.sabafly.mailbox.paper.ui.core.UiComponents;
@@ -129,7 +130,7 @@ public class AdminAttachmentManageDialogScreen extends DialogScreen {
             actions.add(DialogBuilderHelper.button(
                     miniMessage().deserialize(msg.adminResetAllAttachmentsButton),
                     BUTTON_WIDTH,
-                    (_, _) -> mailService.adminResetAllAttachments(MailServiceImpl.actorLabel(viewer), mail.id())
+                    (_, _) -> mailService.adminResetAllAttachments(PaperPlayerRuntime.actorLabel(viewer), mail.id())
                             .whenComplete((_, err) -> ThreadUtils.runSync(viewer, () -> {
                                 if (err != null) {
                                     this.statusBanner = Component.text(UiManager.describeError(err),
@@ -149,7 +150,7 @@ public class AdminAttachmentManageDialogScreen extends DialogScreen {
                                 navigator,
                                 miniMessage().deserialize(msg.adminClaimAllAttachmentsConfirmTitle),
                                 miniMessage().deserialize(msg.adminClaimAllAttachmentsConfirmContent),
-                                () -> mailService.adminClaimAllAttachments(viewer, owner, List.of(mail.id()))
+                                () -> mailService.adminClaimAllAttachments(viewer.getUniqueId(), owner, List.of(mail.id()))
                                         .whenComplete((result, err) -> ThreadUtils.runSync(viewer, () -> {
                                             if (err != null) {
                                                 this.statusBanner = Component.text(UiManager.describeError(err),
@@ -181,7 +182,7 @@ public class AdminAttachmentManageDialogScreen extends DialogScreen {
     }
 
     private void confiscateAttachment(Mail mail, MailAttachment<?> attachment) {
-        mailService.adminClaimAttachment(viewer, mail.id(), attachment.id())
+        mailService.adminClaimAttachment(viewer.getUniqueId(), mail.id(), attachment.id())
                 .whenComplete((_, err) -> ThreadUtils.runSync(viewer, () -> {
                     if (err != null) {
                         this.statusBanner = Component.text(UiManager.describeError(err), NamedTextColor.RED);
@@ -196,7 +197,7 @@ public class AdminAttachmentManageDialogScreen extends DialogScreen {
 
     private void resetAttachment(Mail mail, MailAttachment<?> attachment, Messages msg) {
         mailService.adminResetAttachment(
-                MailServiceImpl.actorLabel(viewer), mail.id(), attachment.id(), null)
+                PaperPlayerRuntime.actorLabel(viewer), mail.id(), attachment.id(), null)
                 .whenComplete((_, err) -> ThreadUtils.runSync(viewer, () -> {
                     if (err != null) {
                         this.statusBanner = Component.text(UiManager.describeError(err), NamedTextColor.RED);
@@ -218,7 +219,7 @@ public class AdminAttachmentManageDialogScreen extends DialogScreen {
                         msg.adminRemoveAttachmentConfirmContent,
                         Placeholder.component("attachment", attachment.displayName())),
                 () -> mailService.adminRemoveAttachment(
-                        MailServiceImpl.actorLabel(viewer), mail.id(), attachment.id())
+                        PaperPlayerRuntime.actorLabel(viewer), mail.id(), attachment.id())
                         .whenComplete((_, err) -> ThreadUtils.runSync(viewer, () -> {
                             if (err != null) {
                                 this.statusBanner = Component.text(UiManager.describeError(err), NamedTextColor.RED);

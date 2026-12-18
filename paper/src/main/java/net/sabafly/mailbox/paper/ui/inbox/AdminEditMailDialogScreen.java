@@ -9,7 +9,8 @@ import io.papermc.paper.registry.data.dialog.type.DialogType;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.sabafly.mailbox.common.configuration.Messages;
-import net.sabafly.mailbox.paper.service.MailServiceImpl;
+import net.sabafly.mailbox.common.service.MailServiceImpl;
+import net.sabafly.mailbox.paper.service.PaperPlayerRuntime;
 import net.sabafly.mailbox.paper.ui.core.ScreenNavigator;
 import net.sabafly.mailbox.paper.ui.core.UiManager;
 import net.sabafly.mailbox.paper.ui.dialog.DialogBuilderHelper;
@@ -84,7 +85,7 @@ public class AdminEditMailDialogScreen extends DialogScreen {
                         refresh();
                         return;
                     }
-                    mailService.adminEditMail(MailServiceImpl.actorLabel(viewer), mailId, this.subject, this.content)
+                    mailService.adminEditMail(PaperPlayerRuntime.actorLabel(viewer), mailId, this.subject, this.content)
                             .whenComplete((_, err) -> {
                                 if (err != null) {
                                     this.errorBanner = Component.text(UiManager.describeError(err), NamedTextColor.RED);

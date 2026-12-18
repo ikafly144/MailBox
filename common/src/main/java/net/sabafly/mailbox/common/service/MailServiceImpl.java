@@ -1,8 +1,6 @@
-package net.sabafly.mailbox.paper.service;
+package net.sabafly.mailbox.common.service;
 
-import net.sabafly.mailbox.paper.storage.PaperAttachmentCodec;
 import net.sabafly.mailbox.common.concurrent.AsyncExecutor;
-import net.sabafly.mailbox.common.service.UserLifecycleGuard;
 
 import static net.kyori.adventure.text.minimessage.MiniMessage.miniMessage;
 import static net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText;
@@ -32,26 +30,19 @@ import java.util.stream.Collectors;
 import net.kyori.adventure.key.Key;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.kyori.adventure.util.TriState;
-import com.google.common.base.Preconditions;
-import net.sabafly.mailbox.paper.commands.arguments.MailUserArgumentType;
 import net.sabafly.mailbox.common.configuration.Config;
 import net.sabafly.mailbox.common.configuration.Messages;
 import net.sabafly.mailbox.common.storage.StorageMapper;
 import net.sabafly.mailbox.api.storage.DataStore;
 import static net.sabafly.mailbox.common.storage.StorageFutures.await;
 import net.sabafly.mailbox.common.mail.CommonAttachment;
-import net.sabafly.mailbox.paper.mail.IAttachment;
+import net.sabafly.mailbox.api.attachment.CurrencyContent;
+import net.sabafly.mailbox.common.MailBox;
+import net.sabafly.mailbox.common.module.extension.ModuleExtensions;
 import net.sabafly.mailbox.common.mail.MailImpl;
-import net.sabafly.mailbox.paper.mail.PlayerMailUser;
 import net.sabafly.mailbox.common.model.SystemMailUser;
-import net.sabafly.mailbox.paper.mail.attachments.ItemAttachment;
-import net.sabafly.mailbox.paper.mail.attachments.CurrencyAttachment;
-import net.sabafly.mailbox.paper.mail.attachments.UnknownAttachment;
 import net.sabafly.mailbox.api.extension.ResolvedCurrency;
 import net.sabafly.mailbox.common.module.extension.CurrencyPermissions;
-import net.sabafly.mailbox.paper.utils.EconomyUtils;
-import net.sabafly.mailbox.paper.utils.PlaceholderUtils;
-import net.sabafly.mailbox.paper.utils.ThreadUtils;
 import net.sabafly.mailbox.api.attachment.AttachmentType;
 import net.sabafly.mailbox.api.attachment.CurrencyId;
 import net.sabafly.mailbox.api.event.AttachmentClaimEvent;
@@ -82,11 +73,6 @@ import net.sabafly.mailbox.api.query.MetadataFilter;
 import net.sabafly.mailbox.api.query.Page;
 import net.sabafly.mailbox.api.query.ReadFilter;
 import net.sabafly.mailbox.api.service.MailService;
-import org.bukkit.Bukkit;
-import org.bukkit.OfflinePlayer;
-import org.bukkit.World;
-import org.bukkit.command.CommandSender;
-import org.bukkit.entity.Player;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -98,11 +84,11 @@ public class MailServiceImpl implements MailService {
   private static final Logger AUDIT_LOGGER = LoggerFactory.getLogger(MailServiceImpl.class);
 
   public interface EconomyOperations {
-    boolean has(Player player, double amount);
+    boolean has(UUID playerId, double amount);
 
-    boolean withdraw(Player player, double amount);
+    boolean withdraw(UUID playerId, double amount);
 
-    boolean deposit(Player player, double amount);
+    boolean deposit(UUID playerId, double amount);
 
     String format(double amount);
 
@@ -110,31 +96,52 @@ public class MailServiceImpl implements MailService {
       return null;
     }
 
-    static EconomyOperations vaultDefault() {
+    default Optional<ResolvedCurrency> resolveCurrency(@Nullable CurrencyId currencyId) {
+      return MailBox.tryExtensions().flatMap(ext -> ext.resolveCurrency(currencyId));
+    }
+
+    static EconomyOperations defaultFromExtensions() {
       return new EconomyOperations() {
         @Override
         public @Nullable ResolvedCurrency capturePrimaryCurrency() {
-          return EconomyUtils.resolve(null).orElse(null);
+          return MailBox.tryExtensions().flatMap(ext -> ext.resolveCurrency(null)).orElse(null);
         }
 
         @Override
-        public boolean has(Player player, double amount) {
-          return EconomyUtils.primary().has(player.getUniqueId(), BigDecimal.valueOf(amount));
+        public boolean has(UUID playerId, double amount) {
+          return MailBox.tryExtensions()
+              .map(ext -> ext.primaryEconomy().has(playerId, BigDecimal.valueOf(amount)))
+              .orElse(false);
         }
 
         @Override
-        public boolean withdraw(Player player, double amount) {
-          return EconomyUtils.primary().withdraw(player.getUniqueId(), BigDecimal.valueOf(amount));
+        public boolean withdraw(UUID playerId, double amount) {
+          return MailBox.tryExtensions()
+              .map(ext -> ext.primaryEconomy().withdraw(playerId, BigDecimal.valueOf(amount)))
+              .orElse(false);
         }
 
         @Override
-        public boolean deposit(Player player, double amount) {
-          return EconomyUtils.primary().deposit(player.getUniqueId(), BigDecimal.valueOf(amount));
+        public boolean deposit(UUID playerId, double amount) {
+          return MailBox.tryExtensions()
+              .map(ext -> ext.primaryEconomy().deposit(playerId, BigDecimal.valueOf(amount)))
+              .orElse(false);
         }
 
         @Override
         public String format(double amount) {
-          return EconomyUtils.formatSafe(amount);
+          return MailBox.tryExtensions()
+              .map(ext -> {
+                if (!ext.hasAvailableEconomy()) {
+                  return String.valueOf(amount);
+                }
+                try {
+                  return ext.primaryEconomy().format(BigDecimal.valueOf(amount));
+                } catch (Exception e) {
+                  return String.valueOf(amount);
+                }
+              })
+              .orElse(String.valueOf(amount));
         }
       };
     }
@@ -142,26 +149,10 @@ public class MailServiceImpl implements MailService {
 
   @FunctionalInterface
   public interface PayoutAttachmentFactory {
-    IAttachment<?, ?> create(double amount, @Nullable Duration expireDuration);
+    CommonAttachment<?> create(double amount, @Nullable Duration expireDuration);
 
-    default IAttachment<?, ?> create(double amount, @Nullable CurrencyId currency, @Nullable Duration expireDuration) {
+    default CommonAttachment<?> create(double amount, @Nullable CurrencyId currency, @Nullable Duration expireDuration) {
       return create(amount, expireDuration);
-    }
-
-    static PayoutAttachmentFactory vaultDefault() {
-      return new PayoutAttachmentFactory() {
-        @Override
-        public IAttachment<?, ?> create(double amount, @Nullable Duration expireDuration) {
-          return create(amount, null, expireDuration);
-        }
-
-        @Override
-        public IAttachment<?, ?> create(double amount, @Nullable CurrencyId currency, @Nullable Duration expireDuration) {
-          CurrencyAttachment attachment = CurrencyAttachment.createNew(BigDecimal.valueOf(amount), currency);
-          attachment.setExpireDuration(expireDuration);
-          return attachment;
-        }
-      };
     }
   }
 
@@ -173,17 +164,18 @@ public class MailServiceImpl implements MailService {
   private final Consumer<MailBoxEvent> eventDispatcher;
   @FunctionalInterface
   public interface PlayerSyncScheduler {
-    boolean schedule(Player player, Runnable task, Runnable retired);
+    boolean schedule(UUID playerId, Runnable task, Runnable retired);
   }
 
+  private final PlayerRuntime playerRuntime;
   private volatile PlayerSyncScheduler playerSyncScheduler;
 
   public void setPlayerSyncScheduler(PlayerSyncScheduler playerSyncScheduler) {
     this.playerSyncScheduler = Objects.requireNonNull(playerSyncScheduler, "playerSyncScheduler");
   }
 
-  private void runPlayerSync(Player player, Runnable task) {
-    playerSyncScheduler.schedule(player, task, () -> {});
+  private void runPlayerSync(UUID playerId, Runnable task) {
+    playerSyncScheduler.schedule(playerId, task, () -> {});
   }
   private final Supplier<Messages> messagesSupplier;
   private final EconomyOperations economyOperations;
@@ -208,59 +200,14 @@ public class MailServiceImpl implements MailService {
     return metadataLocks[Math.floorMod(mailId.hashCode(), metadataLocks.length)];
   }
 
-  public MailServiceImpl(DataStore dataStore, AsyncExecutor executor,
-      Supplier<Config> configSupplier,
-      BooleanSupplier vaultEnabledSupplier) {
-    this(dataStore, executor, configSupplier, vaultEnabledSupplier, _ -> {},
-        (player, task) -> ThreadUtils.runSync(player, task));
-    this.playerSyncScheduler = ThreadUtils::runSync;
-  }
-
-  public MailServiceImpl(DataStore dataStore, AsyncExecutor executor,
+  public MailServiceImpl(
+      DataStore dataStore,
+      StorageMapper mapper,
+      AsyncExecutor executor,
       Supplier<Config> configSupplier,
       BooleanSupplier vaultEnabledSupplier,
       Consumer<MailBoxEvent> eventDispatcher,
-      BiConsumer<Player, Runnable> playerSyncRunner) {
-    this(dataStore, executor, configSupplier, vaultEnabledSupplier,
-        eventDispatcher, playerSyncRunner,
-        () -> net.sabafly.mailbox.paper.MailBoxPaper.tryMessages().orElseGet(
-            Messages::new),
-        EconomyOperations.vaultDefault(),
-        PayoutAttachmentFactory.vaultDefault());
-  }
-
-  public MailServiceImpl(DataStore dataStore, AsyncExecutor executor,
-      Supplier<Config> configSupplier,
-      BooleanSupplier vaultEnabledSupplier,
-      Consumer<MailBoxEvent> eventDispatcher,
-      BiConsumer<Player, Runnable> playerSyncRunner,
-      Supplier<Messages> messagesSupplier,
-      EconomyOperations economyOperations,
-      PayoutAttachmentFactory payoutAttachmentFactory) {
-    this(dataStore, executor, configSupplier, vaultEnabledSupplier,
-        eventDispatcher, playerSyncRunner, messagesSupplier,
-        economyOperations, payoutAttachmentFactory, _ -> {});
-  }
-
-  public MailServiceImpl(DataStore dataStore, AsyncExecutor executor,
-      Supplier<Config> configSupplier,
-      BooleanSupplier vaultEnabledSupplier,
-      Consumer<MailBoxEvent> eventDispatcher,
-      BiConsumer<Player, Runnable> playerSyncRunner,
-      Supplier<Messages> messagesSupplier,
-      EconomyOperations economyOperations,
-      PayoutAttachmentFactory payoutAttachmentFactory,
-      Consumer<UUID> statsInvalidator) {
-    this(dataStore, PaperAttachmentCodec.DEFAULT_MAPPER, executor, configSupplier, vaultEnabledSupplier,
-        eventDispatcher, playerSyncRunner, messagesSupplier, economyOperations,
-        payoutAttachmentFactory, statsInvalidator);
-  }
-
-  public MailServiceImpl(DataStore dataStore, StorageMapper mapper, AsyncExecutor executor,
-      Supplier<Config> configSupplier,
-      BooleanSupplier vaultEnabledSupplier,
-      Consumer<MailBoxEvent> eventDispatcher,
-      BiConsumer<Player, Runnable> playerSyncRunner,
+      PlayerRuntime playerRuntime,
       Supplier<Messages> messagesSupplier,
       EconomyOperations economyOperations,
       PayoutAttachmentFactory payoutAttachmentFactory,
@@ -271,31 +218,36 @@ public class MailServiceImpl implements MailService {
     this.configSupplier = Objects.requireNonNull(configSupplier, "configSupplier");
     this.vaultEnabledSupplier = Objects.requireNonNull(vaultEnabledSupplier, "vaultEnabledSupplier");
     this.eventDispatcher = Objects.requireNonNull(eventDispatcher, "eventDispatcher");
-    Objects.requireNonNull(playerSyncRunner, "playerSyncRunner");
-    this.playerSyncScheduler = (player, task, retired) -> {
-      playerSyncRunner.accept(player, task);
-      return true;
-    };
+    this.playerRuntime = Objects.requireNonNull(playerRuntime, "playerRuntime");
+    this.playerSyncScheduler = playerRuntime::scheduleSync;
     this.messagesSupplier = Objects.requireNonNull(messagesSupplier, "messagesSupplier");
     this.economyOperations = Objects.requireNonNull(economyOperations, "economyOperations");
-    this.payoutAttachmentFactory = Objects.requireNonNull(
-        payoutAttachmentFactory, "payoutAttachmentFactory");
+    this.payoutAttachmentFactory = Objects.requireNonNull(payoutAttachmentFactory, "payoutAttachmentFactory");
     this.statsInvalidator = Objects.requireNonNull(statsInvalidator, "statsInvalidator");
   }
 
-  public MailServiceImpl(DataStore dataStore, AsyncExecutor executor,
+  public MailServiceImpl(
+      DataStore dataStore,
+      StorageMapper mapper,
+      AsyncExecutor executor,
       Supplier<Config> configSupplier,
       BooleanSupplier vaultEnabledSupplier,
       EventBus eventBus,
+      PlayerRuntime playerRuntime,
+      PayoutAttachmentFactory payoutAttachmentFactory,
       Consumer<UUID> statsInvalidator) {
-    this(dataStore, executor, configSupplier, vaultEnabledSupplier,
+    this(
+        dataStore,
+        mapper,
+        executor,
+        configSupplier,
+        vaultEnabledSupplier,
         Objects.requireNonNull(eventBus, "eventBus")::post,
-        (player, task) -> ThreadUtils.runSync(player, task),
-        () -> net.sabafly.mailbox.paper.MailBoxPaper.tryMessages().orElseGet(Messages::new),
-        EconomyOperations.vaultDefault(),
-        PayoutAttachmentFactory.vaultDefault(),
+        playerRuntime,
+        () -> MailBox.tryMessages().orElseGet(Messages::new),
+        EconomyOperations.defaultFromExtensions(),
+        payoutAttachmentFactory,
         statsInvalidator);
-    this.playerSyncScheduler = ThreadUtils::runSync;
   }
 
   @Override
@@ -354,18 +306,16 @@ public class MailServiceImpl implements MailService {
         String subject = draft.subject();
         String content = draft.content();
         if (draft.parsePlaceholders() && receiver instanceof PlayerUser playerUser) {
-          OfflinePlayer offlinePlayer = playerUser instanceof PlayerMailUser pmu
-              ? pmu.player()
-              : (Bukkit.getServer() != null ? Bukkit.getOfflinePlayer(playerUser.id()) : null);
-          if (offlinePlayer != null) {
-            subject = PlaceholderUtils.setPlaceholder(offlinePlayer, subject);
-            content = PlaceholderUtils.setPlaceholder(offlinePlayer, content);
+          Optional<ModuleExtensions> extensions = MailBox.tryExtensions();
+          if (extensions.isPresent()) {
+            subject = extensions.get().resolvePlaceholders(playerUser.id(), subject);
+            content = extensions.get().resolvePlaceholders(playerUser.id(), content);
           }
         }
 
-        List<IAttachment<?, ?>> internalAttachments = draft.attachments()
+        List<CommonAttachment<?>> internalAttachments = draft.attachments()
             .stream()
-            .map(IAttachment::fromApi)
+            .map(mapper::fromApiAttachment)
             .collect(Collectors.toCollection(ArrayList::new));
 
         LocalDateTime now = LocalDateTime.now();
@@ -397,29 +347,29 @@ public class MailServiceImpl implements MailService {
    * Player-initiated mail send with permission, capacity, attachment
    * requirement, and Vault fee validation.
    */
-  public CompletableFuture<Mail> sendFromPlayer(Player sender, MailUser receiver, String subject,
-      String plainContent, List<IAttachment<?, ?>> attachments) {
-    return sendFromPlayer(sender, receiver, subject, plainContent, attachments,
+  public CompletableFuture<Mail> sendFromPlayer(UUID senderId, MailUser receiver, String subject,
+      String plainContent, List<? extends CommonAttachment<?>> attachments) {
+    return sendFromPlayer(senderId, receiver, subject, plainContent, attachments,
         0.0, null);
   }
 
   /**
    * Player-initiated mail send with optional Cash on Delivery (COD) price.
    */
-  public CompletableFuture<Mail> sendFromPlayer(Player sender, MailUser receiver, String subject,
-      String plainContent, List<IAttachment<?, ?>> attachments,
+  public CompletableFuture<Mail> sendFromPlayer(UUID senderId, MailUser receiver, String subject,
+      String plainContent, List<? extends CommonAttachment<?>> attachments,
       double codPrice) {
-    return sendFromPlayer(sender, receiver, subject, plainContent, attachments, codPrice, null);
+    return sendFromPlayer(senderId, receiver, subject, plainContent, attachments, codPrice, null);
   }
 
   /**
    * Player-initiated mail send with optional Cash on Delivery (COD) price and
    * reply target mail ID.
    */
-  public CompletableFuture<Mail> sendFromPlayer(Player sender, MailUser receiver, String subject,
-      String plainContent, List<IAttachment<?, ?>> attachments,
+  public CompletableFuture<Mail> sendFromPlayer(UUID senderId, MailUser receiver, String subject,
+      String plainContent, List<? extends CommonAttachment<?>> attachments,
       double codPrice, @Nullable UUID replyToMailId) {
-    Objects.requireNonNull(sender, "sender");
+    Objects.requireNonNull(senderId, "senderId");
     Objects.requireNonNull(receiver, "receiver");
     Objects.requireNonNull(subject, "subject");
     Objects.requireNonNull(plainContent, "plainContent");
@@ -430,18 +380,19 @@ public class MailServiceImpl implements MailService {
           MailException.codInvalidAmount("COD price must be >= 0"));
     }
 
-    if (!MailUserArgumentType.checkPermission(sender, receiver.key())) {
+    if (!MailPermissions.canSendTo(node -> playerRuntime.permissionValue(senderId, node), receiver.key())) {
       return CompletableFuture.failedFuture(MailException.permissionDenied(
           "Cannot send mail to " + receiver.key().asMinimalString()));
     }
 
-    for (IAttachment<?, ?> attachment : attachments) {
-      if (attachment instanceof CurrencyAttachment currencyAttachment) {
-        @Nullable CurrencyId requestedId = currencyAttachment.content().currency();
+    for (CommonAttachment<?> attachment : attachments) {
+      if (attachment.getType().equals(AttachmentType.CURRENCY)
+          && attachment.content() instanceof CurrencyContent currencyContent) {
+        @Nullable CurrencyId requestedId = currencyContent.currency();
         @Nullable CurrencyId targetId = requestedId != null
             ? requestedId
-            : EconomyUtils.resolve(null).map(ResolvedCurrency::id).orElse(null);
-        if (targetId != null && !CurrencyPermissions.hasPermission(sender::permissionValue, targetId)) {
+            : economyOperations.resolveCurrency(null).map(ResolvedCurrency::id).orElse(null);
+        if (targetId != null && !CurrencyPermissions.hasPermission(node -> playerRuntime.permissionValue(senderId, node), targetId)) {
           return CompletableFuture.failedFuture(MailException.permissionDenied(
               "Missing " + CurrencyPermissions.permissionNode(targetId) + " permission"));
         }
@@ -455,7 +406,7 @@ public class MailServiceImpl implements MailService {
         return CompletableFuture.failedFuture(
             MailException.codDisabled("Cash on Delivery is disabled"));
       }
-      if (!sender.hasPermission("mailbox.cod.send")) {
+      if (!playerRuntime.hasPermission(senderId, "mailbox.cod.send")) {
         return CompletableFuture.failedFuture(MailException.permissionDenied(
             "Missing mailbox.cod.send permission"));
       }
@@ -479,7 +430,7 @@ public class MailServiceImpl implements MailService {
 
     return executor
         .supplyAsync(() -> {
-          PlayerUser senderUser = requireActivePlayerUser(sender.getUniqueId());
+          PlayerUser senderUser = requireActivePlayerUser(senderId);
           MailUser resolvedReceiver = resolveActiveUser(receiver);
           if (config.mail.maxMailCount > 0 &&
               await(dataStore.mails().countMails(resolvedReceiver, TriState.NOT_SET)) >= config.mail.maxMailCount) {
@@ -489,21 +440,27 @@ public class MailServiceImpl implements MailService {
         })
         .thenCompose(senderUser -> {
           CompletableFuture<ConsumedSendResources> consumeFuture = new CompletableFuture<>();
-          runPlayerSync(sender, () -> {
+          runPlayerSync(senderId, () -> {
             try {
-              if (!attachments.stream().allMatch(
-                  a -> a.checkRequirement(sender))) {
+              @Nullable String senderWorld = playerRuntime.worldName(senderId);
+
+              boolean hasAllRequirements = attachments.stream().allMatch(a -> {
+                if (a.getType().equals(AttachmentType.CURRENCY)
+                    && a.content() instanceof CurrencyContent va) {
+                  return economyOperations.resolveCurrency(va.currency())
+                      .map(rc -> senderWorld != null ? rc.has(senderId, senderWorld, va.amount()) : rc.has(senderId, va.amount()))
+                      .orElse(false);
+                }
+                return playerRuntime.checkAttachmentRequirement(senderId, a);
+              });
+              if (!hasAllRequirements) {
                 consumeFuture.completeExceptionally(
                     MailException.missingRequirements(
                         "Missing required attachment items or funds"));
                 return;
               }
 
-              World world = sender.getWorld();
-              @Nullable
-              String senderWorld = world != null ? world.getName() : null;
-
-              double sendFee = (isCod && !sender.hasPermission("mailbox.cod.fee.bypass"))
+              double sendFee = (isCod && !playerRuntime.hasPermission(senderId, "mailbox.cod.fee.bypass"))
                   ? Math.max(0.0, config.cod.sendFee)
                   : 0.0;
               double totalPrice = config.mail.mailPrice +
@@ -513,8 +470,8 @@ public class MailServiceImpl implements MailService {
               if (totalPrice > 0.0 && vaultEnabledSupplier.getAsBoolean()) {
                 feeCurrency = economyOperations.capturePrimaryCurrency();
                 boolean withdrewFee = feeCurrency != null
-                    ? feeCurrency.withdraw(sender.getUniqueId(), senderWorld, totalPrice)
-                    : economyOperations.withdraw(sender, totalPrice);
+                    ? feeCurrency.withdraw(senderId, senderWorld, totalPrice)
+                    : economyOperations.withdraw(senderId, totalPrice);
                 if (!withdrewFee) {
                   consumeFuture.completeExceptionally(
                       MailException.insufficientFunds(
@@ -526,16 +483,17 @@ public class MailServiceImpl implements MailService {
                 charged = true;
               }
 
-              List<IAttachment<?, ?>> consumed = new ArrayList<>();
-              List<IAttachment<?, ?>> deliveredAttachments = new ArrayList<>(attachments.size());
-              Map<IAttachment<?, ?>, ResolvedCurrency> attachmentCurrencies = new java.util.IdentityHashMap<>();
-              for (IAttachment<?, ?> attachment : attachments) {
+              List<CommonAttachment<?>> consumed = new ArrayList<>();
+              List<CommonAttachment<?>> deliveredAttachments = new ArrayList<>(attachments.size());
+              Map<CommonAttachment<?>, ResolvedCurrency> attachmentCurrencies = new java.util.IdentityHashMap<>();
+              for (CommonAttachment<?> attachment : attachments) {
                 boolean ok;
                 @Nullable ResolvedCurrency attCurrency = null;
-                if (attachment instanceof CurrencyAttachment va) {
-                  attCurrency = EconomyUtils.resolve(va.content().currency()).orElse(null);
-                  if (attCurrency != null && !CurrencyPermissions.hasPermission(sender::permissionValue, attCurrency.id())) {
-                    rollbackSendResources(sender, charged ? totalPrice : 0.0, feeCurrency,
+                if (attachment.getType().equals(AttachmentType.CURRENCY)
+                    && attachment.content() instanceof CurrencyContent va) {
+                  attCurrency = economyOperations.resolveCurrency(va.currency()).orElse(null);
+                  if (attCurrency != null && !CurrencyPermissions.hasPermission(node -> playerRuntime.permissionValue(senderId, node), attCurrency.id())) {
+                    rollbackSendResources(senderId, charged ? totalPrice : 0.0, feeCurrency,
                         consumed, attachmentCurrencies, senderWorld);
                     consumeFuture.completeExceptionally(
                         MailException.permissionDenied(
@@ -543,12 +501,12 @@ public class MailServiceImpl implements MailService {
                     return;
                   }
                   ok = attCurrency != null
-                      && attCurrency.withdraw(sender.getUniqueId(), senderWorld, va.content().amount());
+                      && attCurrency.withdraw(senderId, senderWorld, va.amount());
                 } else {
-                  ok = attachment.consumeRequirement(sender);
+                  ok = playerRuntime.consumeAttachmentRequirement(senderId, attachment);
                 }
                 if (!ok) {
-                  rollbackSendResources(sender, charged ? totalPrice : 0.0, feeCurrency,
+                  rollbackSendResources(senderId, charged ? totalPrice : 0.0, feeCurrency,
                       consumed, attachmentCurrencies, senderWorld);
                   consumeFuture.completeExceptionally(
                       MailException.missingRequirements(
@@ -559,10 +517,11 @@ public class MailServiceImpl implements MailService {
                 if (attCurrency != null) {
                   attachmentCurrencies.put(attachment, attCurrency);
                 }
-                if (attachment instanceof CurrencyAttachment va
-                        && va.content().currency() == null
+                if (attachment.getType().equals(AttachmentType.CURRENCY)
+                        && attachment.content() instanceof CurrencyContent va
+                        && va.currency() == null
                         && attCurrency != null) {
-                  deliveredAttachments.add(va.withCurrency(attCurrency.id()));
+                  deliveredAttachments.add(attachment.withCurrency(attCurrency.id()));
                 } else {
                   deliveredAttachments.add(attachment);
                 }
@@ -602,9 +561,9 @@ public class MailServiceImpl implements MailService {
               if (resources.chargedAmount() > 0.0 ||
                   !resources.consumedAttachments().isEmpty()) {
                 CompletableFuture<Void> refundFuture = new CompletableFuture<>();
-                runPlayerSync(sender, () -> {
+                runPlayerSync(senderId, () -> {
                   try {
-                    rollbackSendResources(sender, resources.chargedAmount(),
+                    rollbackSendResources(senderId, resources.chargedAmount(),
                         resources.feeCurrency(), resources.consumedAttachments(),
                         resources.attachmentCurrencies(), resources.senderWorld());
                   } finally {
@@ -624,38 +583,39 @@ public class MailServiceImpl implements MailService {
   }
 
   private void rollbackSendResources(
-      Player sender,
+      UUID senderId,
       double chargedAmount,
       @Nullable ResolvedCurrency feeCurrency,
-      List<IAttachment<?, ?>> consumed,
-      Map<IAttachment<?, ?>, ResolvedCurrency> attachmentCurrencies,
+      List<CommonAttachment<?>> consumed,
+      Map<CommonAttachment<?>, ResolvedCurrency> attachmentCurrencies,
       @Nullable String withdrawalWorld) {
     if (chargedAmount > 0.0) {
       try {
         if (feeCurrency != null) {
-          feeCurrency.deposit(sender.getUniqueId(), withdrawalWorld, chargedAmount);
+          feeCurrency.deposit(senderId, withdrawalWorld, chargedAmount);
         } else {
-          economyOperations.deposit(sender, chargedAmount);
+          economyOperations.deposit(senderId, chargedAmount);
         }
       } catch (Throwable t) {
-        net.sabafly.mailbox.paper.MailBoxPaper.logger().error("Failed to refund mail send fee ({}) to {}", chargedAmount, sender.getUniqueId(), t);
+        MailBox.logger().error("Failed to refund mail send fee ({}) to {}", chargedAmount, senderId, t);
       }
     }
-    for (IAttachment<?, ?> attachment : consumed) {
-      if (attachment instanceof ItemAttachment itemAttachment) {
-        sender.give(itemAttachment.itemStack().clone());
-      } else if (attachment instanceof CurrencyAttachment vaultAttachment) {
+    for (CommonAttachment<?> attachment : consumed) {
+      if (attachment.getType().equals(AttachmentType.CURRENCY)
+          && attachment.content() instanceof CurrencyContent vaultContent) {
         try {
-          ResolvedCurrency captured = attachmentCurrencies.get(vaultAttachment);
+          ResolvedCurrency captured = attachmentCurrencies.get(attachment);
           if (captured != null) {
-            captured.deposit(sender.getUniqueId(), withdrawalWorld, vaultAttachment.content().amount());
+            captured.deposit(senderId, withdrawalWorld, vaultContent.amount());
           } else {
-            economyOperations.deposit(sender, vaultAttachment.content().amount().doubleValue());
+            economyOperations.deposit(senderId, vaultContent.amount().doubleValue());
           }
         } catch (Throwable t) {
-          net.sabafly.mailbox.paper.MailBoxPaper.logger().error("Failed to refund vault attachment ({}) to {}",
-              vaultAttachment.content().amount(), sender.getUniqueId(), t);
+          MailBox.logger().error("Failed to refund vault attachment ({}) to {}",
+              vaultContent.amount(), senderId, t);
         }
+      } else {
+        playerRuntime.refundConsumedAttachment(senderId, attachment);
       }
     }
   }
@@ -741,38 +701,28 @@ public class MailServiceImpl implements MailService {
     });
   }
 
-  private static @Nullable Player findOnlinePlayer(UUID playerId) {
-    return Bukkit.getServer() != null ? Bukkit.getPlayer(playerId) : null;
-  }
-
   @Override
   public CompletableFuture<Boolean> claimAttachment(UUID playerId, UUID mailId,
       UUID attachmentId) {
     Objects.requireNonNull(playerId, "playerId");
     Objects.requireNonNull(mailId, "mailId");
     Objects.requireNonNull(attachmentId, "attachmentId");
-    Player player = findOnlinePlayer(playerId);
-    if (player == null) {
+    if (!playerRuntime.isOnline(playerId)) {
       return CompletableFuture.failedFuture(MailException.userNotFound("Online player " + playerId));
     }
-    return claimAttachment(player, mailId, attachmentId);
+    return claimAttachmentInternal(playerId, mailId, attachmentId, true);
   }
 
-  public CompletableFuture<Boolean> claimAttachment(Player player, UUID mailId,
-      UUID attachmentId) {
-    return claimAttachmentInternal(player, mailId, attachmentId, true);
-  }
-
-  private CompletableFuture<Boolean> claimAttachmentInternal(Player player, UUID mailId,
+  private CompletableFuture<Boolean> claimAttachmentInternal(UUID playerId, UUID mailId,
       UUID attachmentId, boolean requireActiveUser) {
-    Objects.requireNonNull(player, "player");
+    Objects.requireNonNull(playerId, "playerId");
     Objects.requireNonNull(mailId, "mailId");
     Objects.requireNonNull(attachmentId, "attachmentId");
 
     return executor
         .supplyAsync(() -> {
           if (requireActiveUser) {
-            requireActivePlayerUser(player.getUniqueId());
+            requireActivePlayerUser(playerId);
           }
           MailImpl mail = await(dataStore.mails().getMail(mailId)).map(mapper::fromStoredMail).orElseThrow(
               () -> MailException.mailNotFound(mailId));
@@ -802,16 +752,16 @@ public class MailServiceImpl implements MailService {
         .thenCompose(pair -> {
           CompletableFuture<Boolean> syncResult = new CompletableFuture<>();
           try {
-            runPlayerSync(player, () -> {
+            runPlayerSync(playerId, () -> {
               try {
                 AttachmentClaimEvent event = new AttachmentClaimEvent(
-                    player.getUniqueId(), pair.mail(), pair.attachment());
+                    playerId, pair.mail(), pair.attachment());
                 eventDispatcher.accept(event);
                 if (event.isCancelled()) {
                   syncResult.complete(false);
                   return;
                 }
-                IAttachment.asPaper(pair.attachment()).apply(player);
+                playerRuntime.applyAttachment(playerId, pair.attachment());
                 pair.attachment().setOpened(true);
                 syncResult.complete(true);
               } catch (Throwable t) {
@@ -850,20 +800,15 @@ public class MailServiceImpl implements MailService {
   public CompletableFuture<BulkClaimResult> claimAllAttachments(UUID playerId, Collection<UUID> mailIds) {
     Objects.requireNonNull(playerId, "playerId");
     Objects.requireNonNull(mailIds, "mailIds");
-    Player player = findOnlinePlayer(playerId);
-    if (player == null) {
+    if (!playerRuntime.isOnline(playerId)) {
       return CompletableFuture.failedFuture(MailException.userNotFound("Online player " + playerId));
     }
-    return claimAllAttachments(player, mailIds);
-  }
-
-  public CompletableFuture<BulkClaimResult> claimAllAttachments(Player player, Collection<UUID> mailIds) {
-    return claimAllAttachmentsInternal(player, mailIds, true);
+    return claimAllAttachmentsInternal(playerId, mailIds, true);
   }
 
   private CompletableFuture<BulkClaimResult> claimAllAttachmentsInternal(
-      Player player, Collection<UUID> mailIds, boolean requireActiveUser) {
-    Objects.requireNonNull(player, "player");
+      UUID playerId, Collection<UUID> mailIds, boolean requireActiveUser) {
+    Objects.requireNonNull(playerId, "playerId");
     Objects.requireNonNull(mailIds, "mailIds");
     if (mailIds.isEmpty()) {
       return CompletableFuture.completedFuture(BulkClaimResult.empty());
@@ -872,7 +817,7 @@ public class MailServiceImpl implements MailService {
     return executor
         .supplyAsync(() -> {
           if (requireActiveUser) {
-            requireActivePlayerUser(player.getUniqueId());
+            requireActivePlayerUser(playerId);
           }
           List<MailImpl> mails = mapper.fromStoredMails(await(dataStore.mails().getMailsByIds(mailIds)));
           List<MailAttachmentPair> claimable = new ArrayList<>();
@@ -923,7 +868,7 @@ public class MailServiceImpl implements MailService {
 
           CompletableFuture<ExecutedBulkClaim> syncFuture = new CompletableFuture<>();
           try {
-            runPlayerSync(player, () -> {
+            runPlayerSync(playerId, () -> {
               List<MailAttachmentPair> claimedPairs = new ArrayList<>();
               List<MailAttachmentPair> rollbackPairs = new ArrayList<>();
               Set<UUID> affectedMailIds = new LinkedHashSet<>();
@@ -936,14 +881,14 @@ public class MailServiceImpl implements MailService {
                   currentApplied = false;
                   MailAttachmentPair pair = prepared.claimable().get(index);
                   AttachmentClaimEvent event = new AttachmentClaimEvent(
-                      player.getUniqueId(), pair.mail(), pair.attachment());
+                      playerId, pair.mail(), pair.attachment());
                   eventDispatcher.accept(event);
                   if (event.isCancelled()) {
                     skipped++;
                     rollbackPairs.add(pair);
                     continue;
                   }
-                  IAttachment.asPaper(pair.attachment()).apply(player);
+                  playerRuntime.applyAttachment(playerId, pair.attachment());
                   currentApplied = true;
                   pair.attachment().setOpened(true);
                   claimedPairs.add(pair);
@@ -1074,18 +1019,9 @@ public class MailServiceImpl implements MailService {
   public CompletableFuture<Mail> payCod(UUID payerId, UUID mailId) {
     Objects.requireNonNull(payerId, "payerId");
     Objects.requireNonNull(mailId, "mailId");
-    Player payer = findOnlinePlayer(payerId);
-    if (payer == null) {
+    if (!playerRuntime.isOnline(payerId)) {
       return CompletableFuture.failedFuture(MailException.userNotFound("Online player " + payerId));
     }
-    return payCod(payer, mailId);
-  }
-
-  public CompletableFuture<Mail> payCod(Player payer, UUID mailId) {
-    Objects.requireNonNull(payer, "payer");
-    Objects.requireNonNull(mailId, "mailId");
-
-    UUID payerId = payer.getUniqueId();
     UserLifecycleGuard guard = this.lifecycleGuard;
     AtomicReference<@Nullable UUID> guardedSenderId = new AtomicReference<>();
     try {
@@ -1096,7 +1032,7 @@ public class MailServiceImpl implements MailService {
 
     CompletableFuture<Mail> internalFuture = executor
         .supplyAsync(() -> {
-          requireActivePlayerUser(payer.getUniqueId());
+          requireActivePlayerUser(payerId);
           Config cfg = configSupplier.get();
           if (!cfg.cod.enabled || !vaultEnabledSupplier.getAsBoolean()) {
             throw MailException.codDisabled(
@@ -1104,7 +1040,7 @@ public class MailServiceImpl implements MailService {
           }
           MailImpl mail = await(dataStore.mails().getMail(mailId)).map(mapper::fromStoredMail).orElseThrow(
               () -> MailException.mailNotFound(mailId));
-          if (!mail.receiver().id().equals(payer.getUniqueId())) {
+          if (!mail.receiver().id().equals(payerId)) {
             throw MailException.permissionDenied(
                 "Only the mail receiver can pay COD");
           }
@@ -1117,8 +1053,8 @@ public class MailServiceImpl implements MailService {
               !mail.codExpiresTime().isAfter(now)) {
             throw MailException.codStateInvalid("COD mail has expired");
           }
-          boolean hasUnsupportedAttachment = mail.attachments().stream()
-              .anyMatch(attachment -> attachment instanceof UnknownAttachment);
+          boolean hasUnsupportedAttachment = mail.attachmentsInternal().stream()
+              .anyMatch(CommonAttachment::isUnknown);
           if (hasUnsupportedAttachment) {
             throw MailException.codStateInvalid(
                 "COD mail contains unsupported attachments that cannot be claimed");
@@ -1144,9 +1080,9 @@ public class MailServiceImpl implements MailService {
           CompletableFuture<PaidCodContext> withdrawFuture = new CompletableFuture<>();
           Runnable failWithdrawRetired = () -> withdrawFuture.completeExceptionally(
               MailException.userNotFound("Online player " + payerId));
-          boolean withdrawScheduled = playerSyncScheduler.schedule(payer, () -> {
+          boolean withdrawScheduled = playerSyncScheduler.schedule(payerId, () -> {
             try {
-              MailCodPayEvent event = new MailCodPayEvent(payer.getUniqueId(), prepared.mail(), prepared.price(),
+              MailCodPayEvent event = new MailCodPayEvent(payerId, prepared.mail(), prepared.price(),
                   prepared.tax(), prepared.netAmount());
               eventDispatcher.accept(event);
               if (event.isCancelled()) {
@@ -1154,14 +1090,13 @@ public class MailServiceImpl implements MailService {
                     MailException.cancelled("MailCodPayEvent was cancelled"));
                 return;
               }
-              World world = payer.getWorld();
-              @Nullable String payerWorld = world != null ? world.getName() : null;
+              @Nullable String payerWorld = playerRuntime.worldName(payerId);
               @Nullable ResolvedCurrency paidCurrency = economyOperations.capturePrimaryCurrency();
               boolean paid = paidCurrency != null
-                  ? (paidCurrency.has(payer.getUniqueId(), payerWorld, BigDecimal.valueOf(prepared.price()))
-                      && paidCurrency.withdraw(payer.getUniqueId(), payerWorld, prepared.price()))
-                  : (economyOperations.has(payer, prepared.price())
-                      && economyOperations.withdraw(payer, prepared.price()));
+                  ? (paidCurrency.has(payerId, payerWorld, BigDecimal.valueOf(prepared.price()))
+                      && paidCurrency.withdraw(payerId, payerWorld, prepared.price()))
+                  : (economyOperations.has(payerId, prepared.price())
+                      && economyOperations.withdraw(payerId, prepared.price()));
               if (!paid) {
                 withdrawFuture.completeExceptionally(
                     MailException.insufficientFunds(
@@ -1190,11 +1125,11 @@ public class MailServiceImpl implements MailService {
                 await(dataStore.attachments().resetMailAttachmentsReceiveTime(mailId, paidAt));
                 if (prepared.mail().sender() instanceof PlayerUser &&
                     prepared.netAmount() > 0.0) {
-                  sendCodPayoutMail(prepared.mail(), payer, prepared.price(),
+                  sendCodPayoutMail(prepared.mail(), payerId, prepared.price(),
                       prepared.tax(), prepared.netAmount(),
                       paidCtx.currency(), prepared.cfg());
                 }
-                statsInvalidator.accept(payer.getUniqueId());
+                statsInvalidator.accept(payerId);
                 return Optional.<Mail>of(await(dataStore.mails().getMail(mailId)).map(mapper::fromStoredMail).orElseThrow(
                     () -> MailException.mailNotFound(mailId)));
               }).thenCompose(optUpdated -> {
@@ -1209,9 +1144,9 @@ public class MailServiceImpl implements MailService {
                   }
                   try {
                     if (paidCtx.currency() != null) {
-                      paidCtx.currency().deposit(payer.getUniqueId(), paidCtx.worldName(), prepared.price());
+                      paidCtx.currency().deposit(payerId, paidCtx.worldName(), prepared.price());
                     } else {
-                      economyOperations.deposit(payer, prepared.price());
+                      economyOperations.deposit(payerId, prepared.price());
                     }
                   } catch (Throwable t) {
                     AUDIT_LOGGER.warn("Failed to refund COD payment for player {} on mail {}", payerId, mailId, t);
@@ -1219,7 +1154,7 @@ public class MailServiceImpl implements MailService {
                     refundFuture.complete(null);
                   }
                 };
-                boolean refundScheduled = playerSyncScheduler.schedule(payer, performRefund, performRefund);
+                boolean refundScheduled = playerSyncScheduler.schedule(payerId, performRefund, performRefund);
                 if (!refundScheduled) {
                   performRefund.run();
                 }
@@ -1243,23 +1178,16 @@ public class MailServiceImpl implements MailService {
   public CompletableFuture<Mail> rejectCod(UUID receiverId, UUID mailId) {
     Objects.requireNonNull(receiverId, "receiverId");
     Objects.requireNonNull(mailId, "mailId");
-    Player receiver = findOnlinePlayer(receiverId);
-    if (receiver == null) {
+    if (!playerRuntime.isOnline(receiverId)) {
       return CompletableFuture.failedFuture(MailException.userNotFound("Online player " + receiverId));
     }
-    return rejectCod(receiver, mailId);
-  }
-
-  public CompletableFuture<Mail> rejectCod(Player receiver, UUID mailId) {
-    Objects.requireNonNull(receiver, "receiver");
-    Objects.requireNonNull(mailId, "mailId");
 
     return executor
         .supplyAsync(() -> {
-          requireActivePlayerUser(receiver.getUniqueId());
+          requireActivePlayerUser(receiverId);
           MailImpl mail = await(dataStore.mails().getMail(mailId)).map(mapper::fromStoredMail).orElseThrow(
               () -> MailException.mailNotFound(mailId));
-          if (!mail.receiver().id().equals(receiver.getUniqueId())) {
+          if (!mail.receiver().id().equals(receiverId)) {
             throw MailException.permissionDenied(
                 "Only the mail receiver can reject COD");
           }
@@ -1271,9 +1199,9 @@ public class MailServiceImpl implements MailService {
         })
         .thenCompose(mail -> {
           CompletableFuture<Void> eventFuture = new CompletableFuture<>();
-          runPlayerSync(receiver, () -> {
+          runPlayerSync(receiverId, () -> {
             try {
-              MailCodRejectEvent event = new MailCodRejectEvent(receiver.getUniqueId(), mail);
+              MailCodRejectEvent event = new MailCodRejectEvent(receiverId, mail);
               eventDispatcher.accept(event);
               if (event.isCancelled()) {
                 eventFuture.completeExceptionally(MailException.cancelled(
@@ -1300,7 +1228,7 @@ public class MailServiceImpl implements MailService {
             if (returnMail != null) {
               statsInvalidator.accept(mail.sender().id());
             }
-            statsInvalidator.accept(receiver.getUniqueId());
+            statsInvalidator.accept(receiverId);
             return (Mail) await(dataStore.mails().getMail(mailId)).map(mapper::fromStoredMail).orElseThrow(
                 () -> MailException.mailNotFound(mailId));
           }));
@@ -1334,7 +1262,7 @@ public class MailServiceImpl implements MailService {
     return processed;
   }
 
-  private void sendCodPayoutMail(MailImpl original, Player buyer, double price,
+  private void sendCodPayoutMail(MailImpl original, UUID buyerId, double price,
       double tax, double netAmount, @Nullable ResolvedCurrency paidCurrency, Config cfg) {
     Messages msg = messagesSupplier.get();
     String subject = plainText().serialize(miniMessage().deserialize(
@@ -1346,11 +1274,11 @@ public class MailServiceImpl implements MailService {
     String content = miniMessage().serialize(miniMessage().deserialize(
         msg.codPayoutMailContent,
         Placeholder.unparsed("subject", original.subject()),
-        Placeholder.unparsed("buyer", buyer.getName()),
+        Placeholder.unparsed("buyer", playerRuntime.playerName(buyerId)),
         Placeholder.unparsed("price", formattedPrice),
         Placeholder.unparsed("tax", formattedTax),
         Placeholder.unparsed("net", formattedNet)));
-    IAttachment<?, ?> payoutAttachment = payoutAttachmentFactory.create(
+    CommonAttachment<?> payoutAttachment = payoutAttachmentFactory.create(
         netAmount,
         paidCurrency != null ? paidCurrency.id() : null,
         cfg.cod.getReturnExpirationDuration());
@@ -1361,7 +1289,7 @@ public class MailServiceImpl implements MailService {
     MailMetadata payoutMetadata = MailMetadata.builder()
         .put(MailMetadataKeys.SOURCE, MailMetadataKeys.SOURCE_COD_PAYOUT)
         .put(MailMetadataKeys.RELATED_MAIL_ID, original.id())
-        .put(MailMetadataKeys.COD_BUYER_ID, buyer.getUniqueId())
+        .put(MailMetadataKeys.COD_BUYER_ID, buyerId)
         .put(MailMetadataKeys.COD_GROSS_AMOUNT, price)
         .put(MailMetadataKeys.COD_TAX_AMOUNT, tax)
         .put(MailMetadataKeys.COD_NET_AMOUNT, netAmount)
@@ -1476,7 +1404,7 @@ public class MailServiceImpl implements MailService {
         MailMetadata.Builder builder = previous.toBuilder();
         mutator.accept(builder);
         MailMetadata updated = builder.build();
-        Preconditions.checkArgument(
+        checkArgument(
             updated.byNamespace(MailMetadataKeys.NAMESPACE)
                 .equals(previous.byNamespace(MailMetadataKeys.NAMESPACE)),
             "Metadata namespace '%s' is reserved for internal MailBox use and cannot be modified or removed",
@@ -1499,10 +1427,10 @@ public class MailServiceImpl implements MailService {
       int pageSize) {
     Objects.requireNonNull(filters, "filters");
     Objects.requireNonNull(sort, "sort");
-    Preconditions.checkArgument(page >= 1, "page must be >= 1: " + page);
-    Preconditions.checkArgument(pageSize >= 1, "pageSize must be >= 1: " + pageSize);
+    checkArgument(page >= 1, "page must be >= 1: " + page);
+    checkArgument(pageSize >= 1, "pageSize must be >= 1: " + pageSize);
     List<MetadataFilter> filterList = List.copyOf(filters);
-    Preconditions.checkArgument(!filterList.isEmpty(), "filters must not be empty");
+    checkArgument(!filterList.isEmpty(), "filters must not be empty");
     return executor.supplyAsync(() -> {
       if (!dataStore.capabilities().supportsMetadataQuery()) {
         throw MailException.unsupportedOperation("Active DataStore '" + dataStore.id() + "' does not support metadata queries");
@@ -1526,12 +1454,8 @@ public class MailServiceImpl implements MailService {
     return dataStore.notifications().deleteAllUserNotifications(owner);
   }
 
-  public static String actorLabel(CommandSender sender) {
-    Objects.requireNonNull(sender, "sender");
-    if (sender instanceof Player player) {
-      return player.getName() + "(" + player.getUniqueId() + ")";
-    }
-    return sender.getName();
+  public String playerActorLabel(UUID playerId) {
+    return playerRuntime.playerName(playerId) + "(" + playerId + ")";
   }
 
   private void audit(
@@ -1610,14 +1534,14 @@ public class MailServiceImpl implements MailService {
     });
   }
 
-  public CompletableFuture<Boolean> adminClaimAttachment(Player admin, UUID mailId, UUID attachmentId) {
-    Objects.requireNonNull(admin, "admin");
+  public CompletableFuture<Boolean> adminClaimAttachment(UUID adminId, UUID mailId, UUID attachmentId) {
+    Objects.requireNonNull(adminId, "adminId");
     Objects.requireNonNull(mailId, "mailId");
     Objects.requireNonNull(attachmentId, "attachmentId");
-    return findById(mailId).thenCompose(optMail -> claimAttachmentInternal(admin, mailId, attachmentId, false)
+    return findById(mailId).thenCompose(optMail -> claimAttachmentInternal(adminId, mailId, attachmentId, false)
         .thenApply(claimed -> {
           if (claimed) {
-            audit(actorLabel(admin), "CLAIM_ATTACHMENT",
+            audit(playerActorLabel(adminId), "CLAIM_ATTACHMENT",
                 optMail.map(Mail::receiver).orElse(null),
                 mailId,
                 "attachmentId=" + attachmentId);
@@ -1627,15 +1551,15 @@ public class MailServiceImpl implements MailService {
   }
 
   public CompletableFuture<BulkClaimResult> adminClaimAllAttachments(
-      Player admin,
+      UUID adminId,
       MailUser owner,
       Collection<UUID> mailIds) {
-    Objects.requireNonNull(admin, "admin");
+    Objects.requireNonNull(adminId, "adminId");
     Objects.requireNonNull(owner, "owner");
     Objects.requireNonNull(mailIds, "mailIds");
-    return claimAllAttachmentsInternal(admin, mailIds, false).thenApply(result -> {
+    return claimAllAttachmentsInternal(adminId, mailIds, false).thenApply(result -> {
       if (result.attachmentsClaimed() > 0) {
-        audit(actorLabel(admin), "BULK_CLAIM_ATTACHMENTS",
+        audit(playerActorLabel(adminId), "BULK_CLAIM_ATTACHMENTS",
             owner,
             null,
             "claimed=" + result.attachmentsClaimed()
@@ -1742,7 +1666,7 @@ public class MailServiceImpl implements MailService {
     Objects.requireNonNull(mailId, "mailId");
     Objects.requireNonNull(newSubject, "newSubject");
     Objects.requireNonNull(newContent, "newContent");
-    Preconditions.checkArgument(!newContent.isBlank(), "Content cannot be blank");
+    checkArgument(!newContent.isBlank(), "Content cannot be blank");
     return executor.supplyAsync(() -> {
       MailImpl mail = await(dataStore.mails().getMail(mailId)).map(mapper::fromStoredMail).orElseThrow(() -> MailException.mailNotFound(mailId));
       await(dataStore.mails().updateMailContent(mailId, newSubject, newContent));
@@ -1759,7 +1683,7 @@ public class MailServiceImpl implements MailService {
       MailUser receiver,
       String subject,
       String content,
-      List<IAttachment<?, ?>> attachments,
+      List<? extends CommonAttachment<?>> attachments,
       double codPrice) {
     Objects.requireNonNull(actor, "actor");
     Objects.requireNonNull(sender, "sender");
@@ -1767,7 +1691,7 @@ public class MailServiceImpl implements MailService {
     Objects.requireNonNull(subject, "subject");
     Objects.requireNonNull(content, "content");
     Objects.requireNonNull(attachments, "attachments");
-    Preconditions.checkArgument(!content.isBlank(), "Content cannot be blank");
+    checkArgument(!content.isBlank(), "Content cannot be blank");
 
     if (!Double.isFinite(codPrice) || codPrice < 0.0) {
       return CompletableFuture.failedFuture(
@@ -1815,8 +1739,8 @@ public class MailServiceImpl implements MailService {
         MailUser resolvedSender = resolveActiveUser(sender, senderId);
         MailUser resolvedReceiver = resolveActiveUser(receiver, receiverId);
 
-        List<IAttachment<?, ?>> internalAttachments = attachments.stream()
-            .map(IAttachment::fromApi)
+        List<CommonAttachment<?>> internalAttachments = attachments.stream()
+            .map(mapper::fromApiAttachment)
             .collect(Collectors.toCollection(ArrayList::new));
 
         LocalDateTime now = LocalDateTime.now();
@@ -1879,9 +1803,9 @@ public class MailServiceImpl implements MailService {
   private record ConsumedSendResources(
       double chargedAmount,
       @Nullable ResolvedCurrency feeCurrency,
-      List<IAttachment<?, ?>> consumedAttachments,
-      List<IAttachment<?, ?>> deliveredAttachments,
-      Map<IAttachment<?, ?>, ResolvedCurrency> attachmentCurrencies,
+      List<CommonAttachment<?>> consumedAttachments,
+      List<CommonAttachment<?>> deliveredAttachments,
+      Map<CommonAttachment<?>, ResolvedCurrency> attachmentCurrencies,
       @Nullable String senderWorld) {
   }
 
@@ -1973,4 +1897,16 @@ public class MailServiceImpl implements MailService {
     return playerUser;
   }
 
+
+  private static void checkArgument(boolean expression, String errorMessage) {
+    if (!expression) {
+      throw new IllegalArgumentException(errorMessage);
+    }
+  }
+
+  private static void checkArgument(boolean expression, String errorMessageTemplate, Object... args) {
+    if (!expression) {
+      throw new IllegalArgumentException(String.format(errorMessageTemplate, args));
+    }
+  }
 }

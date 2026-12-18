@@ -1,5 +1,7 @@
 package net.sabafly.mailbox.paper.service;
 
+import net.sabafly.mailbox.common.service.MailServiceImpl;
+
 import net.sabafly.mailbox.paper.storage.PaperAttachmentCodec;
 import net.sabafly.mailbox.common.concurrent.AsyncExecutor;
 
@@ -119,6 +121,14 @@ class MailServiceAttachmentClaimConcurrencyTest {
             return null;
         }).when(receiverPlayer).give(any(ItemStack.class));
 
+        TestPlayerRuntime playerRuntime = new TestPlayerRuntime().withSyncRunner((_, task) -> playerSyncExecutor.execute(() -> {
+            Runnable hook = beforePlayerSyncHook.get();
+            if (hook != null) {
+                hook.run();
+            }
+            task.run();
+        }));
+        playerRuntime.register(receiverPlayer);
         receiverUser = new PlayerMailUser(receiverPlayer, Key.key("minecraft", "receiver"));
         database.registerTestUser(receiverUser);
 
@@ -134,16 +144,10 @@ class MailServiceAttachmentClaimConcurrencyTest {
                         claimEvent.setCancelled(true);
                     }
                 },
-                (_, task) -> playerSyncExecutor.execute(() -> {
-                    Runnable hook = beforePlayerSyncHook.get();
-                    if (hook != null) {
-                        hook.run();
-                    }
-                    task.run();
-                }),
+                playerRuntime,
                 Messages::new,
-                MailServiceImpl.EconomyOperations.vaultDefault(),
-                MailServiceImpl.PayoutAttachmentFactory.vaultDefault(),
+                MailServiceImpl.EconomyOperations.defaultFromExtensions(),
+                (amount, expireDuration) -> { var att = net.sabafly.mailbox.paper.mail.attachments.CurrencyAttachment.createNew(java.math.BigDecimal.valueOf(amount), null); att.setExpireDuration(expireDuration); return att; },
                 _ -> {});
     }
 
@@ -185,11 +189,11 @@ class MailServiceAttachmentClaimConcurrencyTest {
         });
 
         try {
-            CompletableFuture<Boolean> first = mailService.claimAttachment(receiverPlayer, mail.id(), attachment.getId());
+            CompletableFuture<Boolean> first = mailService.claimAttachment(receiverPlayer.getUniqueId(), mail.id(), attachment.getId());
             assertTrue(enteredSync.await(10, TimeUnit.SECONDS));
 
             // Second concurrent claim arrives while the first is still inside runPlayerSync
-            CompletableFuture<Boolean> second = mailService.claimAttachment(receiverPlayer, mail.id(), attachment.getId());
+            CompletableFuture<Boolean> second = mailService.claimAttachment(receiverPlayer.getUniqueId(), mail.id(), attachment.getId());
 
             // Second must fail immediately with already claimed without waiting for first to finish apply()
             CompletionException secondErr = assertThrows(CompletionException.class,
@@ -234,11 +238,11 @@ class MailServiceAttachmentClaimConcurrencyTest {
 
         try {
             CompletableFuture<Boolean> singleFuture = mailService.claimAttachment(
-                    receiverPlayer, mail.id(), attachment.getId());
+                    receiverPlayer.getUniqueId(), mail.id(), attachment.getId());
             assertTrue(enteredSync.await(10, TimeUnit.SECONDS));
 
             CompletableFuture<BulkClaimResult> bulkFuture = mailService.claimAllAttachments(
-                    receiverPlayer, List.of(mail.id()));
+                    receiverPlayer.getUniqueId(), List.of(mail.id()));
 
             BulkClaimResult bulkResult = bulkFuture.orTimeout(10, TimeUnit.SECONDS).join();
             assertEquals(0, bulkResult.attachmentsClaimed());
@@ -264,13 +268,13 @@ class MailServiceAttachmentClaimConcurrencyTest {
         database.createMail(mapper.toStoredMail(mail));
 
         cancelledAttachmentIds.add(attachment.getId());
-        assertFalse(mailService.claimAttachment(receiverPlayer, mail.id(), attachment.getId()).join());
+        assertFalse(mailService.claimAttachment(receiverPlayer.getUniqueId(), mail.id(), attachment.getId()).join());
         assertEquals(0, applyInvocations.get());
         assertFalse(database.getMailAttachment(attachment.getId()).orElseThrow().received());
 
         // Subsequent claim succeeds once cancellation is lifted
         cancelledAttachmentIds.remove(attachment.getId());
-        assertTrue(mailService.claimAttachment(receiverPlayer, mail.id(), attachment.getId()).join());
+        assertTrue(mailService.claimAttachment(receiverPlayer.getUniqueId(), mail.id(), attachment.getId()).join());
         assertEquals(1, applyInvocations.get());
         assertTrue(database.getMailAttachment(attachment.getId()).orElseThrow().received());
     }
@@ -286,13 +290,13 @@ class MailServiceAttachmentClaimConcurrencyTest {
 
         failOnNextApply.set(new IllegalStateException("inventory boom"));
         CompletionException err = assertThrows(CompletionException.class,
-                () -> mailService.claimAttachment(receiverPlayer, mail.id(), attachment.getId()).join());
+                () -> mailService.claimAttachment(receiverPlayer.getUniqueId(), mail.id(), attachment.getId()).join());
         assertInstanceOf(IllegalStateException.class, err.getCause());
         assertEquals("inventory boom", err.getCause().getMessage());
         assertFalse(database.getMailAttachment(attachment.getId()).orElseThrow().received());
 
         // Subsequent claim succeeds cleanly
-        assertTrue(mailService.claimAttachment(receiverPlayer, mail.id(), attachment.getId()).join());
+        assertTrue(mailService.claimAttachment(receiverPlayer.getUniqueId(), mail.id(), attachment.getId()).join());
         assertTrue(database.getMailAttachment(attachment.getId()).orElseThrow().received());
     }
 
@@ -317,7 +321,7 @@ class MailServiceAttachmentClaimConcurrencyTest {
         failOnApplyIndex.set(2);
 
         CompletionException err = assertThrows(CompletionException.class,
-                () -> mailService.claimAllAttachments(receiverPlayer, List.of(mail.id())).join());
+                () -> mailService.claimAllAttachments(receiverPlayer.getUniqueId(), List.of(mail.id())).join());
         assertInstanceOf(IllegalStateException.class, err.getCause());
 
         // Only appliedAtt stays received = true; cancelled, failing, and unreached are rolled back
@@ -329,7 +333,7 @@ class MailServiceAttachmentClaimConcurrencyTest {
         // Retrying bulk claim after clearing cancellation and failure claims the remaining 3 attachments
         cancelledAttachmentIds.clear();
         failOnApplyIndex.set(-1);
-        BulkClaimResult retryResult = mailService.claimAllAttachments(receiverPlayer, List.of(mail.id())).join();
+        BulkClaimResult retryResult = mailService.claimAllAttachments(receiverPlayer.getUniqueId(), List.of(mail.id())).join();
         assertEquals(3, retryResult.attachmentsClaimed());
         assertEquals(1, retryResult.mailsAffected());
         assertEquals(0, retryResult.attachmentsSkipped());

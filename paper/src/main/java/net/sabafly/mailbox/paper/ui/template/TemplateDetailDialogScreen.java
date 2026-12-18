@@ -9,7 +9,7 @@ import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.sabafly.mailbox.common.configuration.Messages;
 import net.sabafly.mailbox.common.mail.MailTemplateImpl;
 import net.sabafly.mailbox.paper.mail.IAttachment;
-import net.sabafly.mailbox.paper.service.TemplateServiceImpl;
+import net.sabafly.mailbox.common.service.TemplateServiceImpl;
 import net.sabafly.mailbox.paper.ui.compose.AttachmentListDialogScreen;
 import net.sabafly.mailbox.paper.ui.core.DialogClickScope;
 import net.sabafly.mailbox.paper.ui.core.ScreenNavigator;

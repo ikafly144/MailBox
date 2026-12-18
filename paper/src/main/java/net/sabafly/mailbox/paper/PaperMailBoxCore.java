@@ -3,29 +3,32 @@ package net.sabafly.mailbox.paper;
 import com.google.gson.Gson;
 import com.vdurmont.semver4j.Semver;
 import io.papermc.paper.ServerBuildInfo;
-import net.sabafly.mailbox.api.MailBoxAPI;
-import net.sabafly.mailbox.api.storage.DataStore;
-import net.sabafly.mailbox.common.MailBox;
-import net.sabafly.mailbox.common.concurrent.AsyncExecutor;
-import net.sabafly.mailbox.common.configuration.ConfigLoader;
-import net.sabafly.mailbox.common.event.EventBusImpl;
-import net.sabafly.mailbox.common.module.ModuleManagerImpl;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.tag.Tag;
 import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;
-import net.kyori.adventure.util.TriState;
+import net.sabafly.mailbox.api.MailBoxAPI;
+import net.sabafly.mailbox.api.attachment.AttachmentFactory;
+import net.sabafly.mailbox.api.attachment.CurrencyId;
+import net.sabafly.mailbox.api.service.MailBoxUI;
+import net.sabafly.mailbox.common.MailBox;
+import net.sabafly.mailbox.common.configuration.ConfigLoader;
+import net.sabafly.mailbox.common.mail.CommonAttachment;
+import net.sabafly.mailbox.common.module.ModuleManagerImpl;
 import net.sabafly.mailbox.common.module.extension.ModuleExtensions;
 import net.sabafly.mailbox.common.notification.ChatNotificationChannel;
-import net.sabafly.mailbox.common.notification.NotificationService;
-import net.sabafly.mailbox.common.service.PlayerMailStatsCache;
-import net.sabafly.mailbox.common.service.UserLifecycleGuard;
+import net.sabafly.mailbox.common.schedule.PlatformScheduler;
+import net.sabafly.mailbox.common.service.MailServiceImpl;
+import net.sabafly.mailbox.common.service.PlayerRuntime;
+import net.sabafly.mailbox.common.service.TemplateServiceImpl;
 import net.sabafly.mailbox.common.service.UserServiceImpl;
+import net.sabafly.mailbox.common.storage.AttachmentCodec;
 import net.sabafly.mailbox.common.storage.UserCodec;
 import net.sabafly.mailbox.paper.commands.MailCommands;
 import net.sabafly.mailbox.paper.database.ItemCodec;
 import net.sabafly.mailbox.paper.database.UserConverter;
 import net.sabafly.mailbox.paper.listener.PlayerListener;
 import net.sabafly.mailbox.paper.mail.attachments.AttachmentFactoryImpl;
+import net.sabafly.mailbox.paper.mail.attachments.CurrencyAttachment;
 import net.sabafly.mailbox.paper.module.builtin.attachments.BuiltinAttachmentsModule;
 import net.sabafly.mailbox.paper.module.builtin.commands.CommandsModule;
 import net.sabafly.mailbox.paper.module.builtin.packetevents.PacketEventsModule;
@@ -34,15 +37,13 @@ import net.sabafly.mailbox.paper.module.builtin.quickactions.QuickActionsModule;
 import net.sabafly.mailbox.paper.module.builtin.registration.RegistrationWizardModule;
 import net.sabafly.mailbox.paper.module.builtin.vault.VaultModule;
 import net.sabafly.mailbox.paper.module.extension.PaperAttachmentContributors;
+import net.sabafly.mailbox.paper.schedule.PaperPlatformScheduler;
+import net.sabafly.mailbox.paper.service.PaperPlayerRuntime;
+import net.sabafly.mailbox.paper.service.PaperUserFactory;
+import net.sabafly.mailbox.paper.storage.PaperAttachmentCodec;
+import net.sabafly.mailbox.paper.ui.core.UiManager;
 import net.sabafly.mailbox.paper.utils.PlaceholderUtils;
 import net.sabafly.mailbox.paper.utils.ThreadUtils;
-import net.sabafly.mailbox.common.schedule.ScheduleManager;
-import net.sabafly.mailbox.paper.schedule.PaperPlatformScheduler;
-import net.sabafly.mailbox.paper.storage.PaperAttachmentCodec;
-import net.sabafly.mailbox.paper.service.MailServiceImpl;
-import net.sabafly.mailbox.paper.service.PaperUserFactory;
-import net.sabafly.mailbox.paper.service.TemplateServiceImpl;
-import net.sabafly.mailbox.paper.ui.core.UiManager;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.ServicePriority;
@@ -50,6 +51,7 @@ import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 
+import java.math.BigDecimal;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -62,14 +64,17 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
 /**
- * Concrete {@link MailBox} implementation for Paper, owning Paper-specific
- * built-in module definitions, runtime services, UI, and scheduler wiring
- * across Stage 0 ({@link Bootstrapper}) through plugin enable/disable.
+ * Thin Paper platform adapter extending {@link MailBox}.
+ *
+ * <p>Supplies Paper-specific SPI implementations ({@link PaperPlayerRuntime},
+ * {@link PaperAttachmentCodec}, {@link PaperPlatformScheduler},
+ * {@link PaperUserFactory}, {@link AttachmentFactoryImpl}, {@link UiManager}),
+ * chat notification rendering, commands, listeners, and Paper built-in modules,
+ * while {@link MailBox} owns core service wiring and lifecycle orchestration.</p>
  */
 @NullMarked
 final class PaperMailBoxCore extends MailBox {
@@ -89,11 +94,6 @@ final class PaperMailBoxCore extends MailBox {
     private @Nullable MailBoxPaper plugin;
     private @Nullable CommandsModule commandsModule;
     private @Nullable UiManager uiManager;
-    private @Nullable ScheduleManager scheduleManager;
-    private @Nullable NotificationService notificationService;
-    private @Nullable MailServiceImpl mailService;
-    private @Nullable TemplateServiceImpl templateService;
-    private @Nullable UserServiceImpl userService;
 
     PaperMailBoxCore(
             ConfigLoader configLoader,
@@ -116,10 +116,6 @@ final class PaperMailBoxCore extends MailBox {
 
     PaperAttachmentContributors attachmentContributors() {
         return attachmentContributors;
-    }
-
-    NotificationService notificationService() {
-        return Objects.requireNonNull(notificationService, "NotificationService is not initialized");
     }
 
     UiManager uiManager() {
@@ -163,6 +159,48 @@ final class PaperMailBoxCore extends MailBox {
     }
 
     @Override
+    protected UserServiceImpl.UserFactory createUserFactory() {
+        return new PaperUserFactory();
+    }
+
+    @Override
+    protected PlayerRuntime createPlayerRuntime() {
+        return new PaperPlayerRuntime();
+    }
+
+    @Override
+    protected AttachmentCodec createAttachmentCodec() {
+        return PaperAttachmentCodec.DEFAULT;
+    }
+
+    @Override
+    protected AttachmentFactory createAttachmentFactory() {
+        return new AttachmentFactoryImpl();
+    }
+
+    @Override
+    protected MailServiceImpl.PayoutAttachmentFactory createPayoutAttachmentFactory() {
+        return new MailServiceImpl.PayoutAttachmentFactory() {
+            @Override
+            public CommonAttachment<?> create(double amount, @Nullable Duration expireDuration) {
+                return create(amount, null, expireDuration);
+            }
+
+            @Override
+            public CommonAttachment<?> create(double amount, @Nullable CurrencyId currency, @Nullable Duration expireDuration) {
+                CurrencyAttachment attachment = CurrencyAttachment.createNew(BigDecimal.valueOf(amount), currency);
+                attachment.setExpireDuration(expireDuration);
+                return attachment;
+            }
+        };
+    }
+
+    @Override
+    protected PlatformScheduler createPlatformScheduler() {
+        return new PaperPlatformScheduler(requirePlugin());
+    }
+
+    @Override
     protected Supplier<byte[]> fallbackPreviewBytesSupplier() {
         return ItemCodec.BUKKIT::fallbackPreviewBytes;
     }
@@ -184,15 +222,7 @@ final class PaperMailBoxCore extends MailBox {
     }
 
     @Override
-    protected CoreServices createCoreServices(
-            DataStore dataStore,
-            AsyncExecutor asyncExecutor,
-            EventBusImpl eventBus,
-            PlayerMailStatsCache statsCache,
-            UserLifecycleGuard lifecycleGuard,
-            ModuleManagerImpl moduleManager) {
-        MailBoxPaper host = requirePlugin();
-
+    protected void registerPlatformNotificationChannels(ModuleExtensions extensions) {
         extensions.registerNotificationChannel(new ChatNotificationChannel(
                 MailBoxPaper::messages,
                 uuid -> Optional.ofNullable(Bukkit.getPlayer(uuid)),
@@ -222,53 +252,19 @@ final class PaperMailBoxCore extends MailBox {
                                     .asComponent()
                             : Component.empty();
                 }));
-        notificationService = new NotificationService(
-                MailBoxPaper::config,
-                MailBoxPaper::messages,
-                extensions::notificationChannels,
-                NotificationService.PreferenceStore.dataStore(dataStore.notifications()),
-                (uuid, node) -> {
-                    Player p = Bukkit.getPlayer(uuid);
-                    return p != null ? p.permissionValue(node) : TriState.NOT_SET;
-                });
+    }
 
-        MailServiceImpl ms = new MailServiceImpl(
-                dataStore,
-                asyncExecutor,
-                MailBoxPaper::config,
-                extensions::hasAvailableEconomy,
-                eventBus,
-                statsCache::invalidateAndRefresh);
-        ms.setLifecycleGuard(lifecycleGuard);
-        mailService = ms;
-
-        UserServiceImpl us = new UserServiceImpl(
-                dataStore,
-                asyncExecutor,
-                eventBus,
-                statsCache::evict,
-                (mailId, returnToSender) -> ms.adminForceCancelCod("system:unregister", mailId, returnToSender),
-                new PaperUserFactory(),
-                lifecycleGuard);
-        userService = us;
-
-        TemplateServiceImpl ts = new TemplateServiceImpl(
-                dataStore,
-                asyncExecutor,
-                ms,
-                MailBoxPaper::config,
-                extensions::hasAvailableEconomy,
-                statsCache::invalidateAndRefresh);
-        ts.setLifecycleGuard(lifecycleGuard);
-        templateService = ts;
-        us.setPostRegisterHook(ts::deliverActiveAnnouncements);
-
-        UiManager ui = new UiManager(host, us, ms, ts, moduleManager);
+    @Override
+    protected @Nullable MailBoxUI createUi(
+            UserServiceImpl users,
+            MailServiceImpl mails,
+            TemplateServiceImpl templates,
+            ModuleManagerImpl moduleManager) {
+        UiManager ui = new UiManager(requirePlugin(), users, mails, templates, moduleManager);
         ui.register();
-        uiManager = ui;
-        us.setPostDisableHook(ui::closeSelfInbox);
-
-        return new CoreServices(us, ms, ts, new AttachmentFactoryImpl(), ui);
+        this.uiManager = ui;
+        users.setPostDisableHook(ui::closeSelfInbox);
+        return ui;
     }
 
     @Override
@@ -276,33 +272,13 @@ final class PaperMailBoxCore extends MailBox {
         MailBoxPaper host = requirePlugin();
         host.getServer().getServicesManager().register(MailBoxAPI.class, api, host, ServicePriority.Normal);
 
-        DataStore store = Objects.requireNonNull(this.dataStore);
-        PlayerMailStatsCache cache = Objects.requireNonNull(this.statsCache);
-        UserLifecycleGuard guard = Objects.requireNonNull(this.lifecycleGuard);
-        MailServiceImpl ms = Objects.requireNonNull(mailService);
-        TemplateServiceImpl ts = Objects.requireNonNull(templateService);
-        UserServiceImpl us = Objects.requireNonNull(userService);
-        NotificationService ns = Objects.requireNonNull(notificationService);
-
-        scheduleManager = new ScheduleManager(
-                store,
-                PaperAttachmentCodec.DEFAULT_MAPPER,
-                ms::processExpiredCodMails,
-                ns,
-                cache::invalidateAndRefresh,
-                new PaperPlatformScheduler(host),
-                id -> Bukkit.getPlayer(id) != null,
-                () -> Bukkit.getOnlinePlayers().stream().map(Player::getUniqueId).toList(),
-                (id, perm) -> {
-                    Player p = Bukkit.getPlayer(id);
-                    return p == null ? TriState.NOT_SET : p.permissionValue(perm);
-                });
-        scheduleManager.setLifecycleGuard(guard);
-        scheduleManager.start();
-
-        new PlayerListener(scheduleManager, cache, ts, us).register(host);
+        new PlayerListener(
+                scheduleManager(),
+                Objects.requireNonNull(this.statsCache),
+                templateService(),
+                userService()).register(host);
         if (commandsModule != null) {
-            commandsModule.bindCommandsSupplier(() -> new MailCommands(host, ms));
+            commandsModule.bindCommandsSupplier(() -> new MailCommands(host, mailService()));
         }
 
         if (!currentVersion().isStable()) {
@@ -349,31 +325,11 @@ final class PaperMailBoxCore extends MailBox {
     }
 
     @Override
-    protected void onBeforeDisable() {
-        if (scheduleManager != null) {
-            scheduleManager.stop();
-        }
-    }
-
-    @Override
     protected void onUnregisterServices() {
         MailBoxPaper attached = this.plugin;
         if (attached != null && attached.getServer() != null) {
             attached.getServer().getServicesManager().unregisterAll(attached);
         }
-    }
-
-    @Override
-    protected boolean isPlayerOnline(UUID playerId) {
-        return Bukkit.getServer() != null && Bukkit.getPlayer(playerId) != null;
-    }
-
-    @Override
-    protected Collection<UUID> onlinePlayerIds() {
-        if (Bukkit.getServer() == null) {
-            return List.of();
-        }
-        return Bukkit.getOnlinePlayers().stream().map(Player::getUniqueId).toList();
     }
 
     private Semver currentVersion() {

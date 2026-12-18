@@ -165,6 +165,11 @@ public final class UnknownAttachment extends BaseAttachment<UnknownAttachment, N
     }
 
     @Override
+    public boolean isUnknown() {
+        return true;
+    }
+
+    @Override
     public UnknownAttachment createTemplateCopy() {
         return new UnknownAttachment(
                 UUID.randomUUID(),

@@ -1,5 +1,9 @@
 package net.sabafly.mailbox.paper.service;
 
+import net.sabafly.mailbox.common.service.MailServiceImpl;
+import net.sabafly.mailbox.common.service.PlayerRuntime;
+import net.sabafly.mailbox.common.service.TemplateServiceImpl;
+
 import net.sabafly.mailbox.paper.storage.PaperAttachmentCodec;
 import net.sabafly.mailbox.common.concurrent.AsyncExecutor;
 import net.sabafly.mailbox.common.event.EventBusImpl;
@@ -146,10 +150,10 @@ class TemplateAnnouncementTest {
                 () -> config,
                 vaultEnabled::get,
                 new EventBusImpl()::post,
-                (player, task) -> task.run(),
+                PlayerRuntime.headless(),
                 net.sabafly.mailbox.common.configuration.Messages::new,
-                MailServiceImpl.EconomyOperations.vaultDefault(),
-                MailServiceImpl.PayoutAttachmentFactory.vaultDefault(),
+                MailServiceImpl.EconomyOperations.defaultFromExtensions(),
+                (amount, expireDuration) -> { var att = net.sabafly.mailbox.paper.mail.attachments.CurrencyAttachment.createNew(java.math.BigDecimal.valueOf(amount), null); att.setExpireDuration(expireDuration); return att; },
                 invalidatedPlayers::add);
         templateService = new TemplateServiceImpl(
                 database,

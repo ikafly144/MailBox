@@ -2,32 +2,26 @@ package net.sabafly.mailbox.common;
 
 import net.sabafly.mailbox.api.MailBoxAPI;
 import net.sabafly.mailbox.api.MailBoxProvider;
-import net.sabafly.mailbox.api.attachment.AttachmentFactory;
+import net.sabafly.mailbox.api.model.Mail;
+import net.sabafly.mailbox.api.model.MailDraft;
+import net.sabafly.mailbox.api.model.MailTemplate;
 import net.sabafly.mailbox.api.model.PlayerUser;
 import net.sabafly.mailbox.api.module.MailBoxModule;
 import net.sabafly.mailbox.api.module.ModuleContext;
 import net.sabafly.mailbox.api.module.ModuleDescriptor;
 import net.sabafly.mailbox.api.module.ModulePhase;
-import net.sabafly.mailbox.api.service.MailService;
-import net.sabafly.mailbox.api.service.TemplateService;
-import net.sabafly.mailbox.api.storage.DataStore;
-import net.sabafly.mailbox.common.concurrent.AsyncExecutor;
+import net.sabafly.mailbox.api.query.MailQuery;
+import net.sabafly.mailbox.api.query.Page;
 import net.sabafly.mailbox.common.configuration.ConfigLoader;
-import net.sabafly.mailbox.common.event.EventBusImpl;
 import net.sabafly.mailbox.common.module.ModuleManagerImpl;
-import net.sabafly.mailbox.common.service.PlayerMailStatsCache;
-import net.sabafly.mailbox.common.service.UserLifecycleGuard;
-import net.sabafly.mailbox.common.service.UserServiceImpl;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.mockito.Mockito;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -35,9 +29,11 @@ import static org.junit.jupiter.api.Assertions.*;
 /**
  * Verifies that a headless concrete subclass of {@link MailBox} boots,
  * runs Stage 0 platform initialization with built-in ID reservations,
- * initializes the built-in H2 storage module, exposes {@link MailBoxAPI}
- * with {@code ui().isEmpty()}, registers users, reloads, and shuts down
- * cleanly without any Bukkit/Paper runtime.
+ * initializes the built-in H2 storage module, wires real core services
+ * ({@code UserServiceImpl}, {@code MailServiceImpl}, {@code TemplateServiceImpl},
+ * {@code NotificationService}, {@code ScheduleManager}), exposes {@link MailBoxAPI}
+ * with {@code ui().isEmpty()}, sends mail &amp; templates end-to-end, reloads,
+ * and shuts down cleanly without any Bukkit/Paper runtime or service mocks.
  */
 class CommonMailBoxLifecycleTest {
 
@@ -76,33 +72,10 @@ class CommonMailBoxLifecycleTest {
         protected ClassLoader pluginClassLoader() {
             return CommonMailBoxLifecycleTest.class.getClassLoader();
         }
-
-        @Override
-        protected CoreServices createCoreServices(
-                DataStore dataStore,
-                AsyncExecutor asyncExecutor,
-                EventBusImpl eventBus,
-                PlayerMailStatsCache statsCache,
-                UserLifecycleGuard lifecycleGuard,
-                ModuleManagerImpl moduleManager) {
-            UserServiceImpl users = new UserServiceImpl(
-                    dataStore,
-                    asyncExecutor,
-                    eventBus,
-                    statsCache::evict,
-                    (_, _) -> CompletableFuture.completedFuture(null),
-                    lifecycleGuard);
-            return new CoreServices(
-                    users,
-                    Mockito.mock(MailService.class),
-                    Mockito.mock(TemplateService.class),
-                    Mockito.mock(AttachmentFactory.class),
-                    null);
-        }
     }
 
     @Test
-    void headlessCoreSubclassBootsWithH2AndShutsDownCleanly() {
+    void headlessCoreSubclassBootsWithH2AndRunsEndToEndMailAndTemplates() {
         ConfigLoader configLoader = new ConfigLoader(tempDir);
         configLoader.reload();
 
@@ -118,12 +91,45 @@ class CommonMailBoxLifecycleTest {
             assertTrue(api.ui().isEmpty(), "Headless platform should expose empty MailBoxUI");
             assertTrue(api.modules().isEnabled("h2-datastore"));
             assertNotNull(headless.getSystemUser());
+            assertNotNull(headless.notificationService());
+            assertNotNull(headless.mailService());
+            assertNotNull(headless.userService());
+            assertNotNull(headless.templateService());
+            assertNotNull(headless.scheduleManager());
 
+            // 1. Register player
             UUID playerId = UUID.randomUUID();
             PlayerUser registered = api.users().registerPlayer(playerId, "VelocityPlayer").join();
             assertEquals(playerId, registered.id());
             assertTrue(api.users().isPlayerRegistered(playerId).join());
 
+            // 2. Send a mail via real MailServiceImpl
+            Mail sent = api.mails().send(MailDraft.builder()
+                    .sender(headless.getSystemUser())
+                    .receiver(registered)
+                    .subject("Welcome")
+                    .content("Hello from headless common core!")
+                    .build()).join();
+            assertNotNull(sent.id());
+            assertEquals("Welcome", sent.subject());
+
+            Page<Mail> inbox = api.mails().queryInbox(registered, MailQuery.builder().build()).join();
+            assertEquals(1, inbox.items().size());
+            assertEquals(sent.id(), inbox.items().getFirst().id());
+
+            // 3. Create and send a template via real TemplateServiceImpl
+            MailTemplate template = api.templates().create(builder -> builder
+                    .subject("Headless Announcement")
+                    .content("Sent from common template service")).join();
+            assertNotNull(template.id());
+
+            Mail fromTemplate = api.templates().sendTemplate(template.id(), registered).join();
+            assertEquals("Headless Announcement", fromTemplate.subject());
+
+            Page<Mail> afterTemplate = api.mails().queryInbox(registered, MailQuery.builder().build()).join();
+            assertEquals(2, afterTemplate.items().size());
+
+            // 4. Reload cleanly
             MailBox.reload();
         } finally {
             headless.onDisable();

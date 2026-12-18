@@ -4,6 +4,7 @@ import net.kyori.adventure.text.Component;
 import net.sabafly.mailbox.api.attachment.AttachmentContent;
 import net.sabafly.mailbox.api.attachment.AttachmentType;
 import net.sabafly.mailbox.api.attachment.MailAttachment;
+import net.sabafly.mailbox.api.attachment.CurrencyId;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 
@@ -51,6 +52,14 @@ public interface CommonAttachment<C extends AttachmentContent<?>> extends MailAt
     boolean isTemplate();
 
     boolean isExpired();
+
+    default boolean isUnknown() {
+        return false;
+    }
+
+    default CommonAttachment<C> withCurrency(CurrencyId currencyId) {
+        return this;
+    }
 
     @Override
     @Nullable

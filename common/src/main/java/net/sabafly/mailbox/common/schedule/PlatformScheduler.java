@@ -27,4 +27,27 @@ public interface PlatformScheduler {
      * If the player is no longer online, the task may be skipped.
      */
     void runForPlayerSync(UUID playerId, Runnable task);
+
+    /**
+     * Headless no-op scheduler suitable for non-scheduled or test environments.
+     */
+    static PlatformScheduler noOp() {
+        return new PlatformScheduler() {
+            @Override
+            public ScheduledHandle scheduleAtFixedRate(Runnable task, long initialDelay, long period, TimeUnit unit) {
+                return () -> {
+                };
+            }
+
+            @Override
+            public void runAsyncNow(Runnable task) {
+                task.run();
+            }
+
+            @Override
+            public void runForPlayerSync(UUID playerId, Runnable task) {
+                task.run();
+            }
+        };
+    }
 }

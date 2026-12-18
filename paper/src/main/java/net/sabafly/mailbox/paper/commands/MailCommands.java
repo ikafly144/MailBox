@@ -50,7 +50,7 @@ import net.sabafly.mailbox.api.model.PlayerUser;
 import net.sabafly.mailbox.common.model.SystemMailUser;
 import net.sabafly.mailbox.paper.mail.attachments.AttachmentFactoryImpl;
 import net.sabafly.mailbox.paper.mail.attachments.CurrencyAttachment;
-import net.sabafly.mailbox.paper.service.MailServiceImpl;
+import net.sabafly.mailbox.common.service.MailServiceImpl;
 import net.sabafly.mailbox.paper.ui.core.UiComponents;
 import net.sabafly.mailbox.paper.ui.core.UiManager;
 import net.sabafly.mailbox.common.utils.DateUtils;

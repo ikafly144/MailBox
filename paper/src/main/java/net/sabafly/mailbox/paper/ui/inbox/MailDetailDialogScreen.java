@@ -10,7 +10,8 @@ import net.sabafly.mailbox.paper.MailBoxPaper;
 import net.sabafly.mailbox.paper.commands.arguments.MailUserArgumentType;
 import net.sabafly.mailbox.common.configuration.Config;
 import net.sabafly.mailbox.common.configuration.Messages;
-import net.sabafly.mailbox.paper.service.MailServiceImpl;
+import net.sabafly.mailbox.common.service.MailServiceImpl;
+import net.sabafly.mailbox.paper.service.PaperPlayerRuntime;
 import net.sabafly.mailbox.paper.ui.compose.ComposeDialogScreen;
 import net.sabafly.mailbox.paper.ui.core.DialogClickScope;
 import net.sabafly.mailbox.paper.ui.core.ScreenNavigator;
@@ -255,7 +256,7 @@ public class MailDetailDialogScreen extends DialogScreen {
     }
 
     private void claimSingleAttachment(Mail mail, MailAttachment<?> attachment) {
-        mailService.claimAttachment(viewer, mail.id(), attachment.id())
+        mailService.claimAttachment(viewer.getUniqueId(), mail.id(), attachment.id())
                 .whenComplete((_, err) -> ThreadUtils.runSync(viewer, () -> {
                     if (err != null) {
                         this.statusBanner = Component.text(UiManager.describeError(err), NamedTextColor.RED);
@@ -270,7 +271,7 @@ public class MailDetailDialogScreen extends DialogScreen {
 
     private void toggleAdminRead(Mail mail) {
         boolean nextReadState = !mail.read();
-        mailService.adminSetRead(MailServiceImpl.actorLabel(viewer), mail.id(), nextReadState)
+        mailService.adminSetRead(PaperPlayerRuntime.actorLabel(viewer), mail.id(), nextReadState)
                 .whenComplete((_, err) -> ThreadUtils.runSync(viewer, () -> {
                     if (err != null) {
                         this.statusBanner = Component.text(UiManager.describeError(err), NamedTextColor.RED);
@@ -292,7 +293,7 @@ public class MailDetailDialogScreen extends DialogScreen {
                         msg.codPayConfirmContent,
                         Placeholder.unparsed("price", formattedPrice),
                         Placeholder.component("mail_title", mailSubjectComponent(mail, msg))),
-                () -> mailService.payCod(viewer, mail.id())
+                () -> mailService.payCod(viewer.getUniqueId(), mail.id())
                         .whenComplete((_, err) -> ThreadUtils.runSync(viewer, () -> {
                             if (err != null) {
                                 this.statusBanner = Component.text(UiManager.describeError(err), NamedTextColor.RED);
@@ -313,7 +314,7 @@ public class MailDetailDialogScreen extends DialogScreen {
                 miniMessage().deserialize(
                         msg.codRejectConfirmContent,
                         Placeholder.component("mail_title", mailSubjectComponent(mail, msg))),
-                () -> mailService.rejectCod(viewer, mail.id())
+                () -> mailService.rejectCod(viewer.getUniqueId(), mail.id())
                         .whenComplete((_, err) -> ThreadUtils.runSync(viewer, () -> {
                             if (err != null) {
                                 this.statusBanner = Component.text(UiManager.describeError(err), NamedTextColor.RED);
@@ -333,7 +334,7 @@ public class MailDetailDialogScreen extends DialogScreen {
                         if (!clicks.tryConsume()) {
                             return;
                         }
-                        mailService.claimAllAttachments(viewer, List.of(mail.id()))
+                        mailService.claimAllAttachments(viewer.getUniqueId(), List.of(mail.id()))
                                 .whenComplete((result, err) -> ThreadUtils.runSync(viewer, () -> {
                                     if (err != null) {
                                         this.statusBanner = Component.text(UiManager.describeError(err),
@@ -445,7 +446,7 @@ public class MailDetailDialogScreen extends DialogScreen {
                                         ? msg.adminForceDeleteWarningConfirmContent
                                         : msg.adminForceDeleteConfirmContent,
                                 Placeholder.component("mail_title", mailSubjectComponent(mail, msg))),
-                        () -> mailService.adminDelete(MailServiceImpl.actorLabel(viewer), mail.id(), true)
+                        () -> mailService.adminDelete(PaperPlayerRuntime.actorLabel(viewer), mail.id(), true)
                                 .whenComplete((_, err) -> ThreadUtils.runSync(viewer, () -> {
                                     if (err != null) {
                                         this.statusBanner = Component.text(UiManager.describeError(err),
@@ -469,7 +470,7 @@ public class MailDetailDialogScreen extends DialogScreen {
                 navigator,
                 confirmTitle,
                 confirmContent,
-                () -> mailService.adminForceCancelCod(MailServiceImpl.actorLabel(viewer), mail.id(), returnToSender)
+                () -> mailService.adminForceCancelCod(PaperPlayerRuntime.actorLabel(viewer), mail.id(), returnToSender)
                         .whenComplete((_, err) -> {
                             if (err != null) {
                                 this.statusBanner = Component.text(UiManager.describeError(err),

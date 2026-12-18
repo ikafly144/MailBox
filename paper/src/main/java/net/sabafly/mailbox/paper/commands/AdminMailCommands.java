@@ -21,7 +21,8 @@ import net.sabafly.mailbox.paper.commands.arguments.MailUserRef;
 import net.sabafly.mailbox.common.configuration.Messages;
 import net.sabafly.mailbox.common.mail.MailImpl;
 import net.sabafly.mailbox.common.model.SystemMailUser;
-import net.sabafly.mailbox.paper.service.MailServiceImpl;
+import net.sabafly.mailbox.common.service.MailServiceImpl;
+import net.sabafly.mailbox.paper.service.PaperPlayerRuntime;
 import net.sabafly.mailbox.paper.ui.core.UiComponents;
 import net.sabafly.mailbox.paper.ui.core.UiManager;
 import net.sabafly.mailbox.common.utils.DateUtils;
@@ -254,7 +255,7 @@ public final class AdminMailCommands {
                         .executes(ctx -> {
                             CommandSender sender = ctx.getSource().getSender();
                             UUID mailId = ctx.getArgument("mail_id", UUID.class);
-                            mailService.adminDelete(MailServiceImpl.actorLabel(sender), mailId, true)
+                            mailService.adminDelete(PaperPlayerRuntime.actorLabel(sender), mailId, true)
                                     .whenComplete((deleted, err) -> {
                                         if (err != null) {
                                             replyError(sender, err);
@@ -304,7 +305,7 @@ public final class AdminMailCommands {
             DataStore store,
             Messages msg,
             BiConsumer<CommandSender, Runnable> dispatcher) {
-        String actor = MailServiceImpl.actorLabel(sender);
+        String actor = PaperPlayerRuntime.actorLabel(sender);
         record DeleteAllResult(MailUser target, BulkOperationResult result) {
         }
         return targetRef.resolveRequired(store)
@@ -339,7 +340,7 @@ public final class AdminMailCommands {
                                     CommandSender sender = ctx.getSource().getSender();
                                     UUID mailId = ctx.getArgument("mail_id", UUID.class);
                                     boolean read = ctx.getArgument("read", Boolean.class);
-                                    mailService.adminSetRead(MailServiceImpl.actorLabel(sender), mailId, read)
+                                    mailService.adminSetRead(PaperPlayerRuntime.actorLabel(sender), mailId, read)
                                             .whenComplete((_, err) -> {
                                                 if (err != null) {
                                                     replyError(sender, err);
@@ -381,7 +382,7 @@ public final class AdminMailCommands {
             boolean editSubject,
             String value,
             MailServiceImpl mailService) {
-        String actor = MailServiceImpl.actorLabel(sender);
+        String actor = PaperPlayerRuntime.actorLabel(sender);
         mailService.findById(mailId).thenCompose(opt -> {
             if (opt.isEmpty()) {
                 return CompletableFuture.failedFuture(
@@ -431,7 +432,7 @@ public final class AdminMailCommands {
             UUID mailId,
             boolean returnToSender,
             MailServiceImpl mailService) {
-        mailService.adminForceCancelCod(MailServiceImpl.actorLabel(sender), mailId, returnToSender)
+        mailService.adminForceCancelCod(PaperPlayerRuntime.actorLabel(sender), mailId, returnToSender)
                 .whenComplete((_, err) -> {
                     if (err != null) {
                         replyError(sender, err);
@@ -452,7 +453,7 @@ public final class AdminMailCommands {
                                 .executes(ctx -> {
                                     CommandSender sender = ctx.getSource().getSender();
                                     UUID mailId = ctx.getArgument("mail_id", UUID.class);
-                                    mailService.adminResetAllAttachments(MailServiceImpl.actorLabel(sender), mailId)
+                                    mailService.adminResetAllAttachments(PaperPlayerRuntime.actorLabel(sender), mailId)
                                             .whenComplete((_, err) -> {
                                                 if (err != null) {
                                                     replyError(sender, err);
@@ -470,7 +471,7 @@ public final class AdminMailCommands {
                                             UUID mailId = ctx.getArgument("mail_id", UUID.class);
                                             UUID attId = ctx.getArgument("attachment_id", UUID.class);
                                             mailService.adminResetAttachment(
-                                                    MailServiceImpl.actorLabel(sender), mailId, attId, null)
+                                                    PaperPlayerRuntime.actorLabel(sender), mailId, attId, null)
                                                     .whenComplete((_, err) -> {
                                                         if (err != null) {
                                                             replyError(sender, err);
@@ -490,7 +491,7 @@ public final class AdminMailCommands {
                                             UUID mailId = ctx.getArgument("mail_id", UUID.class);
                                             UUID attId = ctx.getArgument("attachment_id", UUID.class);
                                             mailService.adminRemoveAttachment(
-                                                    MailServiceImpl.actorLabel(sender), mailId, attId)
+                                                    PaperPlayerRuntime.actorLabel(sender), mailId, attId)
                                                     .whenComplete((_, err) -> {
                                                         if (err != null) {
                                                             replyError(sender, err);
@@ -519,7 +520,7 @@ public final class AdminMailCommands {
                                                             .mailNotFound(mailId));
                                         }
                                         return mailService.adminClaimAllAttachments(
-                                                player, opt.get().receiver(), List.of(mailId));
+                                                player.getUniqueId(), opt.get().receiver(), List.of(mailId));
                                     }).whenComplete((result, err) -> {
                                         if (err != null) {
                                             replyError(player, err);
@@ -540,7 +541,7 @@ public final class AdminMailCommands {
                                             }
                                             UUID mailId = ctx.getArgument("mail_id", UUID.class);
                                             UUID attId = ctx.getArgument("attachment_id", UUID.class);
-                                            mailService.adminClaimAttachment(player, mailId, attId)
+                                            mailService.adminClaimAttachment(player.getUniqueId(), mailId, attId)
                                                     .whenComplete((claimed, err) -> {
                                                         if (err != null) {
                                                             replyError(player, err);
@@ -636,7 +637,7 @@ public final class AdminMailCommands {
             DataStore store,
             Messages msg,
             BiConsumer<CommandSender, Runnable> dispatcher) {
-        String actor = MailServiceImpl.actorLabel(commandSender);
+        String actor = PaperPlayerRuntime.actorLabel(commandSender);
         return mailSenderFuture
                 .thenCompose(mailSender -> receiverRef.resolveRequired(store)
                         .thenCompose(receiver -> mailService.adminSendMail(
@@ -711,7 +712,7 @@ public final class AdminMailCommands {
                                                         return Command.SINGLE_SUCCESS;
                                                     }
                                                     mailService.adminSetMetadata(
-                                                            MailServiceImpl.actorLabel(sender), mailId, key, value)
+                                                            PaperPlayerRuntime.actorLabel(sender), mailId, key, value)
                                                             .whenComplete((_, err) -> {
                                                                 if (err != null) {
                                                                     replyError(sender, err);
@@ -736,7 +737,7 @@ public final class AdminMailCommands {
                                                 return Command.SINGLE_SUCCESS;
                                             }
                                             mailService.adminRemoveMetadata(
-                                                    MailServiceImpl.actorLabel(sender), mailId, key)
+                                                    PaperPlayerRuntime.actorLabel(sender), mailId, key)
                                                     .whenComplete((_, err) -> {
                                                         if (err != null) {
                                                             replyError(sender, err);

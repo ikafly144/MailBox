@@ -12,7 +12,8 @@ import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.sabafly.mailbox.paper.MailBoxPaper;
 import net.sabafly.mailbox.common.configuration.Messages;
-import net.sabafly.mailbox.paper.service.MailServiceImpl;
+import net.sabafly.mailbox.common.service.MailServiceImpl;
+import net.sabafly.mailbox.paper.service.PaperPlayerRuntime;
 import net.sabafly.mailbox.api.service.UserService;
 import net.sabafly.mailbox.paper.ui.compose.ComposeDialogScreen;
 import net.sabafly.mailbox.paper.ui.core.DialogClickScope;
@@ -346,7 +347,7 @@ public class InboxDialogScreen extends DialogScreen {
     }
 
     private void handleQuickClaim(InboxState currentState, Mail mail, Messages msg) {
-        mailService.claimAllAttachments(viewer, List.of(mail.id()))
+        mailService.claimAllAttachments(viewer.getUniqueId(), List.of(mail.id()))
                 .whenComplete((result, err) -> ThreadUtils.runSync(viewer, () -> {
                     if (err != null) {
                         this.state = currentState
@@ -545,7 +546,7 @@ public class InboxDialogScreen extends DialogScreen {
         }
         CompletableFuture<BulkOperationResult> future = adminMode
                 ? mailService.adminSetReadBulk(
-                        MailServiceImpl.actorLabel(viewer), merged.owner(), merged.selectedIds(), read)
+                        PaperPlayerRuntime.actorLabel(viewer), merged.owner(), merged.selectedIds(), read)
                 : mailService.markReadBulk(merged.selectedIds(), read);
         future.whenComplete((result, err) -> {
             if (err != null) {
@@ -568,7 +569,7 @@ public class InboxDialogScreen extends DialogScreen {
             refresh();
             return;
         }
-        mailService.claimAllAttachments(viewer, merged.selectedIds())
+        mailService.claimAllAttachments(viewer.getUniqueId(), merged.selectedIds())
                 .whenComplete((result, err) -> {
                     if (err != null) {
                         this.state = merged
@@ -601,7 +602,7 @@ public class InboxDialogScreen extends DialogScreen {
                 miniMessage().deserialize(
                         msg.adminBulkClaimConfirmContent,
                         Placeholder.parsed("count", String.valueOf(merged.selectedIds().size()))),
-                () -> mailService.adminClaimAllAttachments(viewer, merged.owner(), merged.selectedIds())
+                () -> mailService.adminClaimAllAttachments(viewer.getUniqueId(), merged.owner(), merged.selectedIds())
                         .whenComplete((result, err) -> {
                             if (err != null) {
                                 this.state = merged
@@ -638,7 +639,7 @@ public class InboxDialogScreen extends DialogScreen {
                 () -> {
                     CompletableFuture<BulkOperationResult> future = force
                             ? mailService.adminDeleteBulk(
-                                    MailServiceImpl.actorLabel(viewer), merged.owner(), merged.selectedIds(), true)
+                                    PaperPlayerRuntime.actorLabel(viewer), merged.owner(), merged.selectedIds(), true)
                             : mailService.deleteBulk(merged.selectedIds(), true);
                     future.whenComplete((result, err) -> {
                         if (err != null) {

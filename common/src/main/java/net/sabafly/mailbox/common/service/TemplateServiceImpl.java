@@ -1,11 +1,9 @@
-package net.sabafly.mailbox.paper.service;
+package net.sabafly.mailbox.common.service;
 
-import net.sabafly.mailbox.paper.storage.PaperAttachmentCodec;
 import net.sabafly.mailbox.common.concurrent.AsyncExecutor;
-import net.sabafly.mailbox.common.service.UserLifecycleGuard;
 
-import net.sabafly.mailbox.paper.MailBoxPaper;
-import net.sabafly.mailbox.paper.utils.EconomyUtils;
+import net.sabafly.mailbox.common.MailBox;
+import net.sabafly.mailbox.common.module.extension.ModuleExtensions;
 import net.sabafly.mailbox.common.configuration.Config;
 import net.sabafly.mailbox.common.storage.StorageMapper;
 import net.sabafly.mailbox.api.storage.AnnouncementStore;
@@ -52,7 +50,7 @@ import java.util.function.Supplier;
 public class TemplateServiceImpl implements TemplateService {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(TemplateServiceImpl.class);
-    static final int BROADCAST_CHUNK_SIZE = 100;
+    public static final int BROADCAST_CHUNK_SIZE = 100;
 
     private final DataStore dataStore;
     private final StorageMapper mapper;
@@ -63,25 +61,16 @@ public class TemplateServiceImpl implements TemplateService {
     private final Consumer<UUID> statsInvalidator;
     private volatile UserLifecycleGuard lifecycleGuard = new UserLifecycleGuard();
 
-    public TemplateServiceImpl(DataStore dataStore, AsyncExecutor executor, MailService mailService) {
+    public TemplateServiceImpl(DataStore dataStore, StorageMapper mapper, AsyncExecutor executor, MailService mailService) {
         this(
                 dataStore,
+                mapper,
                 executor,
                 mailService,
-                () -> MailBoxPaper.tryConfig().orElseGet(Config::new),
-                EconomyUtils::isAvailable,
+                () -> MailBox.tryConfig().orElseGet(Config::new),
+                () -> MailBox.tryExtensions().map(ModuleExtensions::hasAvailableEconomy).orElse(false),
                 _ -> {
                 });
-    }
-
-    public TemplateServiceImpl(
-            DataStore dataStore,
-            AsyncExecutor executor,
-            MailService mailService,
-            Supplier<Config> configSupplier,
-            BooleanSupplier vaultEnabledSupplier,
-            Consumer<UUID> statsInvalidator) {
-        this(dataStore, PaperAttachmentCodec.DEFAULT_MAPPER, executor, mailService, configSupplier, vaultEnabledSupplier, statsInvalidator);
     }
 
     public TemplateServiceImpl(
