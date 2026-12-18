@@ -14,6 +14,8 @@ import net.sabafly.mailbox.api.query.MailQuery;
 import net.sabafly.mailbox.api.query.Page;
 import net.sabafly.mailbox.common.configuration.ConfigLoader;
 import net.sabafly.mailbox.common.module.ModuleManagerImpl;
+import net.sabafly.mailbox.common.notification.ChatNotificationChannel;
+import net.sabafly.mailbox.common.platform.PlatformEvent;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -96,6 +98,10 @@ class CommonMailBoxLifecycleTest {
             assertNotNull(headless.userService());
             assertNotNull(headless.templateService());
             assertNotNull(headless.scheduleManager());
+            assertNotNull(headless.sessionCoordinator());
+            assertTrue(headless.getExtensions().notificationChannels().stream()
+                    .anyMatch(ch -> ChatNotificationChannel.ID.equals(ch.id())),
+                    "ChatNotificationChannel should be registered by default in common MailBox");
 
             // 1. Register player
             UUID playerId = UUID.randomUUID();
@@ -128,6 +134,12 @@ class CommonMailBoxLifecycleTest {
 
             Page<Mail> afterTemplate = api.mails().queryInbox(registered, MailQuery.builder().build()).join();
             assertEquals(2, afterTemplate.items().size());
+
+            // 3b. PlatformEvent join/quit works end-to-end through PlayerSessionCoordinator
+            UUID autoJoinId = UUID.randomUUID();
+            headless.postPlatformEvent(new PlatformEvent.PlayerJoin(autoJoinId, "AutoJoinPlayer"));
+            assertTrue(api.users().isPlayerRegistered(autoJoinId).join());
+            headless.postPlatformEvent(new PlatformEvent.PlayerQuit(autoJoinId));
 
             // 4. Reload cleanly
             MailBox.reload();

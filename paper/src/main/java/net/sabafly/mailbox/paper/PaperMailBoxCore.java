@@ -3,9 +3,6 @@ package net.sabafly.mailbox.paper;
 import com.google.gson.Gson;
 import com.vdurmont.semver4j.Semver;
 import io.papermc.paper.ServerBuildInfo;
-import net.kyori.adventure.text.Component;
-import net.kyori.adventure.text.minimessage.tag.Tag;
-import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;
 import net.sabafly.mailbox.api.MailBoxAPI;
 import net.sabafly.mailbox.api.attachment.AttachmentFactory;
 import net.sabafly.mailbox.api.attachment.CurrencyId;
@@ -14,8 +11,6 @@ import net.sabafly.mailbox.common.MailBox;
 import net.sabafly.mailbox.common.configuration.ConfigLoader;
 import net.sabafly.mailbox.common.mail.CommonAttachment;
 import net.sabafly.mailbox.common.module.ModuleManagerImpl;
-import net.sabafly.mailbox.common.module.extension.ModuleExtensions;
-import net.sabafly.mailbox.common.notification.ChatNotificationChannel;
 import net.sabafly.mailbox.common.schedule.PlatformScheduler;
 import net.sabafly.mailbox.common.service.MailServiceImpl;
 import net.sabafly.mailbox.common.service.PlayerRuntime;
@@ -42,10 +37,7 @@ import net.sabafly.mailbox.paper.service.PaperPlayerRuntime;
 import net.sabafly.mailbox.paper.service.PaperUserFactory;
 import net.sabafly.mailbox.paper.storage.PaperAttachmentCodec;
 import net.sabafly.mailbox.paper.ui.core.UiManager;
-import net.sabafly.mailbox.paper.utils.PlaceholderUtils;
-import net.sabafly.mailbox.paper.utils.ThreadUtils;
 import org.bukkit.Bukkit;
-import org.bukkit.entity.Player;
 import org.bukkit.plugin.ServicePriority;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
@@ -63,7 +55,6 @@ import java.time.Duration;
 import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
@@ -222,39 +213,6 @@ final class PaperMailBoxCore extends MailBox {
     }
 
     @Override
-    protected void registerPlatformNotificationChannels(ModuleExtensions extensions) {
-        extensions.registerNotificationChannel(new ChatNotificationChannel(
-                MailBoxPaper::messages,
-                uuid -> Optional.ofNullable(Bukkit.getPlayer(uuid)),
-                (uuid, task) -> {
-                    Player p = Bukkit.getPlayer(uuid);
-                    if (p != null) {
-                        ThreadUtils.runSync(p, task);
-                    }
-                },
-                (uuid, template, count) -> {
-                    Player p = Bukkit.getPlayer(uuid);
-                    return p != null
-                            ? PlaceholderUtils.deserialize(
-                                    p,
-                                    template,
-                                    TagResolver.builder().tag("count", Tag.inserting(Component.text(count))).build())
-                                    .asComponent()
-                            : Component.empty();
-                },
-                (uuid, template, command) -> {
-                    Player p = Bukkit.getPlayer(uuid);
-                    return p != null
-                            ? PlaceholderUtils.deserialize(
-                                    p,
-                                    template,
-                                    TagResolver.builder().tag("command", Tag.inserting(Component.text(command))).build())
-                                    .asComponent()
-                            : Component.empty();
-                }));
-    }
-
-    @Override
     protected @Nullable MailBoxUI createUi(
             UserServiceImpl users,
             MailServiceImpl mails,
@@ -272,11 +230,7 @@ final class PaperMailBoxCore extends MailBox {
         MailBoxPaper host = requirePlugin();
         host.getServer().getServicesManager().register(MailBoxAPI.class, api, host, ServicePriority.Normal);
 
-        new PlayerListener(
-                scheduleManager(),
-                Objects.requireNonNull(this.statsCache),
-                templateService(),
-                userService()).register(host);
+        new PlayerListener(this::postPlatformEvent).register(host);
         if (commandsModule != null) {
             commandsModule.bindCommandsSupplier(() -> new MailCommands(host, mailService()));
         }
