@@ -36,22 +36,28 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
  * Platform-independent abstract core entry point for MailBox.
  *
- * <p>Owns the shared 3-stage module bootstrap/runtime lifecycle, configuration
- * &amp; locale management, worker/storage executors, active {@link DataStore}
+ * <p>Owns the full 3-stage module lifecycle (Stage 0 {@link #initPlatform},
+ * Stage 1 storage bootstrap, Stage 2 runtime modules), common built-in storage
+ * module registration &amp; ID reservation, configuration &amp; locale
+ * management, worker/storage executors, active {@link DataStore}
  * initialization &amp; shutdown, {@link PlayerMailStatsCache}, and
  * {@link MailBoxAPI} registration. Concrete platform adapters (such as
- * {@code MailBoxPaper}) subclass this class to supply platform-specific
+ * {@code PaperMailBoxCore}) subclass this class to supply platform-specific
  * services, UI, and built-in modules.</p>
  */
 @NullMarked
 public abstract class MailBox {
 
     private static final Logger FALLBACK_LOGGER = LoggerFactory.getLogger(MailBox.class);
+    private static final List<String> COMMON_BUILTIN_IDS = List.of(
+            H2DataStoreModule.MODULE_ID,
+            MySqlDataStoreModule.MODULE_ID);
 
     private static volatile @Nullable MailBox instance;
     private static volatile @Nullable Logger logger;
@@ -83,13 +89,8 @@ public abstract class MailBox {
         }
     }
 
-    protected MailBox(
-            ConfigLoader configLoader,
-            @Nullable EventBusImpl eventBus,
-            @Nullable ModuleManagerImpl moduleManager) {
+    protected MailBox(ConfigLoader configLoader) {
         this.configLoader = Objects.requireNonNull(configLoader, "configLoader");
-        this.eventBus = eventBus;
-        this.moduleManager = moduleManager;
     }
 
     // ---- Static core accessors ----
@@ -143,6 +144,19 @@ public abstract class MailBox {
 
     // ---- Lifecycle orchestration ----
 
+    /**
+     * Stage 0 (host platform pre-initialization): initializes the shared
+     * {@link EventBusImpl} and {@link ModuleManagerImpl}, reserves all common
+     * and platform built-in module IDs, registers platform extensions and
+     * Stage 0 bootstrap modules, and runs {@link ModuleManagerImpl#runPlatformInit()}.
+     */
+    public final void initPlatform(Consumer<ModuleManagerImpl> platformExtensionRegistrar) {
+        Objects.requireNonNull(platformExtensionRegistrar, "platformExtensionRegistrar");
+        ModuleManagerImpl manager = ensureModuleManager();
+        platformExtensionRegistrar.accept(manager);
+        manager.runPlatformInit();
+    }
+
     public final void onLoad() {
         instance = this;
         logger = createLogger();
@@ -156,34 +170,22 @@ public abstract class MailBox {
         this.asyncExecutor = new AsyncExecutor("MailBox-Worker", 4);
         this.storageExecutor = new AsyncExecutor("MailBox-Storage", 4);
 
-        EventBusImpl bus = this.eventBus != null ? this.eventBus : new EventBusImpl();
-        this.eventBus = bus;
-
-        if (this.moduleManager == null) {
-            this.moduleManager = new ModuleManagerImpl(
-                    dataDirectory().resolve("modules"),
-                    dataDirectory().resolve("modules.yml"),
-                    platformId(),
-                    () -> Objects.requireNonNull(this.api, "MailBoxAPI is not initialized"),
-                    bus,
-                    pluginClassLoader());
-            onFallbackModuleManagerCreated(this.moduleManager);
-        } else {
-            this.moduleManager.setApiSupplier(() -> Objects.requireNonNull(this.api, "MailBoxAPI is not initialized"));
-        }
-        this.moduleManager.setRuntimeExtensionRegistrar(createRuntimeExtensionRegistrar());
+        ModuleManagerImpl manager = ensureModuleManager();
+        EventBusImpl bus = Objects.requireNonNull(this.eventBus, "EventBus is not initialized");
+        manager.setApiSupplier(() -> Objects.requireNonNull(this.api, "MailBoxAPI is not initialized"));
+        manager.setRuntimeExtensionRegistrar(createRuntimeExtensionRegistrar());
 
         // Stage 1: register and enable storage-provider modules so DataStoreProviders are available.
-        registerBuiltinStorageModules(this.moduleManager);
-        this.moduleManager.loadAndEnableStorageModules();
+        registerBuiltinStorageModules(manager);
+        manager.loadAndEnableStorageModules();
 
         String providerId = configLoader.config().storage.provider;
-        Optional<DataStoreProvider> providerOpt = this.moduleManager.acquireDataStoreProvider(providerId);
+        Optional<DataStoreProvider> providerOpt = manager.acquireDataStoreProvider(providerId);
         if (providerOpt.isEmpty()) {
             logger().error(
                     "Configured storage.provider '{}' was not found. Available providers: {}. Disabling MailBox.",
                     providerId,
-                    this.moduleManager.dataStoreProviders().stream().map(DataStoreProvider::id).toList());
+                    manager.dataStoreProviders().stream().map(DataStoreProvider::id).toList());
             onStartupFailure();
             return;
         }
@@ -202,7 +204,7 @@ public abstract class MailBox {
                 if (store != null) {
                     closeStoreQuietly(store, providerId);
                 }
-                this.moduleManager.clearActiveDataStoreProvider();
+                manager.clearActiveDataStoreProvider();
             }
         }
         if (!storeInitialized) {
@@ -219,7 +221,7 @@ public abstract class MailBox {
                 bus,
                 this.statsCache,
                 this.lifecycleGuard,
-                this.moduleManager);
+                manager);
 
         this.api = new MailBoxApiImpl(
                 services.users(),
@@ -228,13 +230,13 @@ public abstract class MailBox {
                 services.attachments(),
                 services.ui(),
                 bus,
-                this.moduleManager);
+                manager);
         MailBoxProvider.register(this.api);
         onApiRegistered(this.api);
 
         // Stage 2: register and enable remaining built-in and external modules.
-        registerPlatformModules(this.moduleManager);
-        this.moduleManager.loadAndEnableRemainingModules();
+        registerPlatformModules(manager);
+        manager.loadAndEnableRemainingModules();
 
         onAfterEnable();
     }
@@ -307,6 +309,26 @@ public abstract class MailBox {
         return configLoader;
     }
 
+    private ModuleManagerImpl ensureModuleManager() {
+        if (this.eventBus == null) {
+            this.eventBus = new EventBusImpl();
+        }
+        if (this.moduleManager == null) {
+            ModuleManagerImpl manager = new ModuleManagerImpl(
+                    dataDirectory().resolve("modules"),
+                    dataDirectory().resolve("modules.yml"),
+                    platformId(),
+                    () -> Objects.requireNonNull(this.api, "MailBoxAPI is not initialized"),
+                    this.eventBus,
+                    pluginClassLoader());
+            manager.reserveBuiltinIds(COMMON_BUILTIN_IDS);
+            manager.reserveBuiltinIds(reservedPlatformBuiltinIds());
+            registerPlatformBootstrapModules(manager);
+            this.moduleManager = manager;
+        }
+        return this.moduleManager;
+    }
+
     private void registerBuiltinStorageModules(ModuleManagerImpl manager) {
         String version = pluginVersion();
         List<String> authors = pluginAuthors();
@@ -360,7 +382,19 @@ public abstract class MailBox {
         return RuntimeExtensionRegistrar.UNSUPPORTED;
     }
 
-    protected void onFallbackModuleManagerCreated(ModuleManagerImpl manager) {
+    /**
+     * Built-in module IDs owned by the concrete platform that will be
+     * registered in Stage 2 and must be reserved before Stage 0/1 JAR discovery.
+     */
+    protected Collection<String> reservedPlatformBuiltinIds() {
+        return List.of();
+    }
+
+    /**
+     * Registers platform-specific built-in modules that participate in Stage 0
+     * ({@code onPlatformInit}).
+     */
+    protected void registerPlatformBootstrapModules(ModuleManagerImpl manager) {
     }
 
     protected abstract CoreServices createCoreServices(
