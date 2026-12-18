@@ -17,12 +17,14 @@ import net.sabafly.mailbox.api.attachment.AttachmentType;
 import net.sabafly.mailBox.mail.SystemMailUser;
 import net.sabafly.mailbox.api.model.MailUser;
 import net.sabafly.mailbox.api.model.SystemUser;
+import net.sabafly.mailbox.api.storage.AutoSendTemplateHeader;
 import net.sabafly.mailbox.api.storage.DataStore;
 import net.sabafly.mailbox.api.storage.DataStoreCapabilities;
 import net.sabafly.mailbox.api.storage.LoginNotificationSummary;
 import net.sabafly.mailbox.api.storage.NotificationEvent;
 import net.sabafly.mailbox.api.storage.NotificationEventType;
 import net.sabafly.mailbox.api.storage.NotificationSubscription;
+import net.sabafly.mailbox.api.storage.StoredMailTemplate;
 import net.sabafly.mailbox.api.storage.TemplateStore;
 import net.sabafly.mailbox.api.storage.UserStore;
 import net.sabafly.mailbox.api.storage.UserTemplateKey;
@@ -34,16 +36,22 @@ import org.jspecify.annotations.Nullable;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 @NullMarked
 public class ScheduleManager {
@@ -61,6 +69,10 @@ public class ScheduleManager {
     private final Consumer<UUID> statsInvalidator;
     private final AsyncTaskScheduler asyncTaskScheduler;
     private final Function<UUID, @Nullable Player> onlinePlayerLookup;
+    private final Supplier<Collection<? extends Player>> onlinePlayersSupplier;
+    private final BiConsumer<Player, Runnable> syncPlayerExecutor;
+    private final Consumer<Runnable> asyncNowExecutor;
+    private final Supplier<LocalDateTime> clock;
     private volatile UserLifecycleGuard lifecycleGuard = new UserLifecycleGuard();
     private volatile @Nullable ScheduledTask task;
     private volatile @Nullable ScheduledTask codExpireTask;
@@ -68,6 +80,9 @@ public class ScheduleManager {
     private volatile boolean running;
     private final AtomicBoolean processingSchedule = new AtomicBoolean(false);
     private final AtomicBoolean processingExpiredCod = new AtomicBoolean(false);
+
+    private record DueHeader(AutoSendTemplateHeader header, long intervalCount) {
+    }
 
     private record DueTemplate(MailTemplateImpl template, long intervalCount) {
     }
@@ -109,6 +124,34 @@ public class ScheduleManager {
             Consumer<UUID> statsInvalidator,
             AsyncTaskScheduler asyncTaskScheduler,
             Function<UUID, @Nullable Player> onlinePlayerLookup) {
+        this(
+                plugin,
+                dataStore,
+                mapper,
+                mailService,
+                notificationService,
+                statsInvalidator,
+                asyncTaskScheduler,
+                onlinePlayerLookup,
+                Bukkit::getOnlinePlayers,
+                ThreadUtils::runSync,
+                runnable -> Bukkit.getAsyncScheduler().runNow(plugin, _ -> runnable.run()),
+                LocalDateTime::now);
+    }
+
+    ScheduleManager(
+            MailBox plugin,
+            DataStore dataStore,
+            StorageMapper mapper,
+            MailServiceImpl mailService,
+            NotificationService notificationService,
+            Consumer<UUID> statsInvalidator,
+            AsyncTaskScheduler asyncTaskScheduler,
+            Function<UUID, @Nullable Player> onlinePlayerLookup,
+            Supplier<Collection<? extends Player>> onlinePlayersSupplier,
+            BiConsumer<Player, Runnable> syncPlayerExecutor,
+            Consumer<Runnable> asyncNowExecutor,
+            Supplier<LocalDateTime> clock) {
         this.plugin = Objects.requireNonNull(plugin, "plugin");
         this.dataStore = Objects.requireNonNull(dataStore, "dataStore");
         this.mapper = Objects.requireNonNull(mapper, "mapper");
@@ -117,6 +160,10 @@ public class ScheduleManager {
         this.statsInvalidator = Objects.requireNonNull(statsInvalidator, "statsInvalidator");
         this.asyncTaskScheduler = Objects.requireNonNull(asyncTaskScheduler, "asyncTaskScheduler");
         this.onlinePlayerLookup = Objects.requireNonNull(onlinePlayerLookup, "onlinePlayerLookup");
+        this.onlinePlayersSupplier = Objects.requireNonNull(onlinePlayersSupplier, "onlinePlayersSupplier");
+        this.syncPlayerExecutor = Objects.requireNonNull(syncPlayerExecutor, "syncPlayerExecutor");
+        this.asyncNowExecutor = Objects.requireNonNull(asyncNowExecutor, "asyncNowExecutor");
+        this.clock = Objects.requireNonNull(clock, "clock");
     }
 
     public void setLifecycleGuard(UserLifecycleGuard lifecycleGuard) {
@@ -259,8 +306,8 @@ public class ScheduleManager {
         }
     }
 
-    private void runPeriodicTick(boolean pollNotifications, boolean runAutoSend) {
-        List<Player> onlinePlayers = List.copyOf(Bukkit.getOnlinePlayers());
+    void runPeriodicTick(boolean pollNotifications, boolean runAutoSend) {
+        List<Player> onlinePlayers = List.copyOf(onlinePlayersSupplier.get());
         if (onlinePlayers.isEmpty()) {
             return;
         }
@@ -273,28 +320,32 @@ public class ScheduleManager {
             onlineIds.add(uuid);
         }
 
-        Map<UUID, MailUser> usersById = dataStore.users().getUsersByIds(onlineIds).join();
+        Set<UUID> activeOnlineIdSet = dataStore.users().getActivePlayerUserIds(onlineIds).join();
+        if (activeOnlineIdSet.isEmpty()) {
+            return;
+        }
+        List<UUID> activeOnlineIds = new ArrayList<>(activeOnlineIdSet.size());
+        for (UUID id : onlineIds) {
+            if (activeOnlineIdSet.contains(id)) {
+                activeOnlineIds.add(id);
+            }
+        }
+        if (activeOnlineIds.isEmpty()) {
+            return;
+        }
 
         if (pollNotifications) {
-            List<UUID> activeOnlineIds = new ArrayList<>(onlineIds.size());
-            for (UUID id : onlineIds) {
-                if (usersById.get(id) instanceof PlayerUser playerUser && playerUser.isActive()) {
-                    activeOnlineIds.add(id);
+            Map<UUID, Integer> unreadNotificationCounts = dataStore.notifications()
+                    .consumeUnreadNotificationCounts(activeOnlineIds)
+                    .join();
+            for (Map.Entry<UUID, Integer> entry : unreadNotificationCounts.entrySet()) {
+                int count = entry.getValue();
+                if (count <= 0) {
+                    continue;
                 }
-            }
-            if (!activeOnlineIds.isEmpty()) {
-                Map<UUID, Integer> unreadNotificationCounts = dataStore.notifications()
-                        .consumeUnreadNotificationCounts(activeOnlineIds)
-                        .join();
-                for (Map.Entry<UUID, Integer> entry : unreadNotificationCounts.entrySet()) {
-                    int count = entry.getValue();
-                    if (count <= 0) {
-                        continue;
-                    }
-                    Player player = playersById.get(entry.getKey());
-                    if (player != null) {
-                        notificationService.notifyNewMail(player, count);
-                    }
+                Player player = playersById.get(entry.getKey());
+                if (player != null) {
+                    notificationService.notifyNewMail(player, count);
                 }
             }
         }
@@ -309,45 +360,83 @@ public class ScheduleManager {
         }
         TemplateStore templateStore = templateStoreOpt.get();
 
-        LocalDateTime now = LocalDateTime.now();
-        List<MailTemplateImpl> templates = mapper.fromStoredTemplates(
-                        templateStore.getActiveAutoSendTemplates(now).join())
+        LocalDateTime now = clock.get();
+        List<AutoSendTemplateHeader> headers = templateStore
+                .getActiveAutoSendTemplateHeaders(now)
+                .join()
                 .stream()
-                .filter(ScheduleManager::isValidAutoSendTemplate)
+                .filter(ScheduleManager::isValidAutoSendTemplateHeader)
                 .toList();
-        if (templates.isEmpty()) {
+        if (headers.isEmpty()) {
             return;
         }
 
-        List<UUID> templateIds = templates.stream().map(MailTemplateImpl::id).toList();
+        List<UUID> templateIds = headers.stream().map(AutoSendTemplateHeader::id).toList();
         Map<UserTemplateKey, LocalDateTime> deliveredTimes = templateStore
-                .getUserTemplateTimesBatch(onlineIds, templateIds)
+                .getUserTemplateTimesBatch(activeOnlineIds, templateIds)
                 .join();
 
-        for (Player player : onlinePlayers) {
-            if (!(usersById.get(player.getUniqueId()) instanceof PlayerUser playerMailUser)
-                    || !playerMailUser.isActive()) {
-                continue;
-            }
-            List<DueTemplate> dueTemplates = new ArrayList<>();
-            for (MailTemplateImpl template : templates) {
-                long intervalCount = template.intervalCount();
+        Map<UUID, List<DueHeader>> dueByPlayer = new LinkedHashMap<>();
+        Set<UUID> dueTemplateIds = new LinkedHashSet<>();
+        for (UUID playerId : activeOnlineIds) {
+            List<DueHeader> dueHeaders = new ArrayList<>();
+            for (AutoSendTemplateHeader header : headers) {
+                long intervalCount = header.intervalCount(now);
                 UserTemplateKey key = new UserTemplateKey(
-                        playerMailUser.id(), template.id(), (int) intervalCount);
+                        playerId, header.id(), (int) intervalCount);
                 LocalDateTime deliveredAt = deliveredTimes.get(key);
                 if (deliveredAt != null) {
-                    Duration interval = template.interval();
+                    Duration interval = header.interval();
                     if (interval == null || Duration.between(deliveredAt, now).compareTo(interval) < 0) {
                         continue;
                     }
                 }
-                dueTemplates.add(new DueTemplate(template, intervalCount));
+                dueHeaders.add(new DueHeader(header, intervalCount));
+                dueTemplateIds.add(header.id());
+            }
+            if (!dueHeaders.isEmpty()) {
+                dueByPlayer.put(playerId, dueHeaders);
+            }
+        }
+        if (dueByPlayer.isEmpty()) {
+            return;
+        }
+
+        Map<UUID, MailUser> hydratedUsers = dataStore.users().getUsersByIds(dueByPlayer.keySet()).join();
+        Map<UUID, StoredMailTemplate> hydratedStoredTemplates = templateStore.getTemplatesByIds(dueTemplateIds).join();
+        Map<UUID, MailTemplateImpl> hydratedTemplates = new HashMap<>(hydratedStoredTemplates.size());
+        for (Map.Entry<UUID, StoredMailTemplate> entry : hydratedStoredTemplates.entrySet()) {
+            MailTemplateImpl template = mapper.fromStoredTemplate(entry.getValue());
+            if (template.autoSend() && isValidAutoSendTemplate(template)) {
+                hydratedTemplates.put(entry.getKey(), template);
+            }
+        }
+        if (hydratedTemplates.isEmpty()) {
+            return;
+        }
+
+        for (Map.Entry<UUID, List<DueHeader>> entry : dueByPlayer.entrySet()) {
+            UUID playerId = entry.getKey();
+            Player player = playersById.get(playerId);
+            if (player == null) {
+                continue;
+            }
+            if (!(hydratedUsers.get(playerId) instanceof PlayerUser playerMailUser)
+                    || !playerMailUser.isActive()) {
+                continue;
+            }
+            List<DueTemplate> dueTemplates = new ArrayList<>();
+            for (DueHeader dueHeader : entry.getValue()) {
+                MailTemplateImpl template = hydratedTemplates.get(dueHeader.header().id());
+                if (template != null && Objects.equals(template.interval(), dueHeader.header().interval())) {
+                    dueTemplates.add(new DueTemplate(template, dueHeader.intervalCount()));
+                }
             }
             if (dueTemplates.isEmpty()) {
                 continue;
             }
 
-            ThreadUtils.runSync(player, () -> {
+            syncPlayerExecutor.accept(player, () -> {
                 List<DueTemplate> permitted = new ArrayList<>();
                 for (DueTemplate due : dueTemplates) {
                     String permission = due.template().permission();
@@ -358,7 +447,7 @@ public class ScheduleManager {
                 if (permitted.isEmpty()) {
                     return;
                 }
-                Bukkit.getAsyncScheduler().runNow(plugin, _ -> {
+                asyncNowExecutor.accept(() -> {
                     UserLifecycleGuard guard = this.lifecycleGuard;
                     UUID receiverId = playerMailUser.id();
                     for (DueTemplate due : permitted) {
@@ -385,6 +474,19 @@ public class ScheduleManager {
                 });
             });
         }
+    }
+
+    private static boolean isValidAutoSendTemplateHeader(AutoSendTemplateHeader header) {
+        if (!SystemMailUser.SYSTEM_UUID.equals(header.senderId()) && !header.senderActive()) {
+            return false;
+        }
+        if (header.codPrice() <= 0.0) {
+            return true;
+        }
+        return header.hasAttachments()
+                && !header.hasCurrencyAttachment()
+                && MailBox.config().cod.enabled
+                && EconomyUtils.isAvailable();
     }
 
     private static boolean isValidAutoSendTemplate(MailTemplateImpl template) {

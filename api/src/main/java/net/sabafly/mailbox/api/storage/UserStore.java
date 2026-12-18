@@ -12,11 +12,13 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
@@ -123,6 +125,31 @@ public interface UserStore {
     }
 
     CompletableFuture<Map<UUID, MailUser>> getUsersByIds(Collection<UUID> ids);
+
+    /**
+     * Returns the subset of {@code ids} that correspond to existing, active
+     * {@link PlayerUser} records.
+     *
+     * <p>Implementations should override this method with a lightweight projection
+     * that avoids reading or deserializing full user payloads.
+     *
+     * @param ids candidate user UUIDs
+     * @return set of active {@link PlayerUser} UUIDs
+     */
+    default CompletableFuture<Set<UUID>> getActivePlayerUserIds(Collection<UUID> ids) {
+        if (ids.isEmpty()) {
+            return CompletableFuture.completedFuture(Set.of());
+        }
+        return getUsersByIds(ids).thenApply(users -> {
+            Set<UUID> activeIds = new HashSet<>();
+            for (Map.Entry<UUID, MailUser> entry : users.entrySet()) {
+                if (entry.getValue() instanceof PlayerUser playerUser && playerUser.isActive()) {
+                    activeIds.add(entry.getKey());
+                }
+            }
+            return Set.copyOf(activeIds);
+        });
+    }
 
     CompletableFuture<List<Key>> getAllUserAddresses();
 
