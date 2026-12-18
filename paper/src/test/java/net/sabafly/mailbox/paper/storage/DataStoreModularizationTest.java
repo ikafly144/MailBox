@@ -6,7 +6,7 @@ import net.sabafly.mailbox.paper.configuration.ConfigLoader;
 import net.sabafly.mailbox.common.configuration.LegacyConfigMigrator;
 import net.sabafly.mailbox.paper.mail.PlayerMailUser;
 import org.bukkit.OfflinePlayer;
-import net.sabafly.mailbox.paper.module.ModuleManagerImpl;
+import net.sabafly.mailbox.common.module.ModuleManagerImpl;
 import net.sabafly.mailbox.common.storage.h2.H2DataStoreConfig;
 import net.sabafly.mailbox.common.storage.mysql.MySqlDataStoreConfig;
 import net.sabafly.mailbox.paper.notification.NotificationService;

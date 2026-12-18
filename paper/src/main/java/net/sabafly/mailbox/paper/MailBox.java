@@ -9,13 +9,15 @@ import net.sabafly.mailbox.paper.configuration.ConfigLoader;
 import net.sabafly.mailbox.paper.configuration.Messages;
 import net.sabafly.mailbox.paper.listener.PlayerListener;
 import net.sabafly.mailbox.common.model.SystemMailUser;
-import net.sabafly.mailbox.paper.module.ModuleManagerImpl;
+import net.sabafly.mailbox.common.module.ModuleManagerImpl;
 import net.sabafly.mailbox.paper.module.builtin.attachments.BuiltinAttachmentsModule;
 import net.sabafly.mailbox.paper.module.builtin.packetevents.PacketEventsModule;
 import net.sabafly.mailbox.paper.module.builtin.placeholderapi.PlaceholderApiModule;
 import net.sabafly.mailbox.paper.module.builtin.registration.RegistrationWizardModule;
-import net.sabafly.mailbox.paper.module.builtin.storage.h2.H2DataStoreModule;
-import net.sabafly.mailbox.paper.module.builtin.storage.mysql.MySqlDataStoreModule;
+import net.sabafly.mailbox.common.module.builtin.storage.h2.H2DataStoreModule;
+import net.sabafly.mailbox.paper.database.ItemCodec;
+import net.sabafly.mailbox.paper.database.UserConverter;
+import net.sabafly.mailbox.common.module.builtin.storage.mysql.MySqlDataStoreModule;
 import net.sabafly.mailbox.paper.module.builtin.vault.VaultModule;
 import net.sabafly.mailbox.paper.module.extension.ModuleExtensions;
 import net.sabafly.mailbox.paper.notification.ChatNotificationChannel;
@@ -225,10 +227,10 @@ public final class MailBox extends JavaPlugin {
         AsyncExecutor io = Objects.requireNonNull(this.storageExecutor, "storageExecutor is not initialized");
         manager.registerBuiltin(
                 H2DataStoreModule.descriptor(pluginVersion, pluginAuthors),
-                new H2DataStoreModule(this.config, io));
+                new H2DataStoreModule(this.config, io, UserConverter.codec(), ItemCodec.BUKKIT::fallbackPreviewBytes));
         manager.registerBuiltin(
                 MySqlDataStoreModule.descriptor(pluginVersion, pluginAuthors),
-                new MySqlDataStoreModule(this.config, io));
+                new MySqlDataStoreModule(this.config, io, UserConverter.codec(), ItemCodec.BUKKIT::fallbackPreviewBytes));
     }
 
     private void registerBuiltinModules(ModuleManagerImpl manager) {

@@ -2,7 +2,7 @@ package net.sabafly.mailbox.paper.ui.core;
 
 import net.kyori.adventure.text.Component;
 import net.sabafly.mailbox.paper.MailBox;
-import net.sabafly.mailbox.paper.module.ModuleManagerImpl;
+import net.sabafly.mailbox.common.module.ModuleManagerImpl;
 import net.sabafly.mailbox.paper.service.MailServiceImpl;
 import net.sabafly.mailbox.paper.service.TemplateServiceImpl;
 import net.sabafly.mailbox.paper.service.UserServiceImpl;

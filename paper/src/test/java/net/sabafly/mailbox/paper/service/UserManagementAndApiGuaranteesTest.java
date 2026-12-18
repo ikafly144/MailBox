@@ -12,7 +12,7 @@ import net.sabafly.mailbox.paper.database.ItemCodec;
 import net.sabafly.mailbox.paper.mail.PlayerMailUser;
 import net.sabafly.mailbox.common.model.SystemMailUser;
 import net.sabafly.mailbox.paper.mail.attachments.ItemAttachment;
-import net.sabafly.mailbox.paper.module.ModuleManagerImpl;
+import net.sabafly.mailbox.common.module.ModuleManagerImpl;
 import net.sabafly.mailbox.common.storage.h2.H2DataStore;
 import net.sabafly.mailbox.paper.storage.StorageMapper;
 import net.sabafly.mailbox.api.MailBoxAPI;

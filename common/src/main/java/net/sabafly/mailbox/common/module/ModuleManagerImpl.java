@@ -1,4 +1,4 @@
-package net.sabafly.mailbox.paper.module;
+package net.sabafly.mailbox.common.module;
 
 import net.sabafly.mailbox.api.MailBoxAPI;
 import net.sabafly.mailbox.api.event.EventBus;

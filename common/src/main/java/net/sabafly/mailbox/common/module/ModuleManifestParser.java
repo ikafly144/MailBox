@@ -1,4 +1,4 @@
-package net.sabafly.mailbox.paper.module;
+package net.sabafly.mailbox.common.module;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
