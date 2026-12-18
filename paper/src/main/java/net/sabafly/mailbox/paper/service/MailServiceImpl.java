@@ -45,8 +45,8 @@ import net.sabafly.mailbox.common.model.SystemMailUser;
 import net.sabafly.mailbox.paper.mail.attachments.ItemAttachment;
 import net.sabafly.mailbox.paper.mail.attachments.CurrencyAttachment;
 import net.sabafly.mailbox.paper.mail.attachments.UnknownAttachment;
-import net.sabafly.mailbox.paper.module.extension.CurrencyPermissions;
-import net.sabafly.mailbox.paper.module.extension.ResolvedCurrency;
+import net.sabafly.mailbox.api.extension.ResolvedCurrency;
+import net.sabafly.mailbox.common.module.extension.CurrencyPermissions;
 import net.sabafly.mailbox.paper.utils.EconomyUtils;
 import net.sabafly.mailbox.paper.utils.PlaceholderUtils;
 import net.sabafly.mailbox.paper.utils.ThreadUtils;
@@ -117,17 +117,17 @@ public class MailServiceImpl implements MailService {
 
         @Override
         public boolean has(Player player, double amount) {
-          return EconomyUtils.primary().has(player, BigDecimal.valueOf(amount));
+          return EconomyUtils.primary().has(player.getUniqueId(), BigDecimal.valueOf(amount));
         }
 
         @Override
         public boolean withdraw(Player player, double amount) {
-          return EconomyUtils.primary().withdraw(player, BigDecimal.valueOf(amount));
+          return EconomyUtils.primary().withdraw(player.getUniqueId(), BigDecimal.valueOf(amount));
         }
 
         @Override
         public boolean deposit(Player player, double amount) {
-          return EconomyUtils.primary().deposit(player, BigDecimal.valueOf(amount));
+          return EconomyUtils.primary().deposit(player.getUniqueId(), BigDecimal.valueOf(amount));
         }
 
         @Override
@@ -439,7 +439,7 @@ public class MailServiceImpl implements MailService {
         @Nullable CurrencyId targetId = requestedId != null
             ? requestedId
             : EconomyUtils.resolve(null).map(ResolvedCurrency::id).orElse(null);
-        if (targetId != null && !CurrencyPermissions.hasPermission(sender, targetId)) {
+        if (targetId != null && !CurrencyPermissions.hasPermission(sender::permissionValue, targetId)) {
           return CompletableFuture.failedFuture(MailException.permissionDenied(
               "Missing " + CurrencyPermissions.permissionNode(targetId) + " permission"));
         }
@@ -511,7 +511,7 @@ public class MailServiceImpl implements MailService {
               if (totalPrice > 0.0 && vaultEnabledSupplier.getAsBoolean()) {
                 feeCurrency = economyOperations.capturePrimaryCurrency();
                 boolean withdrewFee = feeCurrency != null
-                    ? feeCurrency.withdraw(sender, senderWorld, totalPrice)
+                    ? feeCurrency.withdraw(sender.getUniqueId(), senderWorld, totalPrice)
                     : economyOperations.withdraw(sender, totalPrice);
                 if (!withdrewFee) {
                   consumeFuture.completeExceptionally(
@@ -532,7 +532,7 @@ public class MailServiceImpl implements MailService {
                 @Nullable ResolvedCurrency attCurrency = null;
                 if (attachment instanceof CurrencyAttachment va) {
                   attCurrency = EconomyUtils.resolve(va.content().currency()).orElse(null);
-                  if (attCurrency != null && !CurrencyPermissions.hasPermission(sender, attCurrency.id())) {
+                  if (attCurrency != null && !CurrencyPermissions.hasPermission(sender::permissionValue, attCurrency.id())) {
                     rollbackSendResources(sender, charged ? totalPrice : 0.0, feeCurrency,
                         consumed, attachmentCurrencies, senderWorld);
                     consumeFuture.completeExceptionally(
@@ -541,7 +541,7 @@ public class MailServiceImpl implements MailService {
                     return;
                   }
                   ok = attCurrency != null
-                      && attCurrency.withdraw(sender, senderWorld, va.content().amount());
+                      && attCurrency.withdraw(sender.getUniqueId(), senderWorld, va.content().amount());
                 } else {
                   ok = attachment.consumeRequirement(sender);
                 }
@@ -631,7 +631,7 @@ public class MailServiceImpl implements MailService {
     if (chargedAmount > 0.0) {
       try {
         if (feeCurrency != null) {
-          feeCurrency.deposit(sender, withdrawalWorld, chargedAmount);
+          feeCurrency.deposit(sender.getUniqueId(), withdrawalWorld, chargedAmount);
         } else {
           economyOperations.deposit(sender, chargedAmount);
         }
@@ -646,7 +646,7 @@ public class MailServiceImpl implements MailService {
         try {
           ResolvedCurrency captured = attachmentCurrencies.get(vaultAttachment);
           if (captured != null) {
-            captured.deposit(sender, withdrawalWorld, vaultAttachment.content().amount());
+            captured.deposit(sender.getUniqueId(), withdrawalWorld, vaultAttachment.content().amount());
           } else {
             economyOperations.deposit(sender, vaultAttachment.content().amount().doubleValue());
           }
@@ -1156,8 +1156,8 @@ public class MailServiceImpl implements MailService {
               @Nullable String payerWorld = world != null ? world.getName() : null;
               @Nullable ResolvedCurrency paidCurrency = economyOperations.capturePrimaryCurrency();
               boolean paid = paidCurrency != null
-                  ? (paidCurrency.has(payer, payerWorld, BigDecimal.valueOf(prepared.price()))
-                      && paidCurrency.withdraw(payer, payerWorld, prepared.price()))
+                  ? (paidCurrency.has(payer.getUniqueId(), payerWorld, BigDecimal.valueOf(prepared.price()))
+                      && paidCurrency.withdraw(payer.getUniqueId(), payerWorld, prepared.price()))
                   : (economyOperations.has(payer, prepared.price())
                       && economyOperations.withdraw(payer, prepared.price()));
               if (!paid) {
@@ -1207,7 +1207,7 @@ public class MailServiceImpl implements MailService {
                   }
                   try {
                     if (paidCtx.currency() != null) {
-                      paidCtx.currency().deposit(payer, paidCtx.worldName(), prepared.price());
+                      paidCtx.currency().deposit(payer.getUniqueId(), paidCtx.worldName(), prepared.price());
                     } else {
                       economyOperations.deposit(payer, prepared.price());
                     }

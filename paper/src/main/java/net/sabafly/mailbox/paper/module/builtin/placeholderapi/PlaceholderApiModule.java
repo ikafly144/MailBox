@@ -1,8 +1,8 @@
 package net.sabafly.mailbox.paper.module.builtin.placeholderapi;
 
 import net.sabafly.mailbox.paper.MailBoxPaper;
-import net.sabafly.mailbox.paper.module.extension.ExtensionRegistration;
-import net.sabafly.mailbox.paper.module.extension.ModuleExtensions;
+import net.sabafly.mailbox.common.module.extension.ExtensionRegistration;
+import net.sabafly.mailbox.common.module.extension.ModuleExtensions;
 import net.sabafly.mailbox.common.service.PlayerMailStatsCache;
 import net.sabafly.mailbox.paper.utils.ThreadUtils;
 import net.sabafly.mailbox.api.module.MailBoxModule;

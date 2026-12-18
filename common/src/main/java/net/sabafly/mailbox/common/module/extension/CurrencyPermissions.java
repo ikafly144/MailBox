@@ -1,15 +1,16 @@
-package net.sabafly.mailbox.paper.module.extension;
+package net.sabafly.mailbox.common.module.extension;
 
 import net.kyori.adventure.util.TriState;
 import net.sabafly.mailbox.api.attachment.CurrencyId;
-import org.bukkit.permissions.Permissible;
+import net.sabafly.mailbox.api.extension.ResolvedCurrency;
 import org.jspecify.annotations.NullMarked;
 
 import java.util.Collection;
 import java.util.Objects;
+import java.util.function.Function;
 
 /**
- * Evaluates per-currency attachment permissions using Paper's {@link TriState}
+ * Evaluates per-currency attachment permissions using Adventure's {@link TriState}
  * precedence:
  * <ol>
  *   <li>{@code mailbox.attachment.currency.<namespace>.<currency>}</li>
@@ -48,36 +49,39 @@ public final class CurrencyPermissions {
     }
 
     /**
-     * Checks whether {@code subject} is permitted to attach {@code currencyId}.
+     * Checks whether the subject represented by {@code permissionLookup} is
+     * permitted to attach {@code currencyId}.
      */
-    public static boolean hasPermission(Permissible subject, CurrencyId currencyId) {
-        Objects.requireNonNull(subject, "subject");
+    public static boolean hasPermission(
+            Function<String, TriState> permissionLookup,
+            CurrencyId currencyId) {
+        Objects.requireNonNull(permissionLookup, "permissionLookup");
         Objects.requireNonNull(currencyId, "currencyId");
 
-        TriState specific = subject.permissionValue(permissionNode(currencyId));
+        TriState specific = permissionLookup.apply(permissionNode(currencyId));
         if (specific != null && specific != TriState.NOT_SET) {
             return specific == TriState.TRUE;
         }
 
-        TriState namespace = subject.permissionValue(namespaceWildcard(currencyId.namespace()));
+        TriState namespace = permissionLookup.apply(namespaceWildcard(currencyId.namespace()));
         if (namespace != null && namespace != TriState.NOT_SET) {
             return namespace == TriState.TRUE;
         }
 
-        return subject.permissionValue(WILDCARD) == TriState.TRUE;
+        return permissionLookup.apply(WILDCARD) == TriState.TRUE;
     }
 
     /**
-     * Returns {@code true} if {@code subject} has permission to attach at least
+     * Returns {@code true} if the subject has permission to attach at least
      * one currency in {@code currencies}.
      */
     public static boolean hasAnyCurrencyPermission(
-            Permissible subject,
+            Function<String, TriState> permissionLookup,
             Collection<ResolvedCurrency> currencies) {
-        Objects.requireNonNull(subject, "subject");
+        Objects.requireNonNull(permissionLookup, "permissionLookup");
         Objects.requireNonNull(currencies, "currencies");
         for (ResolvedCurrency resolved : currencies) {
-            if (hasPermission(subject, resolved.id())) {
+            if (hasPermission(permissionLookup, resolved.id())) {
                 return true;
             }
         }

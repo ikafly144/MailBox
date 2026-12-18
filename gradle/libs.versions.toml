@@ -29,6 +29,7 @@ hangar = "0.+"
 paper-api = { module = "io.papermc.paper:paper-api", version.ref = "paper-api" }
 adventure-api = { module = "net.kyori:adventure-api", version.ref = "adventure" }
 adventure-nbt = { module = "net.kyori:adventure-nbt", version.ref = "adventure" }
+adventure-text-minimessage = { module = "net.kyori:adventure-text-minimessage", version.ref = "adventure" }
 slf4j-api = { module = "org.slf4j:slf4j-api", version.ref = "slf4j" }
 gson = { module = "com.google.code.gson:gson", version.ref = "gson" }
 jspecify = { module = "org.jspecify:jspecify", version.ref = "jspecify" }

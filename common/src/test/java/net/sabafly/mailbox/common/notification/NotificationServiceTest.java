@@ -1,4 +1,4 @@
-package net.sabafly.mailbox.paper.notification;
+package net.sabafly.mailbox.common.notification;
 
 import net.sabafly.mailbox.api.extension.NotificationKind;
 
@@ -10,9 +10,11 @@ import net.kyori.adventure.util.TriState;
 import net.sabafly.mailbox.common.configuration.Config;
 import net.sabafly.mailbox.common.configuration.Messages;
 import net.sabafly.mailbox.api.storage.LoginNotificationSummary;
-import org.bukkit.entity.Player;
+import net.kyori.adventure.audience.Audience;
+import net.sabafly.mailbox.api.extension.NotificationChannel;
+import java.util.Optional;
+import java.util.function.BiFunction;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
 
 import java.util.ArrayList;
@@ -54,21 +56,48 @@ class NotificationServiceTest {
         }
     }
 
-    private static Player mockOnlinePlayer() {
-        Player player = Mockito.mock(Player.class);
-        when(player.getUniqueId()).thenReturn(UUID.randomUUID());
-        when(player.isOnline()).thenReturn(true);
-        when(player.permissionValue(ArgumentMatchers.startsWith("mailbox.notification.channel.")))
-                .thenReturn(TriState.NOT_SET);
-        when(player.permissionValue("mailbox.notification.channel.*")).thenReturn(TriState.TRUE);
-        return player;
+    private static final class TestPermissions implements BiFunction<UUID, String, TriState> {
+        private final Map<UUID, Map<String, TriState>> overrides = new ConcurrentHashMap<>();
+
+        void set(UUID playerId, String node, TriState value) {
+            overrides.computeIfAbsent(playerId, _ -> new ConcurrentHashMap<>()).put(node, value);
+        }
+
+        @Override
+        public TriState apply(UUID playerId, String node) {
+            Map<String, TriState> map = overrides.get(playerId);
+            if (map != null && map.containsKey(node)) {
+                return map.get(node);
+            }
+            if ("mailbox.notification.channel.*".equals(node)) {
+                return TriState.TRUE;
+            }
+            return TriState.NOT_SET;
+        }
+    }
+
+    private static NotificationService newService(
+            java.util.function.Supplier<Config> cfg,
+            java.util.function.Supplier<Messages> msg,
+            java.util.function.Supplier<List<NotificationChannel>> channels,
+            NotificationService.PreferenceStore store,
+            TestPermissions perms) {
+        return new NotificationService(cfg, msg, channels, store, perms);
+    }
+
+    private static NotificationService newService(
+            java.util.function.Supplier<Config> cfg,
+            java.util.function.Supplier<Messages> msg,
+            java.util.function.Supplier<List<NotificationChannel>> channels,
+            NotificationService.PreferenceStore store) {
+        return newService(cfg, msg, channels, store, new TestPermissions());
     }
 
     @Test
     void dispatchesIndependentlyAcrossEnabledChannelsWithoutFallbackOnFailure() {
         Config cfg = new Config();
         Messages msg = new Messages();
-        Player player = mockOnlinePlayer();
+        UUID player = UUID.randomUUID();
         var store = new InMemoryPreferenceStore();
 
         List<MailNotification> receivedByChat = new ArrayList<>();
@@ -82,7 +111,7 @@ class NotificationServiceTest {
             @Override
             public boolean defaultEnabled() { return false; } // off by default
             @Override
-            public void send(Player p, MailNotification n) { receivedByChat.add(n); }
+            public void send(UUID p, MailNotification n) { receivedByChat.add(n); }
         };
 
         NotificationChannel failingToast = new NotificationChannel() {
@@ -95,10 +124,10 @@ class NotificationServiceTest {
             @Override
             public boolean defaultEnabled() { return true; }
             @Override
-            public void send(Player p, MailNotification n) { throw new RuntimeException("boom"); }
+            public void send(UUID p, MailNotification n) { throw new RuntimeException("boom"); }
         };
 
-        var service = new NotificationService(() -> cfg, () -> msg, () -> List.of(chat, failingToast), store);
+        var service = newService(() -> cfg, () -> msg, () -> List.of(chat, failingToast), store);
         service.notifyNewMail(player, 2);
 
         // Failing toast must NOT fall back to disabled chat channel
@@ -111,7 +140,7 @@ class NotificationServiceTest {
         cfg.notification.channels.put("discord", new Config.ChannelConfig(true));
         cfg.notification.channels.put("blocked", new Config.ChannelConfig(false));
         Messages msg = new Messages();
-        Player player = mockOnlinePlayer();
+        UUID player = UUID.randomUUID();
         var store = new InMemoryPreferenceStore();
 
         List<String> deliveries = new ArrayList<>();
@@ -119,7 +148,7 @@ class NotificationServiceTest {
         NotificationChannel blocked = stubChannel("blocked", true, true, deliveries);
         NotificationChannel chat = stubChannel("chat", true, true, deliveries);
 
-        var service = new NotificationService(() -> cfg, () -> msg, () -> List.of(chat, optInDiscord, blocked), store);
+        var service = newService(() -> cfg, () -> msg, () -> List.of(chat, optInDiscord, blocked), store);
 
         // Initially: chat (default true) sends; discord (default false) and blocked (server false) do not
         service.notifyNewMail(player, 1);
@@ -127,9 +156,9 @@ class NotificationServiceTest {
 
         // Player disables chat and enables discord
         deliveries.clear();
-        store.setPreference(player.getUniqueId(), "chat", false).join();
-        store.setPreference(player.getUniqueId(), "discord", true).join();
-        store.setPreference(player.getUniqueId(), "blocked", true).join();
+        store.setPreference(player, "chat", false).join();
+        store.setPreference(player, "discord", true).join();
+        store.setPreference(player, "blocked", true).join();
 
         service.notifyNewMail(player, 1);
         // Server-disabled channel remains blocked even with player preference = true
@@ -144,7 +173,7 @@ class NotificationServiceTest {
         cfg.notification.channels.put("chat", chatCfg);
 
         Messages msg = new Messages();
-        Player player = mockOnlinePlayer();
+        UUID player = UUID.randomUUID();
         var store = new InMemoryPreferenceStore();
 
         List<NotificationKind> receivedKinds = new ArrayList<>();
@@ -156,14 +185,14 @@ class NotificationServiceTest {
             @Override
             public boolean isAvailable() { return true; }
             @Override
-            public void send(Player p, MailNotification n) { receivedKinds.add(n.kind()); }
+            public void send(UUID p, MailNotification n) { receivedKinds.add(n.kind()); }
             @Override
-            public void sendBatch(Player p, List<MailNotification> ns) {
+            public void sendBatch(UUID p, List<MailNotification> ns) {
                 ns.forEach(n -> receivedKinds.add(n.kind()));
             }
         };
 
-        var service = new NotificationService(() -> cfg, () -> msg, () -> List.of(chat), store);
+        var service = newService(() -> cfg, () -> msg, () -> List.of(chat), store);
         service.notifyLogin(player, new LoginNotificationSummary(3, 2, 1), 0);
 
         assertEquals(List.of(NotificationKind.UNRECEIVED_ATTACHMENT, NotificationKind.PENDING_COD_MAIL), receivedKinds);
@@ -178,7 +207,7 @@ class NotificationServiceTest {
         cfg.notification.channels.put("server_off", new Config.ChannelConfig(false));
 
         Messages msg = new Messages();
-        Player player = mockOnlinePlayer();
+        UUID player = UUID.randomUUID();
         var store = new InMemoryPreferenceStore();
 
         AtomicBoolean disabledHookCalled = new AtomicBoolean(false);
@@ -192,9 +221,9 @@ class NotificationServiceTest {
             @Override
             public boolean defaultEnabled() { return false; }
             @Override
-            public void send(Player p, MailNotification n) {}
+            public void send(UUID p, MailNotification n) {}
             @Override
-            public void onDisableForPlayer(Player p) { disabledHookCalled.set(true); }
+            public void onDisableForPlayer(UUID p) { disabledHookCalled.set(true); }
         };
 
         AtomicReference<NotificationChannel.ActivationContext> pendingContext = new AtomicReference<>();
@@ -208,7 +237,7 @@ class NotificationServiceTest {
             @Override
             public boolean defaultEnabled() { return false; }
             @Override
-            public void send(Player p, MailNotification n) {}
+            public void send(UUID p, MailNotification n) {}
             @Override
             public CompletableFuture<ActivationResult> requestEnable(ActivationContext context) {
                 pendingContext.set(context);
@@ -227,7 +256,7 @@ class NotificationServiceTest {
             @Override
             public boolean defaultEnabled() { return false; }
             @Override
-            public void send(Player p, MailNotification n) {}
+            public void send(UUID p, MailNotification n) {}
             @Override
             public CompletableFuture<ActivationResult> requestEnable(ActivationContext context) {
                 return CompletableFuture.completedFuture(
@@ -237,7 +266,7 @@ class NotificationServiceTest {
 
         NotificationChannel serverOff = stubChannel("server_off", false, true, new ArrayList<>());
 
-        var service = new NotificationService(
+        var service = newService(
                 () -> cfg,
                 () -> msg,
                 () -> List.of(instant, discord, denied, serverOff),
@@ -246,20 +275,20 @@ class NotificationServiceTest {
         // 1. Instant activation persists immediately
         var r1 = service.requestEnableChannel(player, "instant", null).join();
         assertEquals(NotificationChannel.ActivationResult.Status.ACTIVATED, r1.status());
-        assertEquals(Boolean.TRUE, store.get(player.getUniqueId(), "instant"));
+        assertEquals(Boolean.TRUE, store.get(player, "instant"));
 
         // 2. Pending registration flow does NOT enable until completeActivation() is called
         var r2 = service.requestEnableChannel(player, "discord", null).join();
         assertEquals(NotificationChannel.ActivationResult.Status.PENDING, r2.status());
-        assertNull(store.get(player.getUniqueId(), "discord"));
+        assertNull(store.get(player, "discord"));
         assertNotNull(pendingContext.get());
         pendingContext.get().completeActivation().join();
-        assertEquals(Boolean.TRUE, store.get(player.getUniqueId(), "discord"));
+        assertEquals(Boolean.TRUE, store.get(player, "discord"));
 
         // 3. Denied channel stays unset
         var r3 = service.requestEnableChannel(player, "denied", null).join();
         assertEquals(NotificationChannel.ActivationResult.Status.DENIED, r3.status());
-        assertNull(store.get(player.getUniqueId(), "denied"));
+        assertNull(store.get(player, "denied"));
 
         // 4. Server-disabled channel is denied
         var r4 = service.requestEnableChannel(player, "server_off", null).join();
@@ -267,7 +296,7 @@ class NotificationServiceTest {
 
         // 5. Disable invokes hook and persists false
         assertTrue(service.disableChannel(player, "instant").join());
-        assertEquals(Boolean.FALSE, store.get(player.getUniqueId(), "instant"));
+        assertEquals(Boolean.FALSE, store.get(player, "instant"));
         assertTrue(disabledHookCalled.get());
     }
 
@@ -276,7 +305,7 @@ class NotificationServiceTest {
         Config cfg = new Config();
         Messages msg = new Messages();
         InMemoryPreferenceStore store = new InMemoryPreferenceStore();
-        Player player = mockOnlinePlayer();
+        UUID player = UUID.randomUUID();
 
         AtomicReference<NotificationChannel.ActivationContext> pendingCtx = new AtomicReference<>();
         CompletableFuture<NotificationChannel.ActivationResult> delayedFlow = new CompletableFuture<>();
@@ -285,7 +314,7 @@ class NotificationServiceTest {
             @Override public Component displayName() { return Component.text("Discord"); }
             @Override public boolean isAvailable() { return true; }
             @Override public boolean defaultEnabled() { return false; }
-            @Override public void send(Player p, MailNotification n) {}
+            @Override public void send(UUID p, MailNotification n) {}
             @Override public CompletableFuture<ActivationResult> requestEnable(ActivationContext context) {
                 pendingCtx.set(context);
                 return CompletableFuture.completedFuture(ActivationResult.pending(null));
@@ -296,29 +325,29 @@ class NotificationServiceTest {
             @Override public Component displayName() { return Component.text("Delayed"); }
             @Override public boolean isAvailable() { return true; }
             @Override public boolean defaultEnabled() { return false; }
-            @Override public void send(Player p, MailNotification n) {}
+            @Override public void send(UUID p, MailNotification n) {}
             @Override public CompletableFuture<ActivationResult> requestEnable(ActivationContext context) {
                 return delayedFlow;
             }
         };
 
-        var service = new NotificationService(() -> cfg, () -> msg, () -> List.of(pendingChannel, delayedChannel), store);
+        var service = newService(() -> cfg, () -> msg, () -> List.of(pendingChannel, delayedChannel), store);
 
         // Pending request followed by disable -> stale completeActivation() must NOT re-enable
         assertEquals(NotificationChannel.ActivationResult.Status.PENDING,
                 service.requestEnableChannel(player, "discord", null).join().status());
         assertTrue(service.disableChannel(player, "discord").join());
-        assertEquals(Boolean.FALSE, store.get(player.getUniqueId(), "discord"));
+        assertEquals(Boolean.FALSE, store.get(player, "discord"));
         assertFalse(pendingCtx.get().completeActivation().join(),
                 "Stale completeActivation() must return false to caller");
-        assertEquals(Boolean.FALSE, store.get(player.getUniqueId(), "discord"));
+        assertEquals(Boolean.FALSE, store.get(player, "discord"));
 
         // A fresh request started AFTER disable can enable normally
         assertEquals(NotificationChannel.ActivationResult.Status.PENDING,
                 service.requestEnableChannel(player, "discord", null).join().status());
         assertTrue(pendingCtx.get().completeActivation().join(),
                 "Valid completeActivation() must return true to caller");
-        assertEquals(Boolean.TRUE, store.get(player.getUniqueId(), "discord"));
+        assertEquals(Boolean.TRUE, store.get(player, "discord"));
 
         // Delayed ACTIVATED flow invalidated by disable must NOT re-enable
         CompletableFuture<NotificationChannel.ActivationResult> enableFuture =
@@ -326,7 +355,7 @@ class NotificationServiceTest {
         assertTrue(service.disableChannel(player, "delayed").join());
         delayedFlow.complete(NotificationChannel.ActivationResult.activated());
         assertEquals(NotificationChannel.ActivationResult.Status.DENIED, enableFuture.join().status());
-        assertEquals(Boolean.FALSE, store.get(player.getUniqueId(), "delayed"));
+        assertEquals(Boolean.FALSE, store.get(player, "delayed"));
 
         // Delayed PENDING flow invalidated by disable must also be rejected as DENIED
         CompletableFuture<NotificationChannel.ActivationResult> delayedPendingFlow = new CompletableFuture<>();
@@ -335,12 +364,12 @@ class NotificationServiceTest {
             @Override public Component displayName() { return Component.text("DelayedPending"); }
             @Override public boolean isAvailable() { return true; }
             @Override public boolean defaultEnabled() { return false; }
-            @Override public void send(Player p, MailNotification n) {}
+            @Override public void send(UUID p, MailNotification n) {}
             @Override public CompletableFuture<ActivationResult> requestEnable(ActivationContext context) {
                 return delayedPendingFlow;
             }
         };
-        var pendingService = new NotificationService(() -> cfg, () -> msg, () -> List.of(delayedPendingChannel), store);
+        var pendingService = newService(() -> cfg, () -> msg, () -> List.of(delayedPendingChannel), store);
         CompletableFuture<NotificationChannel.ActivationResult> pendingFuture =
                 pendingService.requestEnableChannel(player, "delayed_pending", null);
         assertTrue(pendingService.disableChannel(player, "delayed_pending").join());
@@ -353,24 +382,24 @@ class NotificationServiceTest {
         Config cfg = new Config();
         Messages msg = new Messages();
         InMemoryPreferenceStore store = new InMemoryPreferenceStore();
-        Player player = mockOnlinePlayer();
+        UUID player = UUID.randomUUID();
 
         NotificationChannel unavailable = stubChannel("offline_ch", true, false, new ArrayList<>());
         NotificationChannel throwingAvail = new NotificationChannel() {
             @Override public String id() { return "broken_avail"; }
             @Override public Component displayName() { return Component.text("Broken"); }
             @Override public boolean isAvailable() { throw new RuntimeException("boom"); }
-            @Override public void send(Player p, MailNotification n) {}
+            @Override public void send(UUID p, MailNotification n) {}
         };
         List<String> goodReceived = new ArrayList<>();
         NotificationChannel good = stubChannel("good", true, true, goodReceived);
 
-        var service = new NotificationService(
+        var service = newService(
                 () -> cfg, () -> msg, () -> List.of(unavailable, throwingAvail, good), store);
 
         // Temporarily unavailable registered channel can still be disabled
         assertTrue(service.disableChannel(player, "offline_ch").join());
-        assertEquals(Boolean.FALSE, store.get(player.getUniqueId(), "offline_ch"));
+        assertEquals(Boolean.FALSE, store.get(player, "offline_ch"));
 
         // Throwing isAvailable() on one channel does not block delivery to subsequent channels
         service.notifyNewMail(player, 2);
@@ -386,7 +415,7 @@ class NotificationServiceTest {
             }
         };
         goodReceived.clear();
-        var failingService = new NotificationService(() -> cfg, () -> msg, () -> List.of(good), failingStore);
+        var failingService = newService(() -> cfg, () -> msg, () -> List.of(good), failingStore);
         failingService.notifyNewMail(player, 1);
         assertTrue(goodReceived.isEmpty());
     }
@@ -394,18 +423,20 @@ class NotificationServiceTest {
     @Test
     void chatNotificationChannelSendsMessageSoundAndHelp() {
         Messages msg = new Messages();
-        Player player = mockOnlinePlayer();
+        UUID player = UUID.randomUUID();
+        Audience audience = Mockito.mock(Audience.class);
 
         var chat = new ChatNotificationChannel(
                 () -> msg,
+                id -> id.equals(player) ? Optional.of(audience) : Optional.empty(),
                 (_, r) -> r.run(),
                 (_, tpl, count) -> Component.text(tpl + ":" + count),
                 (_, tpl, cmd) -> Component.text(tpl + ":" + cmd));
 
         chat.send(player, new MailNotification(NotificationKind.NEW_MAIL, 3, false));
 
-        verify(player, times(2)).sendMessage(any(Component.class));
-        verify(player, times(1)).playSound(any(Sound.class));
+        verify(audience, times(2)).sendMessage(any(Component.class));
+        verify(audience, times(1)).playSound(any(Sound.class));
     }
 
 
@@ -413,7 +444,7 @@ class NotificationServiceTest {
     void dispatchSkipsChannelDisabledWhilePreferencesWereLoading() {
         Config cfg = new Config();
         Messages msg = new Messages();
-        Player player = mockOnlinePlayer();
+        UUID player = UUID.randomUUID();
 
         CompletableFuture<Map<String, Boolean>> prefFuture = new CompletableFuture<>();
         NotificationService.PreferenceStore delayedReadStore = new NotificationService.PreferenceStore() {
@@ -433,7 +464,7 @@ class NotificationServiceTest {
         NotificationChannel chat = stubChannel("chat", true, true, chatSent);
         NotificationChannel toast = stubChannel("toast", true, true, toastSent);
 
-        var service = new NotificationService(() -> cfg, () -> msg, () -> List.of(chat, toast), delayedReadStore);
+        var service = newService(() -> cfg, () -> msg, () -> List.of(chat, toast), delayedReadStore);
 
         // Start dispatch while preference load is still in flight
         service.notifyNewMail(player, 1);
@@ -452,7 +483,7 @@ class NotificationServiceTest {
     void disableHookCompletesBeforeSubsequentActivationRuns() {
         Config cfg = new Config();
         Messages msg = new Messages();
-        Player player = mockOnlinePlayer();
+        UUID player = UUID.randomUUID();
 
         CompletableFuture<Void> disableWriteGate = new CompletableFuture<>();
         List<String> events = Collections.synchronizedList(new ArrayList<>());
@@ -477,15 +508,15 @@ class NotificationServiceTest {
             @Override public String id() { return "toast"; }
             @Override public Component displayName() { return Component.text("Toast"); }
             @Override public boolean isAvailable() { return true; }
-            @Override public void send(Player p, MailNotification n) {}
+            @Override public void send(UUID p, MailNotification n) {}
             @Override public CompletableFuture<ActivationResult> requestEnable(ActivationContext context) {
                 events.add("request_enable");
                 return CompletableFuture.completedFuture(ActivationResult.activated());
             }
-            @Override public void onDisableForPlayer(Player p) { events.add("disable_hook"); }
+            @Override public void onDisableForPlayer(UUID p) { events.add("disable_hook"); }
         };
 
-        var service = new NotificationService(() -> cfg, () -> msg, () -> List.of(toast), gatedStore);
+        var service = newService(() -> cfg, () -> msg, () -> List.of(toast), gatedStore);
 
         CompletableFuture<Boolean> disableFuture = service.disableChannel(player, "toast");
         CompletableFuture<NotificationChannel.ActivationResult> enableFuture =
@@ -505,14 +536,14 @@ class NotificationServiceTest {
         cfg.notification.channels.put("chat", new Config.ChannelConfig(true));
         Messages msg = new Messages();
         InMemoryPreferenceStore store = new InMemoryPreferenceStore();
-        Player player = mockOnlinePlayer();
+        UUID player = UUID.randomUUID();
 
         List<String> toastSent = new ArrayList<>();
         List<String> chatSent = new ArrayList<>();
         NotificationChannel paddedToast = stubChannel("  Toast  ", true, true, toastSent);
         NotificationChannel paddedChat = stubChannel("  Chat  ", true, true, chatSent);
 
-        var service = new NotificationService(() -> cfg, () -> msg, () -> List.of(paddedToast, paddedChat), store);
+        var service = newService(() -> cfg, () -> msg, () -> List.of(paddedToast, paddedChat), store);
 
         // Server-disabled toast must be blocked even when channel.id() has surrounding whitespace/casing
         assertFalse(service.isEffectivelyEnabled(paddedToast, cfg, Map.of()));
@@ -521,8 +552,8 @@ class NotificationServiceTest {
         assertEquals(1, service.listChannelStatuses(player).join().size());
 
         // Stored lowercase preference matches padded channel.id()
-        store.setPreference(player.getUniqueId(), "chat", false).join();
-        assertFalse(service.isEffectivelyEnabled(paddedChat, cfg, store.getPreferences(player.getUniqueId()).join()));
+        store.setPreference(player, "chat", false).join();
+        assertFalse(service.isEffectivelyEnabled(paddedChat, cfg, store.getPreferences(player).join()));
 
         service.notifyNewMail(player, 1);
         assertTrue(toastSent.isEmpty());
@@ -533,7 +564,7 @@ class NotificationServiceTest {
     void toggleChannelSerializesConcurrentToggles() {
         Config cfg = new Config();
         Messages msg = new Messages();
-        Player player = mockOnlinePlayer();
+        UUID player = UUID.randomUUID();
 
         CompletableFuture<Void> firstWriteGate = new CompletableFuture<>();
         Map<String, Boolean> persisted = new ConcurrentHashMap<>();
@@ -556,7 +587,7 @@ class NotificationServiceTest {
         };
 
         NotificationChannel chat = stubChannel("chat", false, true, new ArrayList<>());
-        var service = new NotificationService(() -> cfg, () -> msg, () -> List.of(chat), gatedStore);
+        var service = newService(() -> cfg, () -> msg, () -> List.of(chat), gatedStore);
 
         // Two rapid toggles while initial state is false: first enables, second must see true and disable
         CompletableFuture<NotificationService.ToggleResult> t1 = service.toggleChannel(player, "chat", null);
@@ -581,16 +612,16 @@ class NotificationServiceTest {
     void dispatchDoesNotAllocateMutationStatesAndRejectsStaleReadStartedDuringInFlightDisable() {
         Config cfg = new Config();
         Messages msg = new Messages();
-        Player player = mockOnlinePlayer();
+        UUID player = UUID.randomUUID();
 
         CompletableFuture<Void> disableWriteGate = new CompletableFuture<>();
         CompletableFuture<Map<String, Boolean>> dispatchReadGate = new CompletableFuture<>();
 
-        Player passivePlayer = mockOnlinePlayer();
+        UUID passivePlayer = UUID.randomUUID();
         NotificationService.PreferenceStore gatedStore = new NotificationService.PreferenceStore() {
             @Override
             public CompletableFuture<Map<String, Boolean>> getPreferences(UUID playerId) {
-                if (playerId.equals(passivePlayer.getUniqueId())) {
+                if (playerId.equals(passivePlayer)) {
                     return CompletableFuture.completedFuture(Map.of());
                 }
                 return dispatchReadGate;
@@ -604,7 +635,7 @@ class NotificationServiceTest {
 
         List<String> sent = new ArrayList<>();
         NotificationChannel chat = stubChannel("chat", true, true, sent);
-        var service = new NotificationService(() -> cfg, () -> msg, () -> List.of(chat), gatedStore);
+        var service = newService(() -> cfg, () -> msg, () -> List.of(chat), gatedStore);
 
         // Plain dispatch must not allocate ChannelMutationState entries
         service.notifyNewMail(passivePlayer, 1);
@@ -630,7 +661,7 @@ class NotificationServiceTest {
         Config cfg = new Config();
         Messages msg = new Messages();
         InMemoryPreferenceStore store = new InMemoryPreferenceStore();
-        Player player = mockOnlinePlayer();
+        UUID player = UUID.randomUUID();
 
         CompletableFuture<NotificationChannel.ActivationResult> externalFlow = new CompletableFuture<>();
         NotificationChannel discord = new NotificationChannel() {
@@ -638,7 +669,7 @@ class NotificationServiceTest {
             @Override public Component displayName() { return Component.text("Discord"); }
             @Override public boolean isAvailable() { return true; }
             @Override public boolean defaultEnabled() { return false; }
-            @Override public void send(Player p, MailNotification n) {}
+            @Override public void send(UUID p, MailNotification n) {}
             @Override public CompletableFuture<ActivationResult> requestEnable(ActivationContext context) {
                 // External flow waits on completeActivation() — would deadlock if queue were held open
                 return externalFlow.thenCompose(_ -> context.completeActivation()
@@ -646,28 +677,28 @@ class NotificationServiceTest {
             }
         };
 
-        var service = new NotificationService(() -> cfg, () -> msg, () -> List.of(discord), store);
+        var service = newService(() -> cfg, () -> msg, () -> List.of(discord), store);
 
         CompletableFuture<NotificationService.ToggleResult> toggleFuture =
                 service.toggleChannel(player, "discord", null);
 
         // Subsequent disable while external flow is pending must complete immediately without blocking
         assertTrue(service.disableChannel(player, "discord").join());
-        assertEquals(Boolean.FALSE, store.get(player.getUniqueId(), "discord"));
+        assertEquals(Boolean.FALSE, store.get(player, "discord"));
 
         // Completing the external flow must see invalidated generation and not overwrite false
         externalFlow.complete(NotificationChannel.ActivationResult.activated());
         NotificationService.ToggleResult toggleResult = toggleFuture.join();
         assertNotNull(toggleResult.activationResult());
         assertEquals(NotificationChannel.ActivationResult.Status.DENIED, toggleResult.activationResult().status());
-        assertEquals(Boolean.FALSE, store.get(player.getUniqueId(), "discord"));
+        assertEquals(Boolean.FALSE, store.get(player, "discord"));
     }
 
     @Test
     void disableAcceptedDuringTogglePreferenceReadInvalidatesPendingToggleActivation() {
         Config cfg = new Config();
         Messages msg = new Messages();
-        Player player = mockOnlinePlayer();
+        UUID player = UUID.randomUUID();
 
         CompletableFuture<Map<String, Boolean>> readGate = new CompletableFuture<>();
         Map<String, Boolean> persisted = new ConcurrentHashMap<>();
@@ -691,14 +722,14 @@ class NotificationServiceTest {
             @Override public Component displayName() { return Component.text("Discord"); }
             @Override public boolean isAvailable() { return true; }
             @Override public boolean defaultEnabled() { return false; }
-            @Override public void send(Player p, MailNotification n) {}
+            @Override public void send(UUID p, MailNotification n) {}
             @Override public CompletableFuture<ActivationResult> requestEnable(ActivationContext context) {
                 capturedCtx.set(context);
                 return CompletableFuture.completedFuture(ActivationResult.pending(null));
             }
         };
 
-        var service = new NotificationService(() -> cfg, () -> msg, () -> List.of(discord), gatedStore);
+        var service = newService(() -> cfg, () -> msg, () -> List.of(discord), gatedStore);
 
         // Start toggle while preference read is gated
         CompletableFuture<NotificationService.ToggleResult> toggleFuture =
@@ -723,7 +754,7 @@ class NotificationServiceTest {
     void completeActivationFollowedByActivatedStatusPersistsPreferenceOnlyOnce() {
         Config cfg = new Config();
         Messages msg = new Messages();
-        Player player = mockOnlinePlayer();
+        UUID player = UUID.randomUUID();
 
         AtomicInteger saveTrueCount = new AtomicInteger();
         NotificationService.PreferenceStore countingStore = new NotificationService.PreferenceStore() {
@@ -746,14 +777,14 @@ class NotificationServiceTest {
             @Override public Component displayName() { return Component.text("Discord"); }
             @Override public boolean isAvailable() { return true; }
             @Override public boolean defaultEnabled() { return false; }
-            @Override public void send(Player p, MailNotification n) {}
+            @Override public void send(UUID p, MailNotification n) {}
             @Override public CompletableFuture<ActivationResult> requestEnable(ActivationContext context) {
                 return context.completeActivation()
                         .thenApply(applied -> applied ? ActivationResult.activated() : ActivationResult.denied(null));
             }
         };
 
-        var service = new NotificationService(() -> cfg, () -> msg, () -> List.of(discord), countingStore);
+        var service = newService(() -> cfg, () -> msg, () -> List.of(discord), countingStore);
 
         assertEquals(NotificationChannel.ActivationResult.Status.ACTIVATED,
                 service.requestEnableChannel(player, "discord", null).join().status());
@@ -771,7 +802,7 @@ class NotificationServiceTest {
         Config initialCfg = new Config();
         AtomicReference<Config> currentCfg = new AtomicReference<>(initialCfg);
         Messages msg = new Messages();
-        Player player = mockOnlinePlayer();
+        UUID player = UUID.randomUUID();
 
         CompletableFuture<Map<String, Boolean>> readGate = new CompletableFuture<>();
         NotificationService.PreferenceStore gatedStore = new NotificationService.PreferenceStore() {
@@ -788,7 +819,7 @@ class NotificationServiceTest {
 
         List<String> sent = new ArrayList<>();
         NotificationChannel chat = stubChannel("chat", true, true, sent);
-        var service = new NotificationService(currentCfg::get, () -> msg, () -> List.of(chat), gatedStore);
+        var service = newService(currentCfg::get, () -> msg, () -> List.of(chat), gatedStore);
 
         // Start dispatch while chat is enabled in server config
         service.notifyNewMail(player, 1);
@@ -806,7 +837,7 @@ class NotificationServiceTest {
     void toggleDisableBlocksStaleDispatchReadStartedWhileDisableIsInFlight() {
         Config cfg = new Config();
         Messages msg = new Messages();
-        Player player = mockOnlinePlayer();
+        UUID player = UUID.randomUUID();
 
         CompletableFuture<Void> disableWriteGate = new CompletableFuture<>();
         CompletableFuture<Map<String, Boolean>> dispatchReadGate = new CompletableFuture<>();
@@ -831,7 +862,7 @@ class NotificationServiceTest {
 
         List<String> sent = new ArrayList<>();
         NotificationChannel chat = stubChannel("chat", true, true, sent);
-        var service = new NotificationService(() -> cfg, () -> msg, () -> List.of(chat), gatedStore);
+        var service = newService(() -> cfg, () -> msg, () -> List.of(chat), gatedStore);
 
         // Toggle triggers disable (write is gated in-flight)
         CompletableFuture<NotificationService.ToggleResult> toggleFuture =
@@ -853,7 +884,7 @@ class NotificationServiceTest {
         Config initialCfg = new Config();
         AtomicReference<Config> currentCfg = new AtomicReference<>(initialCfg);
         Messages msg = new Messages();
-        Player player = mockOnlinePlayer();
+        UUID player = UUID.randomUUID();
 
         CompletableFuture<Void> disableWriteGate = new CompletableFuture<>();
         NotificationService.PreferenceStore gatedStore = new NotificationService.PreferenceStore() {
@@ -874,14 +905,14 @@ class NotificationServiceTest {
             @Override public Component displayName() { return Component.text("Discord"); }
             @Override public boolean isAvailable() { return true; }
             @Override public boolean defaultEnabled() { return false; }
-            @Override public void send(Player p, MailNotification n) {}
+            @Override public void send(UUID p, MailNotification n) {}
             @Override public CompletableFuture<ActivationResult> requestEnable(ActivationContext context) {
                 requestEnableCalls.incrementAndGet();
                 return CompletableFuture.completedFuture(ActivationResult.activated());
             }
         };
 
-        var service = new NotificationService(currentCfg::get, () -> msg, () -> List.of(discord), gatedStore);
+        var service = newService(currentCfg::get, () -> msg, () -> List.of(discord), gatedStore);
 
         // Start in-flight disable so requestEnableChannel waits on barrier
         CompletableFuture<Boolean> disableFuture = service.disableChannel(player, "discord");
@@ -904,7 +935,7 @@ class NotificationServiceTest {
     void synchronousCompleteActivationInsideToggleIsNotOvertakenBySubsequentDisable() {
         Config cfg = new Config();
         Messages msg = new Messages();
-        Player player = mockOnlinePlayer();
+        UUID player = UUID.randomUUID();
 
         CompletableFuture<Void> enableWriteGate = new CompletableFuture<>();
         List<String> writeOrder = Collections.synchronizedList(new ArrayList<>());
@@ -936,7 +967,7 @@ class NotificationServiceTest {
             @Override public Component displayName() { return Component.text("Discord"); }
             @Override public boolean isAvailable() { return true; }
             @Override public boolean defaultEnabled() { return false; }
-            @Override public void send(Player p, MailNotification n) {}
+            @Override public void send(UUID p, MailNotification n) {}
             @Override public CompletableFuture<ActivationResult> requestEnable(ActivationContext context) {
                 // Synchronously invoke completeActivation() while still inside enqueueSerialized's task
                 context.completeActivation();
@@ -944,7 +975,7 @@ class NotificationServiceTest {
             }
         };
 
-        var service = new NotificationService(() -> cfg, () -> msg, () -> List.of(discord), gatedStore);
+        var service = newService(() -> cfg, () -> msg, () -> List.of(discord), gatedStore);
 
         CompletableFuture<NotificationService.ToggleResult> toggleFuture =
                 service.toggleChannel(player, "discord", null);
@@ -967,10 +998,11 @@ class NotificationServiceTest {
         Config cfg = new Config();
         Messages msg = new Messages();
         InMemoryPreferenceStore store = new InMemoryPreferenceStore();
-        Player player = mockOnlinePlayer();
+        UUID player = UUID.randomUUID();
+        TestPermissions perms = new TestPermissions();
 
         // Revoke only toast permission while keeping mailbox.notification.channel.* = TRUE
-        when(player.permissionValue("mailbox.notification.channel.toast")).thenReturn(TriState.FALSE);
+        perms.set(player, "mailbox.notification.channel.toast", TriState.FALSE);
 
         List<String> toastSent = new ArrayList<>();
         List<String> chatSent = new ArrayList<>();
@@ -980,12 +1012,12 @@ class NotificationServiceTest {
             @Override public Component displayName() { return Component.text("Toast"); }
             @Override public boolean isAvailable() { return true; }
             @Override public boolean defaultEnabled() { return true; }
-            @Override public void send(Player p, MailNotification n) { toastSent.add("toast"); }
-            @Override public void onDisableForPlayer(Player p) { toastDisabledHookCalled.set(true); }
+            @Override public void send(UUID p, MailNotification n) { toastSent.add("toast"); }
+            @Override public void onDisableForPlayer(UUID p) { toastDisabledHookCalled.set(true); }
         };
         NotificationChannel chat = stubChannel("chat", true, true, chatSent);
 
-        var service = new NotificationService(() -> cfg, () -> msg, () -> List.of(toast, chat), store);
+        var service = newService(() -> cfg, () -> msg, () -> List.of(toast, chat), store, perms);
 
         // Listing excludes toast
         List<NotificationService.ChannelStatus> statuses = service.listChannelStatuses(player).join();
@@ -1002,8 +1034,8 @@ class NotificationServiceTest {
 
         // Toggling a channel whose effective state is false (defaultEnabled=false) when denied returns DENIED
         NotificationChannel optInDenied = stubChannel("discord", false, true, new ArrayList<>());
-        when(player.permissionValue("mailbox.notification.channel.discord")).thenReturn(TriState.FALSE);
-        var optInService = new NotificationService(() -> cfg, () -> msg, () -> List.of(optInDenied), store);
+        perms.set(player, "mailbox.notification.channel.discord", TriState.FALSE);
+        var optInService = newService(() -> cfg, () -> msg, () -> List.of(optInDenied), store, perms);
         NotificationService.ToggleResult toggleDenied = optInService.toggleChannel(player, "discord", null).join();
         assertNotNull(toggleDenied.activationResult());
         assertEquals(NotificationChannel.ActivationResult.Status.DENIED, toggleDenied.activationResult().status());
@@ -1011,14 +1043,14 @@ class NotificationServiceTest {
         // Disabling a permission-revoked channel still succeeds so opt-outs/cleanup work
         assertTrue(service.disableChannel(player, "toast").join());
         assertTrue(toastDisabledHookCalled.get());
-        assertEquals(Boolean.FALSE, store.get(player.getUniqueId(), "toast"));
+        assertEquals(Boolean.FALSE, store.get(player, "toast"));
     }
 
     @Test
     void requestEnableChannelReChecksPermissionAfterWaitingOnBarrier() {
         Config cfg = new Config();
         Messages msg = new Messages();
-        Player player = mockOnlinePlayer();
+        UUID player = UUID.randomUUID();
 
         CompletableFuture<Void> disableWriteGate = new CompletableFuture<>();
         NotificationService.PreferenceStore gatedStore = new NotificationService.PreferenceStore() {
@@ -1039,21 +1071,22 @@ class NotificationServiceTest {
             @Override public Component displayName() { return Component.text("Discord"); }
             @Override public boolean isAvailable() { return true; }
             @Override public boolean defaultEnabled() { return false; }
-            @Override public void send(Player p, MailNotification n) {}
+            @Override public void send(UUID p, MailNotification n) {}
             @Override public CompletableFuture<ActivationResult> requestEnable(ActivationContext context) {
                 requestEnableCalls.incrementAndGet();
                 return CompletableFuture.completedFuture(ActivationResult.activated());
             }
         };
 
-        var service = new NotificationService(() -> cfg, () -> msg, () -> List.of(discord), gatedStore);
+        TestPermissions perms = new TestPermissions();
+        var service = newService(() -> cfg, () -> msg, () -> List.of(discord), gatedStore, perms);
 
         CompletableFuture<Boolean> disableFuture = service.disableChannel(player, "discord");
         CompletableFuture<NotificationChannel.ActivationResult> enableFuture =
                 service.requestEnableChannel(player, "discord", null);
 
         // Permission is revoked while waiting on barrier
-        when(player.permissionValue("mailbox.notification.channel.discord")).thenReturn(TriState.FALSE);
+        perms.set(player, "mailbox.notification.channel.discord", TriState.FALSE);
         disableWriteGate.complete(null);
 
         assertTrue(disableFuture.join());
@@ -1067,14 +1100,14 @@ class NotificationServiceTest {
         Config cfg = new Config();
         Messages msg = new Messages();
         InMemoryPreferenceStore store = new InMemoryPreferenceStore();
-        Player player = mockOnlinePlayer();
+        UUID player = UUID.randomUUID();
 
         NotificationChannel discord = new NotificationChannel() {
             @Override public String id() { return "discord"; }
             @Override public Component displayName() { return Component.text("Discord"); }
             @Override public boolean isAvailable() { return true; }
             @Override public boolean defaultEnabled() { return false; }
-            @Override public void send(Player p, MailNotification n) {}
+            @Override public void send(UUID p, MailNotification n) {}
             @Override public CompletableFuture<ActivationResult> requestEnable(ActivationContext context) {
                 // Calls completeActivation() synchronously and immediately returns ACTIVATED
                 context.completeActivation();
@@ -1082,23 +1115,23 @@ class NotificationServiceTest {
             }
         };
 
-        var service = new NotificationService(() -> cfg, () -> msg, () -> List.of(discord), store);
+        var service = newService(() -> cfg, () -> msg, () -> List.of(discord), store);
 
         NotificationService.ToggleResult toggleResult = service.toggleChannel(player, "discord", null).join();
         assertNotNull(toggleResult.activationResult());
         assertEquals(NotificationChannel.ActivationResult.Status.ACTIVATED, toggleResult.activationResult().status());
-        assertEquals(Boolean.TRUE, store.get(player.getUniqueId(), "discord"));
+        assertEquals(Boolean.TRUE, store.get(player, "discord"));
 
         // Subsequent disable must also complete cleanly without hanging
         assertTrue(service.disableChannel(player, "discord").join());
-        assertEquals(Boolean.FALSE, store.get(player.getUniqueId(), "discord"));
+        assertEquals(Boolean.FALSE, store.get(player, "discord"));
     }
 
     @Test
     void disableBetweenCompleteActivationAndExternalActivatedReturnReturnsDeniedWithoutExtraWrite() {
         Config cfg = new Config();
         Messages msg = new Messages();
-        Player player = mockOnlinePlayer();
+        UUID player = UUID.randomUUID();
 
         AtomicInteger saveTrueCount = new AtomicInteger();
         Map<String, Boolean> persisted = new ConcurrentHashMap<>();
@@ -1125,14 +1158,14 @@ class NotificationServiceTest {
             @Override public Component displayName() { return Component.text("Discord"); }
             @Override public boolean isAvailable() { return true; }
             @Override public boolean defaultEnabled() { return false; }
-            @Override public void send(Player p, MailNotification n) {}
+            @Override public void send(UUID p, MailNotification n) {}
             @Override public CompletableFuture<ActivationResult> requestEnable(ActivationContext context) {
                 ctxRef.set(context);
                 return externalFlow;
             }
         };
 
-        var service = new NotificationService(() -> cfg, () -> msg, () -> List.of(discord), countingStore);
+        var service = newService(() -> cfg, () -> msg, () -> List.of(discord), countingStore);
 
         CompletableFuture<NotificationService.ToggleResult> toggleFuture =
                 service.toggleChannel(player, "discord", null);
@@ -1158,7 +1191,7 @@ class NotificationServiceTest {
     void toggleEnabledChannelSupersededByExplicitDisableReturnsSupersededWithoutReportingDisabledSuccess() {
         Config cfg = new Config();
         Messages msg = new Messages();
-        Player player = mockOnlinePlayer();
+        UUID player = UUID.randomUUID();
 
         CompletableFuture<Map<String, Boolean>> readGate = new CompletableFuture<>();
         CompletableFuture<Void> disableWriteGate = new CompletableFuture<>();
@@ -1175,7 +1208,7 @@ class NotificationServiceTest {
         };
 
         NotificationChannel chat = stubChannel("chat", true, true, new ArrayList<>());
-        var service = new NotificationService(() -> cfg, () -> msg, () -> List.of(chat), gatedStore);
+        var service = newService(() -> cfg, () -> msg, () -> List.of(chat), gatedStore);
 
         CompletableFuture<NotificationService.ToggleResult> toggleFuture =
                 service.toggleChannel(player, "chat", null);
@@ -1194,7 +1227,7 @@ class NotificationServiceTest {
     void synchronousExceptionFromToggleDisableSaveReleasesInFlightDisableFlag() {
         Config cfg = new Config();
         Messages msg = new Messages();
-        Player player = mockOnlinePlayer();
+        UUID player = UUID.randomUUID();
 
         AtomicBoolean throwOnWrite = new AtomicBoolean(true);
         NotificationService.PreferenceStore flakyStore = new NotificationService.PreferenceStore() {
@@ -1214,7 +1247,7 @@ class NotificationServiceTest {
 
         List<String> sent = new ArrayList<>();
         NotificationChannel chat = stubChannel("chat", true, true, sent);
-        var service = new NotificationService(() -> cfg, () -> msg, () -> List.of(chat), flakyStore);
+        var service = newService(() -> cfg, () -> msg, () -> List.of(chat), flakyStore);
 
         CompletableFuture<NotificationService.ToggleResult> failedToggle =
                 service.toggleChannel(player, "chat", null);
@@ -1231,7 +1264,7 @@ class NotificationServiceTest {
         Config cfg = new Config();
         Messages msg = new Messages();
         InMemoryPreferenceStore store = new InMemoryPreferenceStore();
-        Player player = mockOnlinePlayer();
+        UUID player = UUID.randomUUID();
 
         AtomicReference<NotificationChannel.ActivationContext> pendingCtx = new AtomicReference<>();
         NotificationChannel discord = new NotificationChannel() {
@@ -1239,7 +1272,7 @@ class NotificationServiceTest {
             @Override public Component displayName() { return Component.text("Discord"); }
             @Override public boolean isAvailable() { return true; }
             @Override public boolean defaultEnabled() { return false; }
-            @Override public void send(Player p, MailNotification n) {}
+            @Override public void send(UUID p, MailNotification n) {}
             @Override public CompletableFuture<ActivationResult> requestEnable(ActivationContext context) {
                 pendingCtx.set(context);
                 return CompletableFuture.completedFuture(ActivationResult.pending(null));
@@ -1252,28 +1285,29 @@ class NotificationServiceTest {
             @Override public Component displayName() { return Component.text("Delayed"); }
             @Override public boolean isAvailable() { return true; }
             @Override public boolean defaultEnabled() { return false; }
-            @Override public void send(Player p, MailNotification n) {}
+            @Override public void send(UUID p, MailNotification n) {}
             @Override public CompletableFuture<ActivationResult> requestEnable(ActivationContext context) {
                 return delayedFlow;
             }
         };
 
-        var service = new NotificationService(() -> cfg, () -> msg, () -> List.of(discord, delayed), store);
+        TestPermissions perms = new TestPermissions();
+        var service = newService(() -> cfg, () -> msg, () -> List.of(discord, delayed), store, perms);
 
         // 1. External PENDING flow: permission revoked before completeActivation()
         assertEquals(NotificationChannel.ActivationResult.Status.PENDING,
                 service.requestEnableChannel(player, "discord", null).join().status());
-        when(player.permissionValue("mailbox.notification.channel.discord")).thenReturn(TriState.FALSE);
+        perms.set(player, "mailbox.notification.channel.discord", TriState.FALSE);
         assertFalse(pendingCtx.get().completeActivation().join());
-        assertNull(store.get(player.getUniqueId(), "discord"));
+        assertNull(store.get(player, "discord"));
 
         // 2. Delayed ACTIVATED flow: permission revoked before future completes
         CompletableFuture<NotificationChannel.ActivationResult> delayedFuture =
                 service.requestEnableChannel(player, "delayed", null);
-        when(player.permissionValue("mailbox.notification.channel.delayed")).thenReturn(TriState.FALSE);
+        perms.set(player, "mailbox.notification.channel.delayed", TriState.FALSE);
         delayedFlow.complete(NotificationChannel.ActivationResult.activated());
         assertEquals(NotificationChannel.ActivationResult.Status.DENIED, delayedFuture.join().status());
-        assertNull(store.get(player.getUniqueId(), "delayed"));
+        assertNull(store.get(player, "delayed"));
     }
 
     private static NotificationChannel stubChannel(
@@ -1288,7 +1322,7 @@ class NotificationServiceTest {
             @Override
             public boolean defaultEnabled() { return defaultEnabled; }
             @Override
-            public void send(Player p, MailNotification n) { deliveries.add(id); }
+            public void send(UUID p, MailNotification n) { deliveries.add(id); }
         };
     }
 
@@ -1297,7 +1331,7 @@ class NotificationServiceTest {
         Config cfg = new Config();
         Messages msg = new Messages();
         InMemoryPreferenceStore store = new InMemoryPreferenceStore();
-        Player player = mockOnlinePlayer();
+        UUID player = UUID.randomUUID();
 
         CompletableFuture<NotificationChannel.ActivationResult> flowA = new CompletableFuture<>();
         AtomicReference<NotificationChannel.ActivationContext> capturedCtxA = new AtomicReference<>();
@@ -1307,7 +1341,7 @@ class NotificationServiceTest {
             @Override public Component displayName() { return Component.text("Impl A"); }
             @Override public boolean isAvailable() { return true; }
             @Override public boolean defaultEnabled() { return false; }
-            @Override public void send(Player p, MailNotification n) {}
+            @Override public void send(UUID p, MailNotification n) {}
             @Override public CompletableFuture<ActivationResult> requestEnable(ActivationContext context) {
                 capturedCtxA.set(context);
                 return flowA;
@@ -1316,7 +1350,7 @@ class NotificationServiceTest {
         NotificationChannel implB = stubChannel("ext", false, true, new ArrayList<>());
 
         AtomicReference<List<NotificationChannel>> activeChannels = new AtomicReference<>(List.of(implA));
-        var service = new NotificationService(() -> cfg, () -> msg, activeChannels::get, store);
+        var service = newService(() -> cfg, () -> msg, activeChannels::get, store);
 
         CompletableFuture<NotificationChannel.ActivationResult> pending =
                 service.requestEnableChannel(player, "ext", null);
@@ -1328,6 +1362,6 @@ class NotificationServiceTest {
         assertFalse(capturedCtxA.get().completeActivation().join());
         flowA.complete(NotificationChannel.ActivationResult.activated());
         assertEquals(NotificationChannel.ActivationResult.Status.DENIED, pending.join().status());
-        assertTrue(store.getPreferences(player.getUniqueId()).join().isEmpty());
+        assertTrue(store.getPreferences(player).join().isEmpty());
     }
 }

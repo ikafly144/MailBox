@@ -18,6 +18,7 @@ import net.sabafly.mailbox.common.event.EventBusImpl;
 import net.sabafly.mailbox.common.model.SystemMailUser;
 import net.sabafly.mailbox.common.module.ModuleManagerImpl;
 import net.sabafly.mailbox.common.module.RuntimeExtensionRegistrar;
+import net.sabafly.mailbox.common.module.extension.ModuleExtensions;
 import net.sabafly.mailbox.common.module.builtin.storage.h2.H2DataStoreModule;
 import net.sabafly.mailbox.common.module.builtin.storage.mysql.MySqlDataStoreModule;
 import net.sabafly.mailbox.common.service.MailBoxApiImpl;
@@ -63,6 +64,7 @@ public abstract class MailBox {
     private static volatile @Nullable Logger logger;
 
     protected final ConfigLoader configLoader;
+    protected final ModuleExtensions extensions = new ModuleExtensions();
     protected @Nullable EventBusImpl eventBus;
     protected @Nullable ModuleManagerImpl moduleManager;
     protected @Nullable AsyncExecutor asyncExecutor;
@@ -136,6 +138,19 @@ public abstract class MailBox {
 
     public static AsyncExecutor executor() {
         return Objects.requireNonNull(getInstance().asyncExecutor, "AsyncExecutor is not initialized");
+    }
+
+    public static ModuleExtensions extensions() {
+        return getInstance().extensions;
+    }
+
+    public static Optional<ModuleExtensions> tryExtensions() {
+        MailBox core = instance;
+        return core == null ? Optional.empty() : Optional.of(core.extensions);
+    }
+
+    public ModuleExtensions getExtensions() {
+        return extensions;
     }
 
     public static void reload() {
@@ -379,7 +394,7 @@ public abstract class MailBox {
     }
 
     protected RuntimeExtensionRegistrar createRuntimeExtensionRegistrar() {
-        return RuntimeExtensionRegistrar.UNSUPPORTED;
+        return this.extensions;
     }
 
     /**

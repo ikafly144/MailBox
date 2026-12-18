@@ -6,7 +6,7 @@ import net.sabafly.mailbox.paper.MailBoxPaper;
 import net.sabafly.mailbox.paper.mail.MailImpl;
 import net.sabafly.mailbox.paper.mail.MailTemplateImpl;
 import net.sabafly.mailbox.api.model.PlayerUser;
-import net.sabafly.mailbox.paper.notification.NotificationService;
+import net.sabafly.mailbox.common.notification.NotificationService;
 import net.sabafly.mailbox.paper.service.MailServiceImpl;
 import net.sabafly.mailbox.common.service.UserLifecycleGuard;
 import net.sabafly.mailbox.api.exception.MailException;
@@ -300,7 +300,7 @@ public class ScheduleManager {
 
     private void dispatchPushNotification(UUID recipientId, Player player, int count) {
         try {
-            notificationService.notifyNewMail(player, count);
+            notificationService.notifyNewMail(recipientId, count);
         } catch (Exception e) {
             MailBoxPaper.logger().error("Failed to dispatch push mail notification for {}", recipientId, e);
         }
@@ -345,7 +345,7 @@ public class ScheduleManager {
                 }
                 Player player = playersById.get(entry.getKey());
                 if (player != null) {
-                    notificationService.notifyNewMail(player, count);
+                    notificationService.notifyNewMail(player.getUniqueId(), count);
                 }
             }
         }
@@ -513,7 +513,7 @@ public class ScheduleManager {
                         dataStore.notifications().consumeUnreadNotificationCounts(List.of(user.id())).join()
                                 .get(user.id()))
                 .orElse(0);
-        notificationService.notifyLogin(player, summary, unreadNotifications);
+        notificationService.notifyLogin(player.getUniqueId(), summary, unreadNotifications);
     }
 
     public synchronized void stop() {

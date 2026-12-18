@@ -14,13 +14,14 @@ import io.papermc.paper.registry.RegistryKey;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.tag.Tag;
 import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;
-import net.sabafly.mailbox.paper.MailBoxPaper;
-import net.sabafly.mailbox.common.configuration.Messages;
 import net.sabafly.mailbox.api.extension.MailNotification;
-import net.sabafly.mailbox.paper.notification.NotificationChannel;
+import net.sabafly.mailbox.api.extension.NotificationChannel;
 import net.sabafly.mailbox.api.extension.NotificationKind;
+import net.sabafly.mailbox.common.configuration.Messages;
+import net.sabafly.mailbox.paper.MailBoxPaper;
 import net.sabafly.mailbox.paper.utils.PlaceholderUtils;
 import net.sabafly.mailbox.paper.utils.ThreadUtils;
+import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.entity.Player;
@@ -28,6 +29,7 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.ItemType;
 import org.bukkit.plugin.Plugin;
 import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
 
 import java.util.List;
 import java.util.Locale;
@@ -37,6 +39,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 import static net.kyori.adventure.text.minimessage.MiniMessage.miniMessage;
@@ -54,6 +57,7 @@ public final class PacketEventsToastChannel implements NotificationChannel {
 
     private final Plugin plugin;
     private final Supplier<Messages> messagesSupplier;
+    private final Function<UUID, @Nullable Player> onlinePlayerLookup;
     private volatile ToastChannelConfig channelConfig;
     private final ConcurrentHashMap<UUID, AtomicLong> playerGenerations = new ConcurrentHashMap<>();
 
@@ -61,9 +65,18 @@ public final class PacketEventsToastChannel implements NotificationChannel {
             Plugin plugin,
             Supplier<Messages> messagesSupplier,
             ToastChannelConfig channelConfig) {
+        this(plugin, messagesSupplier, channelConfig, Bukkit::getPlayer);
+    }
+
+    public PacketEventsToastChannel(
+            Plugin plugin,
+            Supplier<Messages> messagesSupplier,
+            ToastChannelConfig channelConfig,
+            Function<UUID, @Nullable Player> onlinePlayerLookup) {
         this.plugin = Objects.requireNonNull(plugin, "plugin");
         this.messagesSupplier = Objects.requireNonNull(messagesSupplier, "messagesSupplier");
         this.channelConfig = Objects.requireNonNull(channelConfig, "channelConfig");
+        this.onlinePlayerLookup = Objects.requireNonNull(onlinePlayerLookup, "onlinePlayerLookup");
     }
 
     public void updateConfig(ToastChannelConfig channelConfig) {
@@ -97,8 +110,8 @@ public final class PacketEventsToastChannel implements NotificationChannel {
     }
 
     @Override
-    public void onDisableForPlayer(Player player) {
-        invalidateScheduledFor(player.getUniqueId());
+    public void onDisableForPlayer(UUID playerId) {
+        invalidateScheduledFor(playerId);
     }
 
     long currentGeneration(UUID playerId) {
@@ -111,8 +124,11 @@ public final class PacketEventsToastChannel implements NotificationChannel {
     }
 
     @Override
-    public void send(Player player, MailNotification notification) {
-        UUID playerId = player.getUniqueId();
+    public void send(UUID playerId, MailNotification notification) {
+        Player player = onlinePlayerLookup.apply(playerId);
+        if (player == null) {
+            return;
+        }
         long scheduledGeneration = currentGeneration(playerId);
         ThreadUtils.runSync(player, () -> {
             if (!player.isOnline() || currentGeneration(playerId) != scheduledGeneration) {
@@ -123,11 +139,14 @@ public final class PacketEventsToastChannel implements NotificationChannel {
     }
 
     @Override
-    public void sendBatch(Player player, List<MailNotification> notifications) {
+    public void sendBatch(UUID playerId, List<MailNotification> notifications) {
         if (notifications.isEmpty()) {
             return;
         }
-        UUID playerId = player.getUniqueId();
+        Player player = onlinePlayerLookup.apply(playerId);
+        if (player == null) {
+            return;
+        }
         long scheduledGeneration = currentGeneration(playerId);
         int delayTicks = Math.max(0, channelConfig.loginDelayTicks);
         Runnable task = () -> {

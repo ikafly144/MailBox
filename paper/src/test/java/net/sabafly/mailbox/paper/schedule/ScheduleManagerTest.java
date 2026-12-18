@@ -12,7 +12,7 @@ import net.sabafly.mailbox.paper.mail.PlayerMailUser;
 import net.sabafly.mailbox.paper.mail.PluginMailUser;
 import net.sabafly.mailbox.common.model.SystemMailUser;
 import net.sabafly.mailbox.paper.mail.attachments.CommandAttachment;
-import net.sabafly.mailbox.paper.notification.NotificationService;
+import net.sabafly.mailbox.common.notification.NotificationService;
 import net.sabafly.mailbox.paper.service.MailServiceImpl;
 import net.sabafly.mailbox.paper.storage.StorageMapper;
 import net.sabafly.mailbox.paper.utils.EconomyUtils;
@@ -321,7 +321,7 @@ class ScheduleManagerTest {
         assertTrue(latch.await(5, TimeUnit.SECONDS));
 
         assertEquals(List.of(onlineId, offlineId, onlineId, onlineId), invalidated);
-        verify(notificationService, times(1)).notifyNewMail(onlinePlayer, 2);
+        verify(notificationService, times(1)).notifyNewMail(onlineId, 2);
         verifyNoMoreInteractions(notificationService);
 
         manager.stop();
@@ -337,7 +337,7 @@ class ScheduleManagerTest {
         UUID onlineId = UUID.randomUUID();
         Player onlinePlayer = mock(Player.class);
         NotificationService notificationService = mock(NotificationService.class);
-        doThrow(new RuntimeException("channel failure")).when(notificationService).notifyNewMail(onlinePlayer, 1);
+        doThrow(new RuntimeException("channel failure")).when(notificationService).notifyNewMail(onlineId, 1);
 
         DataStore failingStore = mock(DataStore.class);
         NotificationStore failingNotifStore = mock(NotificationStore.class);
@@ -368,7 +368,7 @@ class ScheduleManagerTest {
 
         // Even if both statsInvalidator and notificationService throw, handlePushNotification does not throw
         assertDoesNotThrow(() -> failingManager.handlePushNotification(NotificationEvent.newMail(onlineId, 1)));
-        verify(notificationService).notifyNewMail(onlinePlayer, 1);
+        verify(notificationService).notifyNewMail(onlineId, 1);
 
         failingManager.stop();
 
@@ -454,7 +454,7 @@ class ScheduleManagerTest {
         manager.handlePushNotification(NotificationEvent.newMail(disabledId, 3));
         manager.handlePushNotification(NotificationEvent.newMail(unregisteredId, 1));
 
-        verify(notificationService, times(1)).notifyNewMail(activePlayer, 2);
+        verify(notificationService, times(1)).notifyNewMail(activeId, 2);
         verifyNoMoreInteractions(notificationService);
         manager.stop();
     }
@@ -554,7 +554,7 @@ class ScheduleManagerTest {
 
         verify(userStore, times(1)).getActivePlayerUserIds(List.of(activeId, disabledId));
         verify(notificationStore, times(1)).consumeUnreadNotificationCounts(List.of(activeId));
-        verify(notificationService, times(1)).notifyNewMail(activePlayer, 3);
+        verify(notificationService, times(1)).notifyNewMail(activeId, 3);
         verify(templateStore, times(1)).getActiveAutoSendTemplateHeaders(now);
         verify(templateStore, times(1)).getUserTemplateTimesBatch(List.of(activeId), List.of(templateId));
 

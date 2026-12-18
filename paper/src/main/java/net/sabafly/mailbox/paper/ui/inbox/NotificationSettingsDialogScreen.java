@@ -7,8 +7,8 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.sabafly.mailbox.common.configuration.Messages;
-import net.sabafly.mailbox.paper.notification.NotificationChannel;
-import net.sabafly.mailbox.paper.notification.NotificationService;
+import net.sabafly.mailbox.api.extension.NotificationChannel;
+import net.sabafly.mailbox.common.notification.NotificationService;
 import net.sabafly.mailbox.paper.ui.core.DialogClickScope;
 import net.sabafly.mailbox.paper.ui.core.ScreenNavigator;
 import net.sabafly.mailbox.paper.ui.core.UiManager;
@@ -53,7 +53,7 @@ public final class NotificationSettingsDialogScreen extends DialogScreen {
     @Override
     protected CompletableFuture<Dialog> buildDialog(DialogClickScope clicks) {
         Messages msg = messages();
-        return notificationService.listChannelStatuses(viewer).thenApply(statuses -> {
+        return notificationService.listChannelStatuses(viewer.getUniqueId()).thenApply(statuses -> {
             List<DialogBody> body = new ArrayList<>();
             body.add(DialogBody.plainMessage(miniMessage().deserialize(msg.notifySettingsDescription), BODY_WIDTH));
             if (statusBanner != null) {
@@ -99,7 +99,7 @@ public final class NotificationSettingsDialogScreen extends DialogScreen {
     }
 
     private void handleDisable(NotificationChannel channel, Messages msg) {
-        notificationService.disableChannel(viewer, channel.id())
+        notificationService.disableChannel(viewer.getUniqueId(), channel.id())
                 .whenComplete((disabled, err) -> ThreadUtils.runSync(viewer, () -> {
                     if (err != null) {
                         statusBanner = Component.text(UiManager.describeError(err), NamedTextColor.RED);
@@ -119,7 +119,7 @@ public final class NotificationSettingsDialogScreen extends DialogScreen {
     }
 
     private void handleEnable(NotificationChannel channel, Messages msg) {
-        notificationService.requestEnableChannel(viewer, channel.id(), navigator)
+        notificationService.requestEnableChannel(viewer.getUniqueId(), channel.id(), navigator)
                 .whenComplete((result, err) -> ThreadUtils.runSync(viewer, () -> {
                     if (err != null) {
                         statusBanner = Component.text(UiManager.describeError(err), NamedTextColor.RED);

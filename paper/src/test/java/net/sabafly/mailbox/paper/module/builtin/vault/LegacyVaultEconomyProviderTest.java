@@ -2,8 +2,9 @@ package net.sabafly.mailbox.paper.module.builtin.vault;
 
 import net.milkbowl.vault.economy.Economy;
 import net.milkbowl.vault.economy.EconomyResponse;
-import net.sabafly.mailbox.paper.module.extension.ModuleExtensions;
-import net.sabafly.mailbox.paper.module.extension.ResolvedCurrency;
+import net.sabafly.mailbox.common.module.extension.ModuleExtensions;
+import net.sabafly.mailbox.api.extension.ResolvedCurrency;
+import java.util.UUID;
 import net.sabafly.mailbox.api.attachment.CurrencyId;
 import org.bukkit.entity.Player;
 import org.junit.jupiter.api.Test;
@@ -38,7 +39,8 @@ class LegacyVaultEconomyProviderTest {
         when(economy.depositPlayer(player, "world_nether", 12.5))
                 .thenReturn(new EconomyResponse(12.5, 12.5, EconomyResponse.ResponseType.SUCCESS, ""));
 
-        var provider = new LegacyVaultEconomyProvider(economy);
+        UUID playerId = UUID.randomUUID();
+        var provider = new LegacyVaultEconomyProvider(economy, _ -> player);
         assertEquals("vault", provider.namespace());
         assertEquals(0, provider.priority());
         assertTrue(provider.isAvailable());
@@ -47,12 +49,12 @@ class LegacyVaultEconomyProviderTest {
         assertEquals("Coins", provider.currencyNamePlural("default"));
         assertEquals("$12.50", provider.format(new BigDecimal("12.50"), "default"));
 
-        assertTrue(provider.has(player, new BigDecimal("12.50"), "default"));
-        assertTrue(provider.has(player, "world_nether", new BigDecimal("12.50"), "default"));
-        assertTrue(provider.withdraw(player, new BigDecimal("12.50"), "default"));
-        assertTrue(provider.withdraw(player, "world_nether", new BigDecimal("12.50"), "default"));
-        assertTrue(provider.deposit(player, new BigDecimal("12.50"), "default"));
-        assertTrue(provider.deposit(player, "world_nether", new BigDecimal("12.50"), "default"));
+        assertTrue(provider.has(playerId, new BigDecimal("12.50"), "default"));
+        assertTrue(provider.has(playerId, "world_nether", new BigDecimal("12.50"), "default"));
+        assertTrue(provider.withdraw(playerId, new BigDecimal("12.50"), "default"));
+        assertTrue(provider.withdraw(playerId, "world_nether", new BigDecimal("12.50"), "default"));
+        assertTrue(provider.deposit(playerId, new BigDecimal("12.50"), "default"));
+        assertTrue(provider.deposit(playerId, "world_nether", new BigDecimal("12.50"), "default"));
 
         verify(economy).withdrawPlayer(player, 12.5);
         verify(economy).withdrawPlayer(player, "world_nether", 12.5);
@@ -64,17 +66,18 @@ class LegacyVaultEconomyProviderTest {
     void rejectsOverflowingAndNegativeAmountsSafely() {
         Economy economy = Mockito.mock(Economy.class);
         Player player = Mockito.mock(Player.class);
-        var provider = new LegacyVaultEconomyProvider(economy);
+        UUID playerId = UUID.randomUUID();
+        var provider = new LegacyVaultEconomyProvider(economy, _ -> player);
 
         BigDecimal huge = new BigDecimal("1e400");
         BigDecimal negative = new BigDecimal("-5");
 
-        assertFalse(provider.has(player, huge, "default"));
-        assertFalse(provider.withdraw(player, huge, "default"));
-        assertFalse(provider.deposit(player, huge, "default"));
-        assertFalse(provider.has(player, negative, "default"));
-        assertFalse(provider.withdraw(player, negative, "default"));
-        assertFalse(provider.deposit(player, negative, "default"));
+        assertFalse(provider.has(playerId, huge, "default"));
+        assertFalse(provider.withdraw(playerId, huge, "default"));
+        assertFalse(provider.deposit(playerId, huge, "default"));
+        assertFalse(provider.has(playerId, negative, "default"));
+        assertFalse(provider.withdraw(playerId, negative, "default"));
+        assertFalse(provider.deposit(playerId, negative, "default"));
         assertEquals(huge.toPlainString(), provider.format(huge, "default"));
 
         verifyNoInteractions(economy);
@@ -129,25 +132,26 @@ class LegacyVaultEconomyProviderTest {
         when(economy.depositPlayer(player, 12.5))
                 .thenReturn(new EconomyResponse(12.5, 12.5, EconomyResponse.ResponseType.SUCCESS, ""));
 
-        var provider = new LegacyVaultEconomyProvider(economy);
+        UUID playerId = UUID.randomUUID();
+        var provider = new LegacyVaultEconomyProvider(economy, _ -> player);
 
         BigDecimal roundedInteger = new BigDecimal("9007199254740993");
         BigDecimal underflow = new BigDecimal("1e-400");
 
-        assertFalse(provider.has(player, roundedInteger, "default"));
-        assertFalse(provider.withdraw(player, roundedInteger, "default"));
-        assertFalse(provider.deposit(player, roundedInteger, "default"));
-        assertFalse(provider.has(player, underflow, "default"));
-        assertFalse(provider.withdraw(player, underflow, "default"));
-        assertFalse(provider.deposit(player, underflow, "default"));
+        assertFalse(provider.has(playerId, roundedInteger, "default"));
+        assertFalse(provider.withdraw(playerId, roundedInteger, "default"));
+        assertFalse(provider.deposit(playerId, roundedInteger, "default"));
+        assertFalse(provider.has(playerId, underflow, "default"));
+        assertFalse(provider.withdraw(playerId, underflow, "default"));
+        assertFalse(provider.deposit(playerId, underflow, "default"));
         verifyNoInteractions(economy);
 
         // Normal decimal amounts remain accepted
-        assertTrue(provider.has(player, new BigDecimal("0.1"), "default"));
-        assertTrue(provider.withdraw(player, new BigDecimal("0.1"), "default"));
-        assertTrue(provider.deposit(player, new BigDecimal("0.1"), "default"));
-        assertTrue(provider.has(player, new BigDecimal("12.50"), "default"));
-        assertTrue(provider.withdraw(player, new BigDecimal("12.50"), "default"));
-        assertTrue(provider.deposit(player, new BigDecimal("12.50"), "default"));
+        assertTrue(provider.has(playerId, new BigDecimal("0.1"), "default"));
+        assertTrue(provider.withdraw(playerId, new BigDecimal("0.1"), "default"));
+        assertTrue(provider.deposit(playerId, new BigDecimal("0.1"), "default"));
+        assertTrue(provider.has(playerId, new BigDecimal("12.50"), "default"));
+        assertTrue(provider.withdraw(playerId, new BigDecimal("12.50"), "default"));
+        assertTrue(provider.deposit(playerId, new BigDecimal("12.50"), "default"));
     }
 }

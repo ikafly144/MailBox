@@ -30,8 +30,8 @@ import net.sabafly.mailbox.paper.commands.MailCommands;
 import net.sabafly.mailbox.common.configuration.ConfigLoader;
 import net.sabafly.mailbox.paper.module.builtin.commands.CommandsModule;
 import net.sabafly.mailbox.paper.module.builtin.quickactions.QuickActionsModule;
-import net.sabafly.mailbox.paper.module.extension.ApiExtensionBridge;
-import net.sabafly.mailbox.paper.module.extension.ModuleExtensions;
+import net.sabafly.mailbox.common.module.extension.ModuleExtensions;
+import net.sabafly.mailbox.api.attachment.AttachmentNbt;
 import org.bukkit.OfflinePlayer;
 import org.bukkit.entity.Player;
 import org.junit.jupiter.api.Test;
@@ -121,7 +121,7 @@ class BootstrapModulesTest {
                 () -> mock(MailBoxAPI.class),
                 new EventBusImpl(),
                 getClass().getClassLoader());
-        manager.setRuntimeExtensionRegistrar(new ApiExtensionBridge(extensions));
+        manager.setRuntimeExtensionRegistrar(extensions);
 
         UUID playerId = UUID.randomUUID();
         AtomicBoolean sent = new AtomicBoolean(false);
@@ -218,14 +218,10 @@ class BootstrapModulesTest {
         assertTrue(extensions.hasAvailableEconomy());
         assertTrue(extensions.economyByNamespace("custom").isPresent());
         assertTrue(extensions.hasAvailablePlaceholderResolver());
-        OfflinePlayer offlinePlayer = mock(OfflinePlayer.class);
-        when(offlinePlayer.getUniqueId()).thenReturn(playerId);
-        assertEquals("hi " + playerId, extensions.resolvePlaceholders(offlinePlayer, "hi %uuid%"));
+        assertEquals("hi " + playerId, extensions.resolvePlaceholders(playerId, "hi %uuid%"));
 
-        Player player = mock(Player.class);
-        when(player.getUniqueId()).thenReturn(playerId);
         extensions.notificationChannel("api-chan").orElseThrow().send(
-                player,
+                playerId,
                 new net.sabafly.mailbox.api.extension.MailNotification(
                         net.sabafly.mailbox.api.extension.NotificationKind.NEW_MAIL, 1, false));
         assertTrue(sent.get());
@@ -240,7 +236,6 @@ class BootstrapModulesTest {
     @Test
     void apiAttachmentBridgeUsesDisplayNameAndThrowsOnFailedClaim() {
         ModuleExtensions extensions = new ModuleExtensions();
-        ApiExtensionBridge bridge = new ApiExtensionBridge(extensions);
         AttachmentType customType = AttachmentType.parse("test:token");
         AtomicBoolean claimResult = new AtomicBoolean(false);
         Component richDisplay = Component.text("Token", NamedTextColor.GOLD);
@@ -250,7 +245,7 @@ class BootstrapModulesTest {
         when(mockAttachment.name()).thenReturn("<gold>Token</gold>");
         when(mockAttachment.displayName()).thenReturn(richDisplay);
 
-        AutoCloseable handle = bridge.registerAttachmentHandler(new AttachmentHandler() {
+        AutoCloseable handle = extensions.registerAttachmentHandler(new AttachmentHandler() {
             @Override
             public AttachmentType type() {
                 return customType;
@@ -275,16 +270,18 @@ class BootstrapModulesTest {
         });
 
         try {
-            var paperHandler = extensions.attachmentHandler(customType).orElseThrow();
-            IAttachment<?, ?> restored = paperHandler.deserializeNbt(
+            byte[] emptyNbtBytes = AttachmentNbt.toGzipBytes(CompoundBinaryTag.empty());
+            IAttachment<?, ?> restored = IAttachment.deserialize(
+                    customType,
                     UUID.randomUUID(),
                     "<gold>Token</gold>",
                     false,
-                    CompoundBinaryTag.empty(),
+                    emptyNbtBytes,
                     mock(ItemStack.class),
                     null,
                     null,
-                    mock(net.sabafly.mailbox.paper.database.ItemCodec.class));
+                    mock(net.sabafly.mailbox.paper.database.ItemCodec.class),
+                    extensions);
             assertEquals(richDisplay, restored.getName());
             assertEquals("<gold>Token</gold>", restored.getPlainName());
 

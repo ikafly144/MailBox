@@ -1,25 +1,22 @@
-package net.sabafly.mailbox.paper.module.extension;
+package net.sabafly.mailbox.common.module.extension;
 
 import net.kyori.adventure.util.TriState;
 import net.sabafly.mailbox.api.attachment.CurrencyId;
-import org.bukkit.permissions.Permissible;
+import net.sabafly.mailbox.api.extension.EconomyProvider;
+import net.sabafly.mailbox.api.extension.ResolvedCurrency;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.when;
 
 class CurrencyPermissionsTest {
 
-    private static Permissible mockPermissible(Map<String, TriState> values) {
-        Permissible subject = Mockito.mock(Permissible.class);
-        when(subject.permissionValue(anyString()))
-                .thenAnswer(inv -> values.getOrDefault(inv.getArgument(0, String.class), TriState.NOT_SET));
-        return subject;
+    private static Function<String, TriState> permissions(Map<String, TriState> values) {
+        return node -> values.getOrDefault(node, TriState.NOT_SET);
     }
 
     @Test
@@ -32,7 +29,7 @@ class CurrencyPermissionsTest {
 
     @Test
     void wildcardTrueAllowsAnyCurrencyAndSpecificFalseOverridesIt() {
-        Permissible subject = mockPermissible(Map.of(
+        Function<String, TriState> subject = permissions(Map.of(
                 "mailbox.attachment.currency.*", TriState.TRUE,
                 "mailbox.attachment.currency.vault2.gold", TriState.FALSE));
 
@@ -43,7 +40,7 @@ class CurrencyPermissionsTest {
 
     @Test
     void namespaceWildcardOverridesGlobalWildcardAndSpecificOverridesNamespace() {
-        Permissible subject = mockPermissible(Map.of(
+        Function<String, TriState> subject = permissions(Map.of(
                 "mailbox.attachment.currency.*", TriState.TRUE,
                 "mailbox.attachment.currency.vault2.*", TriState.FALSE,
                 "mailbox.attachment.currency.vault2.gold", TriState.TRUE));
@@ -55,10 +52,10 @@ class CurrencyPermissionsTest {
 
     @Test
     void deniesWhenAllPermissionNodesAreUnsetOrFalse() {
-        Permissible unset = mockPermissible(Map.of());
+        Function<String, TriState> unset = permissions(Map.of());
         assertFalse(CurrencyPermissions.hasPermission(unset, CurrencyId.parse("vault2:gold")));
 
-        Permissible deniedAll = mockPermissible(Map.of("mailbox.attachment.currency.*", TriState.FALSE));
+        Function<String, TriState> deniedAll = permissions(Map.of("mailbox.attachment.currency.*", TriState.FALSE));
         assertFalse(CurrencyPermissions.hasPermission(deniedAll, CurrencyId.parse("vault2:gold")));
     }
 
@@ -68,13 +65,13 @@ class CurrencyPermissionsTest {
         ResolvedCurrency gold = new ResolvedCurrency(provider, CurrencyId.parse("vault2:gold"));
         ResolvedCurrency gems = new ResolvedCurrency(provider, CurrencyId.parse("vault2:gems"));
 
-        Permissible onlyGems = mockPermissible(Map.of(
+        Function<String, TriState> onlyGems = permissions(Map.of(
                 "mailbox.attachment.currency.*", TriState.FALSE,
                 "mailbox.attachment.currency.vault2.gems", TriState.TRUE));
         assertTrue(CurrencyPermissions.hasAnyCurrencyPermission(onlyGems, List.of(gold, gems)));
         assertFalse(CurrencyPermissions.hasAnyCurrencyPermission(onlyGems, List.of(gold)));
 
-        Permissible none = mockPermissible(Map.of("mailbox.attachment.currency.*", TriState.FALSE));
+        Function<String, TriState> none = permissions(Map.of("mailbox.attachment.currency.*", TriState.FALSE));
         assertFalse(CurrencyPermissions.hasAnyCurrencyPermission(none, List.of(gold, gems)));
     }
 }

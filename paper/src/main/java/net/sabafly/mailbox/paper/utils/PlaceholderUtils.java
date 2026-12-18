@@ -20,7 +20,7 @@ public final class PlaceholderUtils {
 
     public static @NotNull String setPlaceholder(OfflinePlayer player, @NotNull String message) {
         return MailBoxPaper.tryExtensions()
-                .map(ext -> ext.resolvePlaceholders(player, message))
+                .map(ext -> ext.resolvePlaceholders(player.getUniqueId(), message))
                 .orElse(message);
     }
 }

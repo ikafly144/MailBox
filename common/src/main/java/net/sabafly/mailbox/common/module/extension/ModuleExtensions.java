@@ -1,9 +1,13 @@
-package net.sabafly.mailbox.paper.module.extension;
+package net.sabafly.mailbox.common.module.extension;
 
-import net.sabafly.mailbox.paper.notification.NotificationChannel;
 import net.sabafly.mailbox.api.attachment.AttachmentType;
 import net.sabafly.mailbox.api.attachment.CurrencyId;
-import org.bukkit.OfflinePlayer;
+import net.sabafly.mailbox.api.extension.AttachmentHandler;
+import net.sabafly.mailbox.api.extension.EconomyProvider;
+import net.sabafly.mailbox.api.extension.NotificationChannel;
+import net.sabafly.mailbox.api.extension.PlaceholderResolver;
+import net.sabafly.mailbox.api.extension.ResolvedCurrency;
+import net.sabafly.mailbox.common.module.RuntimeExtensionRegistrar;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -17,14 +21,20 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
- * Thread-safe registry of module-provided service abstractions and UI/command
- * extension points.
+ * Thread-safe, platform-independent registry of module-provided
+ * {@code net.sabafly.mailbox.api.extension.*} service abstractions.
+ *
+ * <p>Implements {@link RuntimeExtensionRegistrar} directly so external and
+ * built-in modules registering through
+ * {@link net.sabafly.mailbox.api.module.ModulePhase.Runtime} share a single
+ * unified registry without intermediate bridge wrappers.</p>
  */
 @NullMarked
-public final class ModuleExtensions {
+public final class ModuleExtensions implements RuntimeExtensionRegistrar {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ModuleExtensions.class);
 
@@ -47,15 +57,12 @@ public final class ModuleExtensions {
             new CopyOnWriteArrayList<>();
     private final CopyOnWriteArrayList<RegistrationEntry<NotificationChannel>> notificationChannels =
             new CopyOnWriteArrayList<>();
-    private final CopyOnWriteArrayList<RegistrationEntry<AttachmentUiContributor>> attachmentUiContributors =
-            new CopyOnWriteArrayList<>();
-    private final CopyOnWriteArrayList<RegistrationEntry<AttachmentCommandContributor>> attachmentCommandContributors =
-            new CopyOnWriteArrayList<>();
     private final CopyOnWriteArrayList<RegistrationEntry<AttachmentHandler>> attachmentHandlers =
             new CopyOnWriteArrayList<>();
 
     // ---- Economy (namespaced multi-currency) ----
 
+    @Override
     public ExtensionRegistration registerEconomyProvider(EconomyProvider provider) {
         Objects.requireNonNull(provider, "provider");
         RegistrationEntry<EconomyProvider> entry = new RegistrationEntry<>(provider);
@@ -121,6 +128,7 @@ public final class ModuleExtensions {
 
     // ---- Placeholder pipeline ----
 
+    @Override
     public ExtensionRegistration registerPlaceholderResolver(PlaceholderResolver resolver) {
         Objects.requireNonNull(resolver, "resolver");
         RegistrationEntry<PlaceholderResolver> entry = new RegistrationEntry<>(resolver);
@@ -142,8 +150,8 @@ public final class ModuleExtensions {
         return false;
     }
 
-    public String resolvePlaceholders(OfflinePlayer player, String text) {
-        Objects.requireNonNull(player, "player");
+    public String resolvePlaceholders(UUID playerId, String text) {
+        Objects.requireNonNull(playerId, "playerId");
         Objects.requireNonNull(text, "text");
         if (placeholderResolvers.isEmpty()) {
             return text;
@@ -168,7 +176,7 @@ public final class ModuleExtensions {
         for (PrioritizedResolver pr : ordered) {
             PlaceholderResolver resolver = pr.resolver();
             try {
-                String next = resolver.resolve(player, current);
+                String next = resolver.resolve(playerId, current);
                 if (next != null) {
                     current = next;
                 }
@@ -190,6 +198,7 @@ public final class ModuleExtensions {
 
     // ---- Notification channels ----
 
+    @Override
     public ExtensionRegistration registerNotificationChannel(NotificationChannel channel) {
         Objects.requireNonNull(channel, "channel");
         String rawId = channel.id();
@@ -242,44 +251,9 @@ public final class ModuleExtensions {
                 .findFirst();
     }
 
-    // ---- Attachment UI contributors ----
-
-    public ExtensionRegistration registerAttachmentUiContributor(AttachmentUiContributor contributor) {
-        Objects.requireNonNull(contributor, "contributor");
-        RegistrationEntry<AttachmentUiContributor> entry = new RegistrationEntry<>(contributor);
-        attachmentUiContributors.add(entry);
-        return () -> attachmentUiContributors.remove(entry);
-    }
-
-    public List<AttachmentUiContributor> attachmentUiContributors() {
-        List<AttachmentUiContributor> list = new ArrayList<>(attachmentUiContributors.size());
-        for (RegistrationEntry<AttachmentUiContributor> entry : attachmentUiContributors) {
-            list.add(entry.value);
-        }
-        list.sort(Comparator.comparingInt(AttachmentUiContributor::priority).reversed());
-        return List.copyOf(list);
-    }
-
-    // ---- Attachment command contributors ----
-
-    public ExtensionRegistration registerAttachmentCommandContributor(AttachmentCommandContributor contributor) {
-        Objects.requireNonNull(contributor, "contributor");
-        RegistrationEntry<AttachmentCommandContributor> entry = new RegistrationEntry<>(contributor);
-        attachmentCommandContributors.add(entry);
-        return () -> attachmentCommandContributors.remove(entry);
-    }
-
-    public List<AttachmentCommandContributor> attachmentCommandContributors() {
-        List<AttachmentCommandContributor> list = new ArrayList<>(attachmentCommandContributors.size());
-        for (RegistrationEntry<AttachmentCommandContributor> entry : attachmentCommandContributors) {
-            list.add(entry.value);
-        }
-        list.sort(Comparator.comparingInt(AttachmentCommandContributor::priority).reversed());
-        return List.copyOf(list);
-    }
-
     // ---- Attachment handlers ----
 
+    @Override
     public ExtensionRegistration registerAttachmentHandler(AttachmentHandler handler) {
         Objects.requireNonNull(handler, "handler");
         Objects.requireNonNull(handler.type(), "handler.type()");

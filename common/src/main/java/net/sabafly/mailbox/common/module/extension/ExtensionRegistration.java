@@ -1,4 +1,4 @@
-package net.sabafly.mailbox.paper.module.extension;
+package net.sabafly.mailbox.common.module.extension;
 
 import org.jspecify.annotations.NullMarked;
 

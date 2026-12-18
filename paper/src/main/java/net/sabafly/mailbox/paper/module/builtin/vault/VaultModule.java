@@ -2,9 +2,9 @@ package net.sabafly.mailbox.paper.module.builtin.vault;
 
 import net.milkbowl.vault.economy.Economy;
 import net.sabafly.mailbox.paper.MailBoxPaper;
-import net.sabafly.mailbox.paper.module.extension.EconomyProvider;
-import net.sabafly.mailbox.paper.module.extension.ExtensionRegistration;
-import net.sabafly.mailbox.paper.module.extension.ModuleExtensions;
+import net.sabafly.mailbox.api.extension.EconomyProvider;
+import net.sabafly.mailbox.common.module.extension.ExtensionRegistration;
+import net.sabafly.mailbox.common.module.extension.ModuleExtensions;
 import net.sabafly.mailbox.paper.utils.ThreadUtils;
 import net.sabafly.mailbox.api.module.MailBoxModule;
 import net.sabafly.mailbox.api.module.ModuleContext;

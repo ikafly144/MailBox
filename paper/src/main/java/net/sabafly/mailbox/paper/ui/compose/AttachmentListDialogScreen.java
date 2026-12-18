@@ -8,9 +8,9 @@ import net.kyori.adventure.text.JoinConfiguration;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.sabafly.mailbox.paper.MailBoxPaper;
-import net.sabafly.mailbox.paper.module.extension.ResolvedCurrency;
-import net.sabafly.mailbox.paper.module.extension.CurrencyPermissions;
-import net.sabafly.mailbox.paper.module.extension.ModuleExtensions;
+import net.sabafly.mailbox.api.extension.ResolvedCurrency;
+import net.sabafly.mailbox.common.module.extension.CurrencyPermissions;
+import net.sabafly.mailbox.common.module.extension.ModuleExtensions;
 import net.sabafly.mailbox.paper.mail.attachments.CurrencyAttachment;
 import java.util.regex.Matcher;
 import java.math.BigDecimal;
@@ -196,7 +196,7 @@ public class AttachmentListDialogScreen extends DialogScreen {
                     .map(ModuleExtensions::availableCurrencies)
                     .orElse(List.of())
                     .stream()
-                    .filter(c -> CurrencyPermissions.hasPermission(viewer, c.id()))
+                    .filter(c -> CurrencyPermissions.hasPermission(viewer::permissionValue, c.id()))
                     .toList();
             for (ResolvedCurrency resolvedCurrency : currencies) {
                 String labelName = resolvedCurrency.currencyNamePlural();
@@ -287,8 +287,8 @@ public class AttachmentListDialogScreen extends DialogScreen {
                 refresh();
             }
         };
-        MailBoxPaper.tryExtensions().ifPresent(ext -> {
-            for (AttachmentUiContributor contributor : ext.attachmentUiContributors()) {
+        MailBoxPaper.tryAttachmentContributors().ifPresent(ext -> {
+            for (AttachmentUiContributor contributor : ext.uiContributors()) {
                 if (contributor.isAvailable(viewer, codMode)) {
                     actions.addAll(contributor.buildButtons(contributorContext));
                 }

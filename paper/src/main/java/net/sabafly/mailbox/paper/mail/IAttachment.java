@@ -9,8 +9,9 @@ import net.sabafly.mailbox.paper.mail.attachments.CurrencyAttachment;
 import net.sabafly.mailbox.paper.mail.attachments.ItemAttachment;
 import net.sabafly.mailbox.paper.mail.attachments.MessageAttachment;
 import net.sabafly.mailbox.paper.mail.attachments.UnknownAttachment;
-import net.sabafly.mailbox.paper.module.extension.AttachmentHandler;
-import net.sabafly.mailbox.paper.module.extension.ModuleExtensions;
+import net.sabafly.mailbox.api.extension.AttachmentHandler;
+import net.sabafly.mailbox.common.module.extension.ModuleExtensions;
+import net.sabafly.mailbox.paper.module.extension.PaperAttachmentHandler;
 import net.sabafly.mailbox.api.attachment.Attachment;
 import net.sabafly.mailbox.api.attachment.AttachmentContent;
 import net.sabafly.mailbox.api.attachment.AttachmentNbt;
@@ -174,19 +175,12 @@ public interface IAttachment<T extends IAttachment<T, C>, C extends AttachmentCo
                         // AttachmentNbt.MAX_UNCOMPRESSED_BYTES).
                     }
                     if (nbt != null) {
-                        return handler.get().deserializeNbt(
-                                uuid,
-                                name,
-                                received,
-                                nbt,
-                                previewItem,
-                                receivedTime,
-                                expireTime,
-                                codec);
+                        return decodeWithHandlerNbt(
+                                handler.get(), uuid, name, received, nbt, previewItem, receivedTime, expireTime, codec);
                     }
                 }
-                return handler.get().deserializeLegacy(
-                        uuid, name, received, data, previewItem, receivedTime, expireTime, codec);
+                return decodeWithHandlerLegacy(
+                        handler.get(), uuid, name, received, data, previewItem, receivedTime, expireTime, codec);
             } catch (RuntimeException e) {
                 MailBoxPaper.logger().warn(
                         "Failed to deserialize attachment {} of type {}; preserving losslessly as UnknownAttachment",
@@ -235,7 +229,8 @@ public interface IAttachment<T extends IAttachment<T, C>, C extends AttachmentCo
             if (handler.isPresent()) {
                 if (unknown.isNbtBacked()) {
                     try {
-                        return handler.get().deserializeNbt(
+                        return decodeWithHandlerNbt(
+                                handler.get(),
                                 UUID.randomUUID(),
                                 unknown.getPlainName(),
                                 false,
@@ -316,7 +311,8 @@ public interface IAttachment<T extends IAttachment<T, C>, C extends AttachmentCo
                 .flatMap(ext -> ext.attachmentHandler(type));
         if (handler.isPresent()) {
             try {
-                return handler.get().deserializeNbt(
+                return decodeWithHandlerNbt(
+                        handler.get(),
                         UUID.randomUUID(),
                         attachment.name(),
                         false,
@@ -338,6 +334,42 @@ public interface IAttachment<T extends IAttachment<T, C>, C extends AttachmentCo
                 iconStack,
                 receivedTime,
                 attachment.expireDuration());
+    }
+
+    private static IAttachment<?, ?> decodeWithHandlerNbt(
+            AttachmentHandler handler,
+            UUID id,
+            String name,
+            boolean received,
+            CompoundBinaryTag payload,
+            ItemStack previewItem,
+            @Nullable LocalDateTime receivedTime,
+            @Nullable Duration expireDuration,
+            ItemCodec codec) {
+        if (handler instanceof PaperAttachmentHandler paperHandler) {
+            return paperHandler.deserializeNbt(id, name, received, payload, previewItem, receivedTime, expireDuration, codec);
+        }
+        Attachment<?> decoded = handler.deserializeNbt(
+                id, name, received, payload, ApiAttachmentAdapter.safeToMailItem(previewItem), receivedTime, expireDuration);
+        return ApiAttachmentAdapter.adapt(decoded, handler, id, name, received, payload, previewItem, receivedTime, expireDuration);
+    }
+
+    private static IAttachment<?, ?> decodeWithHandlerLegacy(
+            AttachmentHandler handler,
+            UUID id,
+            String name,
+            boolean received,
+            byte[] legacyData,
+            ItemStack previewItem,
+            @Nullable LocalDateTime receivedTime,
+            @Nullable Duration expireDuration,
+            ItemCodec codec) {
+        if (handler instanceof PaperAttachmentHandler paperHandler) {
+            return paperHandler.deserializeLegacy(id, name, received, legacyData, previewItem, receivedTime, expireDuration, codec);
+        }
+        Attachment<?> decoded = handler.deserializeLegacy(
+                id, name, received, legacyData, ApiAttachmentAdapter.safeToMailItem(previewItem), receivedTime, expireDuration);
+        return ApiAttachmentAdapter.adapt(decoded, handler, id, name, received, decoded.toNbt(), previewItem, receivedTime, expireDuration);
     }
 
     private static CompoundBinaryTag extractApiNbt(Attachment<?> attachment) {

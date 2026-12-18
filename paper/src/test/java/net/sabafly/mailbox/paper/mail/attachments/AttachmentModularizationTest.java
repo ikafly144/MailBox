@@ -7,9 +7,9 @@ import net.kyori.adventure.text.Component;
 import net.sabafly.mailbox.paper.database.ItemCodec;
 import net.sabafly.mailbox.paper.mail.IAttachment;
 import net.sabafly.mailbox.paper.module.builtin.attachments.BuiltinAttachmentsModule;
-import net.sabafly.mailbox.paper.module.extension.AttachmentHandler;
-import net.sabafly.mailbox.paper.module.extension.ExtensionRegistration;
-import net.sabafly.mailbox.paper.module.extension.ModuleExtensions;
+import net.sabafly.mailbox.paper.module.extension.PaperAttachmentHandler;
+import net.sabafly.mailbox.common.module.extension.ExtensionRegistration;
+import net.sabafly.mailbox.common.module.extension.ModuleExtensions;
 import net.sabafly.mailbox.api.attachment.AttachmentNbt;
 import net.sabafly.mailbox.api.attachment.AttachmentType;
 import net.sabafly.mailbox.api.attachment.MailAttachment;
@@ -167,7 +167,7 @@ class AttachmentModularizationTest {
         assertArrayEquals(opaqueBytes, opaqueUnknown.serialize());
 
         // 2. Registering a module handler decodes the same bytes into the module type
-        ExtensionRegistration reg = extensions.registerAttachmentHandler(new AttachmentHandler() {
+        ExtensionRegistration reg = extensions.registerAttachmentHandler(new PaperAttachmentHandler() {
             @Override
             public AttachmentType type() {
                 return voucherType;
@@ -190,7 +190,7 @@ class AttachmentModularizationTest {
 
         // 3. Handler decode failure falls back losslessly to UnknownAttachment instead of crashing
         AttachmentType brokenType = AttachmentType.of("myplugin", "broken");
-        extensions.registerAttachmentHandler(new AttachmentHandler() {
+        extensions.registerAttachmentHandler(new PaperAttachmentHandler() {
             @Override
             public AttachmentType type() {
                 return brokenType;
@@ -553,7 +553,7 @@ class AttachmentModularizationTest {
 
             // 2. With a registered handler: routes to custom handler instead of coercing to built-in MessageAttachment
             java.util.concurrent.atomic.AtomicBoolean handlerInvoked = new java.util.concurrent.atomic.AtomicBoolean(false);
-            extensions.registerAttachmentHandler(new AttachmentHandler() {
+            extensions.registerAttachmentHandler(new PaperAttachmentHandler() {
                 @Override
                 public AttachmentType type() {
                     return customNoticeType;

@@ -10,7 +10,13 @@ import net.sabafly.mailbox.common.concurrent.AsyncExecutor;
 import net.sabafly.mailbox.common.configuration.ConfigLoader;
 import net.sabafly.mailbox.common.event.EventBusImpl;
 import net.sabafly.mailbox.common.module.ModuleManagerImpl;
-import net.sabafly.mailbox.common.module.RuntimeExtensionRegistrar;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.minimessage.tag.Tag;
+import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;
+import net.kyori.adventure.util.TriState;
+import net.sabafly.mailbox.common.module.extension.ModuleExtensions;
+import net.sabafly.mailbox.common.notification.ChatNotificationChannel;
+import net.sabafly.mailbox.common.notification.NotificationService;
 import net.sabafly.mailbox.common.service.PlayerMailStatsCache;
 import net.sabafly.mailbox.common.service.UserLifecycleGuard;
 import net.sabafly.mailbox.common.service.UserServiceImpl;
@@ -27,10 +33,9 @@ import net.sabafly.mailbox.paper.module.builtin.placeholderapi.PlaceholderApiMod
 import net.sabafly.mailbox.paper.module.builtin.quickactions.QuickActionsModule;
 import net.sabafly.mailbox.paper.module.builtin.registration.RegistrationWizardModule;
 import net.sabafly.mailbox.paper.module.builtin.vault.VaultModule;
-import net.sabafly.mailbox.paper.module.extension.ApiExtensionBridge;
-import net.sabafly.mailbox.paper.module.extension.ModuleExtensions;
-import net.sabafly.mailbox.paper.notification.ChatNotificationChannel;
-import net.sabafly.mailbox.paper.notification.NotificationService;
+import net.sabafly.mailbox.paper.module.extension.PaperAttachmentContributors;
+import net.sabafly.mailbox.paper.utils.PlaceholderUtils;
+import net.sabafly.mailbox.paper.utils.ThreadUtils;
 import net.sabafly.mailbox.paper.schedule.ScheduleManager;
 import net.sabafly.mailbox.paper.service.MailServiceImpl;
 import net.sabafly.mailbox.paper.service.PaperUserFactory;
@@ -54,6 +59,7 @@ import java.time.Duration;
 import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
@@ -76,7 +82,7 @@ final class PaperMailBoxCore extends MailBox {
     private final Path dataDir;
     private final String version;
     private final List<String> authors;
-    private final ModuleExtensions extensions = new ModuleExtensions();
+    private final PaperAttachmentContributors attachmentContributors = new PaperAttachmentContributors();
 
     private @Nullable MailBoxPaper plugin;
     private @Nullable CommandsModule commandsModule;
@@ -106,8 +112,8 @@ final class PaperMailBoxCore extends MailBox {
         return Objects.requireNonNull(this.plugin, "MailBoxPaper plugin is not attached");
     }
 
-    ModuleExtensions extensions() {
-        return extensions;
+    PaperAttachmentContributors attachmentContributors() {
+        return attachmentContributors;
     }
 
     NotificationService notificationService() {
@@ -160,11 +166,6 @@ final class PaperMailBoxCore extends MailBox {
     }
 
     @Override
-    protected RuntimeExtensionRegistrar createRuntimeExtensionRegistrar() {
-        return new ApiExtensionBridge(extensions);
-    }
-
-    @Override
     protected Collection<String> reservedPlatformBuiltinIds() {
         return PAPER_STAGE2_BUILTIN_IDS;
     }
@@ -190,12 +191,44 @@ final class PaperMailBoxCore extends MailBox {
             ModuleManagerImpl moduleManager) {
         MailBoxPaper host = requirePlugin();
 
-        extensions.registerNotificationChannel(new ChatNotificationChannel(MailBoxPaper::messages));
+        extensions.registerNotificationChannel(new ChatNotificationChannel(
+                MailBoxPaper::messages,
+                uuid -> Optional.ofNullable(Bukkit.getPlayer(uuid)),
+                (uuid, task) -> {
+                    Player p = Bukkit.getPlayer(uuid);
+                    if (p != null) {
+                        ThreadUtils.runSync(p, task);
+                    }
+                },
+                (uuid, template, count) -> {
+                    Player p = Bukkit.getPlayer(uuid);
+                    return p != null
+                            ? PlaceholderUtils.deserialize(
+                                    p,
+                                    template,
+                                    TagResolver.builder().tag("count", Tag.inserting(Component.text(count))).build())
+                                    .asComponent()
+                            : Component.empty();
+                },
+                (uuid, template, command) -> {
+                    Player p = Bukkit.getPlayer(uuid);
+                    return p != null
+                            ? PlaceholderUtils.deserialize(
+                                    p,
+                                    template,
+                                    TagResolver.builder().tag("command", Tag.inserting(Component.text(command))).build())
+                                    .asComponent()
+                            : Component.empty();
+                }));
         notificationService = new NotificationService(
                 MailBoxPaper::config,
                 MailBoxPaper::messages,
                 extensions::notificationChannels,
-                NotificationService.PreferenceStore.dataStore(dataStore.notifications()));
+                NotificationService.PreferenceStore.dataStore(dataStore.notifications()),
+                (uuid, node) -> {
+                    Player p = Bukkit.getPlayer(uuid);
+                    return p != null ? p.permissionValue(node) : TriState.NOT_SET;
+                });
 
         MailServiceImpl ms = new MailServiceImpl(
                 dataStore,

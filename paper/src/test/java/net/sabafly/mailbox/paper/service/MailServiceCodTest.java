@@ -20,8 +20,8 @@ import net.sabafly.mailbox.paper.mail.attachments.ItemAttachment;
 import net.sabafly.mailbox.paper.mail.attachments.MessageAttachment;
 import net.sabafly.mailbox.paper.mail.attachments.UnknownAttachment;
 import net.sabafly.mailbox.paper.mail.attachments.CurrencyAttachment;
-import net.sabafly.mailbox.paper.module.extension.EconomyProvider;
-import net.sabafly.mailbox.paper.module.extension.ResolvedCurrency;
+import net.sabafly.mailbox.api.extension.EconomyProvider;
+import net.sabafly.mailbox.api.extension.ResolvedCurrency;
 import net.sabafly.mailbox.paper.utils.EconomyUtils;
 import net.sabafly.mailbox.api.attachment.CurrencyId;
 import org.bukkit.World;
@@ -584,15 +584,15 @@ class MailServiceCodTest {
             @Override public java.util.Set<String> currencies() { return java.util.Set.of("gold"); }
             @Override public String currencyNamePlural(String c) { return "Gold"; }
             @Override public String format(BigDecimal a, String c) { return a + " Gold"; }
-            @Override public boolean has(Player p, BigDecimal a, String c) { return true; }
-            @Override public boolean has(Player p, @Nullable String w, BigDecimal a, String c) { return true; }
-            @Override public boolean withdraw(Player p, BigDecimal a, String c) { return withdraw(p, null, a, c); }
-            @Override public boolean withdraw(Player p, @Nullable String w, BigDecimal a, String c) {
+            @Override public boolean has(UUID p, BigDecimal a, String c) { return true; }
+            @Override public boolean has(UUID p, @Nullable String w, BigDecimal a, String c) { return true; }
+            @Override public boolean withdraw(UUID p, BigDecimal a, String c) { return withdraw(p, null, a, c); }
+            @Override public boolean withdraw(UUID p, @Nullable String w, BigDecimal a, String c) {
                 withdrawnWorlds.add(w);
                 return true;
             }
-            @Override public boolean deposit(Player p, BigDecimal a, String c) { return deposit(p, null, a, c); }
-            @Override public boolean deposit(Player p, @Nullable String w, BigDecimal a, String c) {
+            @Override public boolean deposit(UUID p, BigDecimal a, String c) { return deposit(p, null, a, c); }
+            @Override public boolean deposit(UUID p, @Nullable String w, BigDecimal a, String c) {
                 depositedWorlds.add(w);
                 return true;
             }
@@ -728,8 +728,8 @@ class MailServiceCodTest {
     @Test
     void sendFromPlayerRejectsCurrencyAttachmentWhenCurrencyPermissionDenied() {
         EconomyProvider provider = Mockito.mock(EconomyProvider.class);
-        when(provider.has(any(Player.class), any(BigDecimal.class), anyString())).thenReturn(true);
-        when(provider.withdraw(any(Player.class), any(), any(BigDecimal.class), anyString())).thenReturn(true);
+        when(provider.has(any(UUID.class), any(BigDecimal.class), anyString())).thenReturn(true);
+        when(provider.withdraw(any(UUID.class), any(), any(BigDecimal.class), anyString())).thenReturn(true);
 
         CurrencyId goldId = CurrencyId.parse("vault2:gold");
         CurrencyId gemsId = CurrencyId.parse("vault2:gems");
@@ -776,7 +776,7 @@ class MailServiceCodTest {
 
         assertThrowsMailException(MailException.ErrorCode.PERMISSION_DENIED, () ->
                 service.sendFromPlayer(sellerPlayer, buyerUser, "Denied", "body", List.of(deniedAttachment)).join());
-        Mockito.verify(provider, Mockito.never()).withdraw(any(Player.class), any(), any(BigDecimal.class), anyString());
+        Mockito.verify(provider, Mockito.never()).withdraw(any(UUID.class), any(), any(BigDecimal.class), anyString());
 
         Mail sent = service.sendFromPlayer(sellerPlayer, buyerUser, "Allowed", "body", List.of(allowedAttachment)).join();
         assertEquals(1, sent.attachments().size());
