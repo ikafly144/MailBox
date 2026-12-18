@@ -1,5 +1,7 @@
 package net.sabafly.mailbox.common.service;
 
+import net.kyori.adventure.audience.Audience;
+import net.kyori.adventure.text.Component;
 import net.kyori.adventure.util.TriState;
 import net.sabafly.mailbox.common.mail.CommonAttachment;
 import org.jspecify.annotations.NullMarked;
@@ -7,6 +9,7 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -40,6 +43,38 @@ public interface PlayerRuntime {
 
     default void runSync(UUID playerId, Runnable task) {
         scheduleSync(playerId, task, () -> {});
+    }
+
+    /**
+     * Returns the Adventure {@link Audience} for an online player, if available.
+     */
+    default Optional<Audience> audience(UUID playerId) {
+        return Optional.empty();
+    }
+
+    /**
+     * Sends a message to an online player if they are currently connected.
+     */
+    default void sendMessage(UUID playerId, Component message) {
+        audience(playerId).ifPresent(a -> a.sendMessage(message));
+    }
+
+    /**
+     * Dispatches a command as the server console on the appropriate platform thread.
+     *
+     * @return {@code true} if the command was accepted/scheduled, {@code false} if unsupported
+     */
+    default boolean dispatchConsoleCommand(String command) {
+        return false;
+    }
+
+    /**
+     * Dispatches a command as the specified online player on their owning platform thread.
+     *
+     * @return {@code true} if the command was accepted/scheduled, {@code false} if offline or unsupported
+     */
+    default boolean dispatchPlayerCommand(UUID playerId, String command) {
+        return false;
     }
 
     boolean checkAttachmentRequirement(UUID playerId, CommonAttachment<?> attachment);

@@ -29,13 +29,20 @@ import net.sabafly.mailbox.common.module.RuntimeExtensionRegistrar;
 import net.sabafly.mailbox.common.module.builtin.storage.h2.H2DataStoreModule;
 import net.sabafly.mailbox.common.module.builtin.storage.mysql.MySqlDataStoreModule;
 import net.sabafly.mailbox.common.module.extension.ModuleExtensions;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.minimessage.MiniMessage;
+import net.kyori.adventure.text.minimessage.tag.Tag;
+import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;
+import net.sabafly.mailbox.common.notification.ChatNotificationChannel;
 import net.sabafly.mailbox.common.notification.NotificationService;
+import net.sabafly.mailbox.common.platform.PlatformEvent;
 import net.sabafly.mailbox.common.schedule.PlatformScheduler;
 import net.sabafly.mailbox.common.schedule.ScheduleManager;
 import net.sabafly.mailbox.common.service.MailBoxApiImpl;
 import net.sabafly.mailbox.common.service.MailServiceImpl;
 import net.sabafly.mailbox.common.service.PlayerMailStatsCache;
 import net.sabafly.mailbox.common.service.PlayerRuntime;
+import net.sabafly.mailbox.common.service.PlayerSessionCoordinator;
 import net.sabafly.mailbox.common.service.TemplateServiceImpl;
 import net.sabafly.mailbox.common.service.UserLifecycleGuard;
 import net.sabafly.mailbox.common.service.UserServiceImpl;
@@ -91,6 +98,7 @@ public abstract class MailBox {
     protected @Nullable AsyncExecutor storageExecutor;
     protected @Nullable DataStore dataStore;
     protected @Nullable PlayerRuntime playerRuntime;
+    protected @Nullable PlayerSessionCoordinator sessionCoordinator;
     protected @Nullable StorageMapper storageMapper;
     protected @Nullable PlayerMailStatsCache statsCache;
     protected @Nullable UserLifecycleGuard lifecycleGuard;
@@ -191,6 +199,22 @@ public abstract class MailBox {
         return Objects.requireNonNull(playerRuntime, "PlayerRuntime is not initialized");
     }
 
+    public PlayerSessionCoordinator sessionCoordinator() {
+        return Objects.requireNonNull(sessionCoordinator, "PlayerSessionCoordinator is not initialized");
+    }
+
+    /**
+     * Dispatches an internal platform lifecycle event (such as player join/quit)
+     * into the shared core coordinator.
+     */
+    public void postPlatformEvent(PlatformEvent event) {
+        Objects.requireNonNull(event, "event");
+        PlayerSessionCoordinator coordinator = this.sessionCoordinator;
+        if (coordinator != null) {
+            coordinator.handle(event);
+        }
+    }
+
     public static void reload() {
         getInstance().reloadCore();
     }
@@ -270,6 +294,7 @@ public abstract class MailBox {
         this.statsCache = new PlayerMailStatsCache(this.dataStore, MailBox::config, this.playerRuntime::isOnline);
         this.lifecycleGuard = new UserLifecycleGuard();
 
+        registerDefaultNotificationChannels(this.extensions);
         registerPlatformNotificationChannels(this.extensions);
         this.notificationService = new NotificationService(
                 MailBox::config,
@@ -324,18 +349,28 @@ public abstract class MailBox {
                 manager);
         MailBoxProvider.register(this.api);
 
+        PlatformScheduler platformScheduler = Objects.requireNonNull(
+                createPlatformScheduler(), "createPlatformScheduler() returned null");
         this.scheduleManager = new ScheduleManager(
                 this.dataStore,
                 this.storageMapper,
                 this.mailService::processExpiredCodMails,
                 this.notificationService,
                 this.statsCache::invalidateAndRefresh,
-                createPlatformScheduler(),
+                platformScheduler,
                 this.playerRuntime::isOnline,
                 this.playerRuntime::onlinePlayerIds,
                 this.playerRuntime::permissionValue);
         this.scheduleManager.setLifecycleGuard(this.lifecycleGuard);
         this.scheduleManager.start();
+
+        this.sessionCoordinator = new PlayerSessionCoordinator(
+                this.scheduleManager,
+                this.statsCache,
+                this.templateService,
+                this.userService,
+                platformScheduler,
+                MailBox::config);
 
         onApiRegistered(this.api);
 
@@ -349,6 +384,7 @@ public abstract class MailBox {
     public final void onDisable() {
         SystemMailUser.setSystemNameProvider(null);
         onBeforeDisable();
+        this.sessionCoordinator = null;
         if (scheduleManager != null) {
             scheduleManager.stop();
             scheduleManager = null;
@@ -548,6 +584,26 @@ public abstract class MailBox {
 
     protected RuntimeExtensionRegistrar createRuntimeExtensionRegistrar() {
         return this.extensions;
+    }
+
+    private void registerDefaultNotificationChannels(ModuleExtensions extensions) {
+        PlayerRuntime runtime = Objects.requireNonNull(this.playerRuntime, "playerRuntime");
+        extensions.registerNotificationChannel(new ChatNotificationChannel(
+                MailBox::messages,
+                runtime::audience,
+                runtime::runSync,
+                (uuid, template, count) -> {
+                    String resolved = extensions.resolvePlaceholders(uuid, template);
+                    return MiniMessage.miniMessage().deserialize(
+                            resolved,
+                            TagResolver.builder().tag("count", Tag.inserting(Component.text(count))).build());
+                },
+                (uuid, template, command) -> {
+                    String resolved = extensions.resolvePlaceholders(uuid, template);
+                    return MiniMessage.miniMessage().deserialize(
+                            resolved,
+                            TagResolver.builder().tag("command", Tag.inserting(Component.text(command))).build());
+                }));
     }
 
     protected void registerPlatformNotificationChannels(ModuleExtensions extensions) {
