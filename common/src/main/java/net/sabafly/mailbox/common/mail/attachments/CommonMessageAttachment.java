@@ -76,8 +76,12 @@ public class CommonMessageAttachment extends BaseCommonAttachment<CommonMessageA
 
     @Override
     public void apply(UUID playerId) {
-        MailBox.tryInstance().ifPresent(core ->
-                core.playerRuntime().showNotice(playerId, getName(), message.value()));
+        MailBox core = MailBox.tryInstance()
+                .orElseThrow(() -> new IllegalStateException("MailBox core is not initialized"));
+        if (!core.playerRuntime().showNotice(playerId, getName(), message.value())) {
+            throw new IllegalStateException(
+                    "Unable to display message attachment '" + getId() + "' to player " + playerId);
+        }
     }
 
     @Override

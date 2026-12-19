@@ -4,6 +4,7 @@ import net.kyori.adventure.key.Key;
 import net.kyori.adventure.nbt.CompoundBinaryTag;
 import net.kyori.adventure.text.Component;
 import net.sabafly.mailbox.api.attachment.Attachment;
+import net.sabafly.mailbox.api.attachment.AttachmentContent;
 import net.sabafly.mailbox.api.attachment.AttachmentIcon;
 import net.sabafly.mailbox.api.attachment.AttachmentType;
 import net.sabafly.mailbox.api.attachment.CurrencyContent;
@@ -11,6 +12,7 @@ import net.sabafly.mailbox.api.attachment.CurrencyId;
 import net.sabafly.mailbox.api.attachment.MailItem;
 import net.sabafly.mailbox.api.attachment.NbtAttachmentContent;
 import net.sabafly.mailbox.api.extension.AttachmentHandler;
+import net.sabafly.mailbox.api.extension.EconomyProvider;
 import net.sabafly.mailbox.api.storage.StoredAttachment;
 import net.sabafly.mailbox.common.MailBox;
 import net.sabafly.mailbox.common.configuration.ConfigLoader;
@@ -35,6 +37,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.when;
 
 class CommonAttachmentsTest {
@@ -339,5 +342,147 @@ class CommonAttachmentsTest {
             @Override public Duration expireDuration() { return null; }
             @Override public CompoundBinaryTag toNbt() { return payload; }
         };
+    }
+
+    @Test
+    void legacyThirdPartyNonNbtAttachmentPreservesRawBytesOnResaveAndGzipCollidingMultiByteCurrencyDecodes() {
+        // #1: Third-party legacy attachment with non-NBT custom content & empty toNbt()
+        AttachmentType ticketType = AttachmentType.of("thirdparty", "ticket");
+        record TicketContent(String value) implements AttachmentContent<String> {}
+        byte[] rawTicketBytes = "TICKET-RAW-BYTES-777".getBytes(StandardCharsets.UTF_8);
+
+        AttachmentHandler ticketHandler = new AttachmentHandler() {
+            @Override public AttachmentType type() { return ticketType; }
+
+            @Override
+            public Attachment<?> deserializeNbt(
+                    UUID id, String name, boolean received, CompoundBinaryTag payload,
+                    MailItem icon, LocalDateTime receivedTime, Duration expireDuration) {
+                throw new IllegalArgumentException("NBT not used for legacy ticket");
+            }
+
+            @Override
+            public Attachment<?> deserializeLegacy(
+                    UUID id, String name, boolean received, byte[] rawPayload,
+                    MailItem icon, LocalDateTime receivedTime, Duration expireDuration) {
+                String code = new String(rawPayload, StandardCharsets.UTF_8);
+                return new Attachment<TicketContent>() {
+                    @Override public AttachmentType type() { return ticketType; }
+                    @Override public String name() { return name; }
+                    @Override public Component displayName() { return Component.text(name); }
+                    @Override public TicketContent content() { return new TicketContent(code); }
+                    @Override public MailItem icon() { return icon; }
+                    @Override public Component format() { return Component.text(code); }
+                    @Override public Duration expireDuration() { return expireDuration; }
+                };
+            }
+
+            @Override public boolean claim(UUID playerId, Attachment<?> attachment) { return true; }
+        };
+
+        ModuleExtensions extensions = new ModuleExtensions();
+        CommonBuiltinAttachmentsModule.registerDefaultHandlers(extensions);
+        extensions.registerAttachmentHandler(ticketHandler);
+        CommonAttachmentCodec codec = new CommonAttachmentCodec(
+                extensions, () -> MailItem.of(Key.key("minecraft:paper")).toGzipBytes());
+
+        CommonAttachment<?> loaded = codec.deserialize(
+                ticketType, UUID.randomUUID(), "Concert Ticket", false,
+                rawTicketBytes, AttachmentIcon.defaultIcon(), LocalDateTime.now(), null);
+        assertFalse(loaded.isUnknown());
+        assertEquals("TICKET-RAW-BYTES-777", ((TicketContent) loaded.content()).value());
+
+        // Re-save and reload: original legacy bytes must survive round-trip without turning into empty GZIP NBT
+        StoredAttachment resaved = codec.toStoredAttachment(loaded);
+        assertArrayEquals(rawTicketBytes, resaved.toBlobBytes());
+        CommonAttachment<?> reloaded = codec.fromStoredAttachment(resaved);
+        assertFalse(reloaded.isUnknown());
+        assertEquals("TICKET-RAW-BYTES-777", ((TicketContent) reloaded.content()).value());
+
+        // #2: >8-byte legacy currency payload starting with GZIP magic (0x1f8b) + currencyId
+        byte[] curStr = "vault:default".getBytes(StandardCharsets.UTF_8);
+        ByteBuffer gzipMultiBuf = ByteBuffer.allocate(8 + 2 + curStr.length);
+        gzipMultiBuf.putLong(0x1f8b000000000000L);
+        gzipMultiBuf.putShort((short) curStr.length);
+        gzipMultiBuf.put(curStr);
+        double expectedAmount = Double.longBitsToDouble(0x1f8b000000000000L);
+
+        CommonAttachment<?> decodedMultiGzip = codec.deserialize(
+                AttachmentType.CURRENCY, UUID.randomUUID(), "Gzip Multi", false,
+                gzipMultiBuf.array(), AttachmentIcon.defaultIcon(), LocalDateTime.now(), null);
+        assertInstanceOf(CommonCurrencyAttachment.class, decodedMultiGzip);
+        assertEquals(0, BigDecimal.valueOf(expectedAmount)
+                .compareTo(((CommonCurrencyAttachment) decodedMultiGzip).content().amount()));
+        assertEquals(CurrencyId.parse("vault:default"),
+                ((CommonCurrencyAttachment) decodedMultiGzip).content().currency());
+    }
+
+    @Test
+    void currencyApplyIsolatesPostDepositNotificationFailureAndMessageApplyChecksShowNotice(@TempDir Path tempDir) {
+        ConfigLoader configLoader = new ConfigLoader(tempDir);
+        configLoader.reload();
+        AtomicBoolean showNoticeResult = new AtomicBoolean(false);
+        AtomicBoolean deposited = new AtomicBoolean(false);
+
+        MailBox box = new MailBox(configLoader) {
+            @Override protected String platformId() { return "test"; }
+            @Override protected String pluginVersion() { return "1.0.0"; }
+            @Override protected List<String> pluginAuthors() { return List.of("test"); }
+            @Override protected Path dataDirectory() { return tempDir; }
+            @Override protected ClassLoader pluginClassLoader() { return getClass().getClassLoader(); }
+
+            @Override
+            protected PlayerRuntime createPlayerRuntime() {
+                PlayerRuntime runtime = mock(PlayerRuntime.class);
+                when(runtime.isOnline(org.mockito.ArgumentMatchers.any())).thenReturn(true);
+                when(runtime.playerName(org.mockito.ArgumentMatchers.any())).thenReturn("Alex");
+                doThrow(new RuntimeException("Notification channel failed"))
+                        .when(runtime).sendMessage(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+                when(runtime.showNotice(
+                        org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.any()))
+                        .thenAnswer(inv -> showNoticeResult.get());
+                return runtime;
+            }
+        };
+
+        box.onLoad();
+        box.onEnable();
+        try {
+            EconomyProvider economy = new EconomyProvider() {
+                @Override public String namespace() { return "test"; }
+                @Override public boolean isAvailable() { return true; }
+                @Override public String defaultCurrency() { return "coin"; }
+                @Override public java.util.Set<String> currencies() { return java.util.Set.of("coin"); }
+                @Override public String currencyNamePlural(String currency) { return "Coins"; }
+                @Override public String format(BigDecimal amount, String currency) { return amount.toPlainString() + " Coins"; }
+                @Override public boolean has(UUID playerId, BigDecimal amount, String currency) { return true; }
+                @Override public boolean withdraw(UUID playerId, BigDecimal amount, String currency) { return true; }
+                @Override public boolean deposit(UUID playerId, BigDecimal amount, String currency) {
+                    deposited.set(true);
+                    return true;
+                }
+            };
+            box.getExtensions().registerEconomyProvider(economy);
+
+            // #4: Post-deposit sendMessage exception must NOT fail apply()
+            CommonCurrencyAttachment currency = new CommonCurrencyAttachment(
+                    "Bonus", false, AttachmentIcon.defaultIcon(),
+                    LocalDateTime.now(), null, new BigDecimal("100"), CurrencyId.parse("test:coin"));
+            assertDoesNotThrow(() -> currency.apply(UUID.randomUUID()));
+            assertTrue(deposited.get());
+
+            // #7: CommonMessageAttachment throws if showNotice returns false, succeeds when true
+            CommonMessageAttachment msg = new CommonMessageAttachment(
+                    "Notice", false, AttachmentIcon.defaultIcon(),
+                    LocalDateTime.now(), null, Component.text("Hello"));
+            assertThrows(IllegalStateException.class, () -> msg.apply(UUID.randomUUID()));
+
+            showNoticeResult.set(true);
+            assertDoesNotThrow(() -> msg.apply(UUID.randomUUID()));
+        } finally {
+            box.onDisable();
+        }
     }
 }

@@ -102,10 +102,15 @@ public class CommonCurrencyAttachment extends BaseCommonAttachment<CommonCurrenc
             throw new IllegalStateException("Failed to deposit currency to player " + playerId);
         }
         MailBox.tryInstance().ifPresent(core -> {
-            String depositTemplate = MailBox.tryMessages().map(m -> m.deposit).orElse("Deposited {value}");
-            Component msg = miniMessage().deserialize(depositTemplate.replaceAll(
-                    "\\{value}", Matcher.quoteReplacement(resolved.format(content().amount()))));
-            core.playerRuntime().sendMessage(playerId, msg);
+            try {
+                String depositTemplate = MailBox.tryMessages().map(m -> m.deposit).orElse("Deposited {value}");
+                Component msg = miniMessage().deserialize(depositTemplate.replaceAll(
+                        "\\{value}", Matcher.quoteReplacement(resolved.format(content().amount()))));
+                core.playerRuntime().sendMessage(playerId, msg);
+            } catch (RuntimeException ignored) {
+                // Deposit already succeeded; do not propagate notification/format errors
+                // or MailServiceImpl would roll back the claimed flag and allow duplicate deposits.
+            }
         });
     }
 

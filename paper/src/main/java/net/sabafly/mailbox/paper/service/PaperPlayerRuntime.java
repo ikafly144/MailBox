@@ -80,8 +80,8 @@ public final class PaperPlayerRuntime implements PlayerRuntime {
     }
 
     @Override
-    public void showNotice(UUID playerId, Component title, Component body) {
-        scheduleSync(playerId, () -> {
+    public boolean showNotice(UUID playerId, Component title, Component body) {
+        return scheduleSync(playerId, () -> {
             Player player = findOnlinePlayer(playerId);
             if (player != null) {
                 MailBoxPaper.uiManager().openNotice(player, title, body);

@@ -100,11 +100,18 @@ public final class CommonAttachmentCodec implements AttachmentCodec {
             boolean isLegacyEightByteCurrency = type.equals(AttachmentType.CURRENCY)
                     && data.length == CommonCurrencyAttachment.LEGACY_BINARY_LENGTH;
             if (!isLegacyEightByteCurrency && AttachmentNbt.looksLikeGzip(data)) {
-                CompoundBinaryTag payload = AttachmentNbt.fromGzipBytes(data);
-                Attachment<?> decoded = handler.deserializeNbt(
-                        id, name, received, payload, icon.toMailItem(), receivedTime, expireDuration);
-                return CommonApiAttachmentAdapter.adapt(
-                        decoded, handler, id, name, received, payload, icon, receivedTime, expireDuration);
+                @Nullable CompoundBinaryTag payload = null;
+                try {
+                    payload = AttachmentNbt.fromGzipBytes(data);
+                } catch (IllegalArgumentException ignored) {
+                    // Not valid GZIP NBT (e.g., legacy binary colliding with GZIP magic); try legacy path below.
+                }
+                if (payload != null) {
+                    Attachment<?> decoded = handler.deserializeNbt(
+                            id, name, received, payload, icon.toMailItem(), receivedTime, expireDuration);
+                    return CommonApiAttachmentAdapter.adapt(
+                            decoded, handler, id, name, received, payload, icon, receivedTime, expireDuration);
+                }
             }
             // Legacy non-GZIP path: delegate to registered handler first
             try {
@@ -112,8 +119,8 @@ public final class CommonAttachmentCodec implements AttachmentCodec {
                         id, name, received, data, icon.toMailItem(), receivedTime, expireDuration);
                 if (legacyDecoded != null) {
                     CompoundBinaryTag payload = resolvePayload(legacyDecoded);
-                    return CommonApiAttachmentAdapter.adapt(
-                            legacyDecoded, handler, id, name, received, payload, icon, receivedTime, expireDuration);
+                    return CommonApiAttachmentAdapter.adaptLegacy(
+                            legacyDecoded, handler, id, name, received, payload, data, icon, receivedTime, expireDuration);
                 }
             } catch (RuntimeException ignored) {
                 // Fall through to built-in legacy decoders below if applicable

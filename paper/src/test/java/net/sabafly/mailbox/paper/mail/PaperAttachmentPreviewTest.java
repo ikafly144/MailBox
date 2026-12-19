@@ -8,14 +8,12 @@ import net.sabafly.mailbox.api.attachment.AttachmentType;
 import net.sabafly.mailbox.api.attachment.MailItem;
 import net.sabafly.mailbox.api.attachment.MessageContent;
 import net.sabafly.mailbox.api.extension.AttachmentHandler;
-import net.sabafly.mailbox.api.paper.PaperMailItems;
 import net.sabafly.mailbox.api.storage.StoredAttachment;
 import net.sabafly.mailbox.common.mail.CommonAttachment;
 import net.sabafly.mailbox.common.mail.attachments.CommonApiAttachmentAdapter;
 import net.sabafly.mailbox.common.mail.attachments.CommonMessageAttachment;
 import net.sabafly.mailbox.paper.database.ItemCodec;
 import net.sabafly.mailbox.paper.storage.PaperAttachmentCodec;
-import org.bukkit.Material;
 import org.bukkit.inventory.ItemStack;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
@@ -26,9 +24,8 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class PaperAttachmentPreviewTest {
@@ -76,36 +73,9 @@ class PaperAttachmentPreviewTest {
     }
 
     @Test
-    void paperMailItemsResolvesMinimalIdCountWithoutDataVersion() {
-        Material mockDiamond = mock(Material.class);
-        when(mockDiamond.isItem()).thenReturn(true);
-        when(mockDiamond.isAir()).thenReturn(false);
-
-        ItemStack diamondFive = mock(ItemStack.class);
-        when(diamondFive.getType()).thenReturn(mockDiamond);
-        when(diamondFive.getAmount()).thenReturn(5);
-
-        try (var mockedMaterial = Mockito.mockStatic(Material.class);
-             var mockedItemStack = Mockito.mockStatic(ItemStack.class)) {
-            mockedMaterial.when(() -> Material.matchMaterial("minecraft:diamond")).thenReturn(mockDiamond);
-            mockedItemStack.when(() -> ItemStack.of(mockDiamond, 5)).thenReturn(diamondFive);
-            mockedItemStack.when(() -> ItemStack.deserializeBytes(any()))
-                    .thenThrow(new IllegalArgumentException("DataVersion required"));
-
-            // #10: MailItem.of(Key, int) without DataVersion resolves cleanly via Material lookup
-            MailItem minimal = MailItem.of(Key.key("minecraft:diamond"), 5);
-            ItemStack result = PaperMailItems.toItemStack(minimal);
-            assertSame(diamondFive, result);
-            assertEquals(5, result.getAmount());
-            mockedItemStack.verify(() -> ItemStack.of(mockDiamond, 5));
-            mockedItemStack.verify(() -> ItemStack.deserializeBytes(any()), Mockito.never());
-        }
-    }
-
-    @Test
     void paperAttachmentCodecResolvesEmptyPreviewBytesToTypeDefault() {
-        ItemStack defaultEmerald = mock(ItemStack.class);
-        when(defaultEmerald.clone()).thenReturn(defaultEmerald);
+        ItemStack defaultPaper = mock(ItemStack.class);
+        when(defaultPaper.clone()).thenReturn(defaultPaper);
 
         ItemCodec itemCodec = mock(ItemCodec.class);
         PaperAttachmentCodec paperCodec = new PaperAttachmentCodec(itemCodec);
@@ -122,12 +92,43 @@ class PaperAttachmentPreviewTest {
 
         try (var mockedPreview = Mockito.mockStatic(PaperAttachmentPreview.class)) {
             mockedPreview.when(() -> PaperAttachmentPreview.defaultItemFor(AttachmentType.MESSAGE))
-                    .thenReturn(defaultEmerald);
+                    .thenReturn(defaultPaper);
 
             CommonAttachment<?> decoded = paperCodec.fromStoredAttachment(stored);
             assertInstanceOf(IAttachment.class, decoded);
-            assertSame(defaultEmerald, ((IAttachment<?, ?>) decoded).getPreviewItem());
+            assertSame(defaultPaper, ((IAttachment<?, ?>) decoded).getPreviewItem());
             mockedPreview.verify(() -> PaperAttachmentPreview.defaultItemFor(AttachmentType.MESSAGE));
+        }
+    }
+
+    @Test
+    void paperAttachmentCodecFallsBackWhenItemCodecRejectsCommonDataVersionAbsentPreview() {
+        ItemStack resolvedBook = mock(ItemStack.class);
+        when(resolvedBook.clone()).thenReturn(resolvedBook);
+
+        ItemCodec itemCodec = mock(ItemCodec.class);
+        when(itemCodec.deserialize(any())).thenThrow(new IllegalArgumentException("DataVersion missing"));
+        PaperAttachmentCodec paperCodec = new PaperAttachmentCodec(itemCodec);
+
+        byte[] commonPreviewBytes = MailItem.of(Key.key("minecraft:book")).toGzipBytes();
+        StoredAttachment stored = StoredAttachment.fromRawBytes(
+                UUID.randomUUID(),
+                AttachmentType.MESSAGE,
+                "Cross-Platform Mail",
+                commonPreviewBytes,
+                "Legacy body".getBytes(),
+                false,
+                LocalDateTime.now(),
+                null);
+
+        try (var mockedPreview = Mockito.mockStatic(PaperAttachmentPreview.class)) {
+            mockedPreview.when(() -> PaperAttachmentPreview.resolve(any(AttachmentIcon.class), eq(AttachmentType.MESSAGE)))
+                    .thenReturn(resolvedBook);
+
+            CommonAttachment<?> decoded = paperCodec.fromStoredAttachment(stored);
+            assertInstanceOf(IAttachment.class, decoded);
+            assertSame(resolvedBook, ((IAttachment<?, ?>) decoded).getPreviewItem());
+            mockedPreview.verify(() -> PaperAttachmentPreview.resolve(any(AttachmentIcon.class), eq(AttachmentType.MESSAGE)));
         }
     }
 }

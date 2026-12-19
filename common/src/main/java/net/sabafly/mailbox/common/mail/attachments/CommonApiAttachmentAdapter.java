@@ -32,12 +32,12 @@ public final class CommonApiAttachmentAdapter<C extends AttachmentContent<?>>
     private final UUID id;
     private final String plainName;
     private final CompoundBinaryTag payload;
+    private final byte @Nullable [] legacyFallbackBytes;
     private final AttachmentIcon icon;
     private boolean opened;
     private @Nullable LocalDateTime receivedTime;
     private @Nullable Duration expireDuration;
 
-    @SuppressWarnings("unchecked")
     public CommonApiAttachmentAdapter(
             Attachment<?> delegate,
             AttachmentHandler handler,
@@ -48,12 +48,28 @@ public final class CommonApiAttachmentAdapter<C extends AttachmentContent<?>>
             AttachmentIcon icon,
             @Nullable LocalDateTime receivedTime,
             @Nullable Duration expireDuration) {
+        this(delegate, handler, id, plainName, opened, payload, null, icon, receivedTime, expireDuration);
+    }
+
+    @SuppressWarnings("unchecked")
+    public CommonApiAttachmentAdapter(
+            Attachment<?> delegate,
+            AttachmentHandler handler,
+            UUID id,
+            String plainName,
+            boolean opened,
+            CompoundBinaryTag payload,
+            byte @Nullable [] legacyFallbackBytes,
+            AttachmentIcon icon,
+            @Nullable LocalDateTime receivedTime,
+            @Nullable Duration expireDuration) {
         this.delegate = (Attachment<C>) Objects.requireNonNull(delegate, "delegate");
         this.handler = Objects.requireNonNull(handler, "handler");
         this.id = Objects.requireNonNull(id, "id");
         this.plainName = Objects.requireNonNull(plainName, "plainName");
         this.opened = opened;
         this.payload = Objects.requireNonNull(payload, "payload");
+        this.legacyFallbackBytes = legacyFallbackBytes == null ? null : legacyFallbackBytes.clone();
         this.icon = Objects.requireNonNull(icon, "icon");
         this.receivedTime = receivedTime;
         this.expireDuration = expireDuration;
@@ -69,11 +85,25 @@ public final class CommonApiAttachmentAdapter<C extends AttachmentContent<?>>
             AttachmentIcon icon,
             @Nullable LocalDateTime receivedTime,
             @Nullable Duration expireDuration) {
+        return adaptLegacy(decoded, handler, id, name, received, payload, null, icon, receivedTime, expireDuration);
+    }
+
+    public static CommonAttachment<?> adaptLegacy(
+            Attachment<?> decoded,
+            AttachmentHandler handler,
+            UUID id,
+            String name,
+            boolean received,
+            CompoundBinaryTag payload,
+            byte @Nullable [] legacyFallbackBytes,
+            AttachmentIcon icon,
+            @Nullable LocalDateTime receivedTime,
+            @Nullable Duration expireDuration) {
         if (decoded instanceof CommonAttachment<?> common) {
             return common;
         }
         return new CommonApiAttachmentAdapter<>(
-                decoded, handler, id, name, received, payload, icon, receivedTime, expireDuration);
+                decoded, handler, id, name, received, payload, legacyFallbackBytes, icon, receivedTime, expireDuration);
     }
 
     @Override
@@ -163,6 +193,15 @@ public final class CommonApiAttachmentAdapter<C extends AttachmentContent<?>>
     }
 
     @Override
+    public byte[] serialize() {
+        CompoundBinaryTag tag = toNbt();
+        if (tag.keySet().isEmpty() && legacyFallbackBytes != null) {
+            return legacyFallbackBytes.clone();
+        }
+        return CommonAttachment.super.serialize();
+    }
+
+    @Override
     public boolean checkRequirement(UUID playerId) {
         return true;
     }
@@ -184,14 +223,14 @@ public final class CommonApiAttachmentAdapter<C extends AttachmentContent<?>>
     @Override
     public CommonApiAttachmentAdapter<C> create(boolean opened) {
         return new CommonApiAttachmentAdapter<>(
-                delegate, handler, UUID.randomUUID(), plainName, opened, payload,
+                delegate, handler, UUID.randomUUID(), plainName, opened, payload, legacyFallbackBytes,
                 icon, LocalDateTime.now(), expireDuration);
     }
 
     @Override
     public CommonApiAttachmentAdapter<C> createTemplateCopy() {
         return new CommonApiAttachmentAdapter<>(
-                delegate, handler, UUID.randomUUID(), plainName, false, payload,
+                delegate, handler, UUID.randomUUID(), plainName, false, payload, legacyFallbackBytes,
                 icon, null, expireDuration);
     }
 
@@ -251,7 +290,7 @@ public final class CommonApiAttachmentAdapter<C extends AttachmentContent<?>>
                 }
             };
             return new CommonApiAttachmentAdapter<>(
-                    pinnedDelegate, handler, id, plainName, opened, pinnedPayload,
+                    pinnedDelegate, handler, id, plainName, opened, pinnedPayload, legacyFallbackBytes,
                     icon, receivedTime, expireDuration);
         }
         return this;

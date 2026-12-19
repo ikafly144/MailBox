@@ -10,6 +10,7 @@ import org.jspecify.annotations.Nullable;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
 
 /**
  * Bidirectional converter between Paper's {@link ItemStack} and MailBox's
@@ -34,27 +35,22 @@ public final class PaperMailItems {
      * {@link ItemStack}, applying Minecraft's DataFixer migrations if needed.
      * Minimal {@code id}/{@code count}-only {@link MailItem} instances created
      * without a {@code DataVersion} tag (e.g. via {@link MailItem#of(Key, int)})
-     * are resolved directly through {@link Registry#MATERIAL}.
+     * are resolved strictly through {@link Registry#MATERIAL}.
      */
     public static ItemStack toItemStack(MailItem item) {
+        return toItemStack(item, key -> Registry.MATERIAL.get(key));
+    }
+
+    static ItemStack toItemStack(MailItem item, Function<Key, @Nullable Material> materialResolver) {
         Objects.requireNonNull(item, "item");
+        Objects.requireNonNull(materialResolver, "materialResolver");
         if (isMinimalIdCountOnly(item)) {
-            ItemStack resolved = tryResolveMaterial(item);
+            ItemStack resolved = tryResolveMaterial(item, materialResolver);
             if (resolved != null) {
                 return resolved;
             }
         }
-        try {
-            return ItemStack.deserializeBytes(item.toGzipBytes());
-        } catch (RuntimeException e) {
-            if (item.dataVersion().isEmpty()) {
-                ItemStack resolved = tryResolveMaterial(item);
-                if (resolved != null) {
-                    return resolved;
-                }
-            }
-            throw e;
-        }
+        return ItemStack.deserializeBytes(item.toGzipBytes());
     }
 
     private static boolean isMinimalIdCountOnly(MailItem item) {
@@ -73,16 +69,13 @@ public final class PaperMailItems {
         return true;
     }
 
-    private static @Nullable ItemStack tryResolveMaterial(MailItem item) {
+    private static @Nullable ItemStack tryResolveMaterial(
+            MailItem item, Function<Key, @Nullable Material> materialResolver) {
         Optional<Key> itemId = item.itemId();
         if (itemId.isEmpty()) {
             return null;
         }
-        Key key = itemId.get();
-        Material material = Material.matchMaterial(key.asString());
-        if (material == null) {
-            material = Registry.MATERIAL.get(key);
-        }
+        Material material = materialResolver.apply(itemId.get());
         if (material != null && material.isItem() && !material.isAir()) {
             return ItemStack.of(material, item.count());
         }

@@ -1,6 +1,8 @@
 package net.sabafly.mailbox.api.paper;
 
+import net.kyori.adventure.key.Key;
 import net.kyori.adventure.nbt.CompoundBinaryTag;
+import org.bukkit.Material;
 import net.sabafly.mailbox.api.MailBoxAPI;
 import net.sabafly.mailbox.api.attachment.AttachmentFactory;
 import net.sabafly.mailbox.api.attachment.MailItem;
@@ -19,6 +21,8 @@ import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.*;
 
 class PaperMailBoxTest {
@@ -93,5 +97,47 @@ class PaperMailBoxTest {
         assertEquals(expectedItem, PaperMailItems.fromItemStack(mockStack));
         paper.itemAttachment(mockStack);
         verify(attachments).item(expectedItem);
+    }
+
+    @Test
+    void paperMailItemsResolvesMinimalIdCountStrictlyAndDoesNotDegradeExtraNbt() {
+        Material mockDiamond = mock(Material.class);
+        when(mockDiamond.isItem()).thenReturn(true);
+        when(mockDiamond.isAir()).thenReturn(false);
+
+        ItemStack diamondFive = mock(ItemStack.class);
+        when(diamondFive.getType()).thenReturn(mockDiamond);
+        when(diamondFive.getAmount()).thenReturn(5);
+
+        Key minecraftDiamond = Key.key("minecraft:diamond");
+        Key customNamespaceKey = Key.key("diamond_:sword");
+
+        try (var mockedItemStack = Mockito.mockStatic(ItemStack.class)) {
+            mockedItemStack.when(() -> ItemStack.of(mockDiamond, 5)).thenReturn(diamondFive);
+            mockedItemStack.when(() -> ItemStack.deserializeBytes(any()))
+                    .thenThrow(new IllegalArgumentException("DataVersion required"));
+
+            // Minimal id/count-only MailItem without DataVersion resolves strictly by exact Key
+            ItemStack resolved = PaperMailItems.toItemStack(
+                    MailItem.of(minecraftDiamond, 5),
+                    key -> minecraftDiamond.equals(key) ? mockDiamond : null);
+            assertSame(diamondFive, resolved);
+            mockedItemStack.verify(() -> ItemStack.deserializeBytes(any()), never());
+
+            // Non-minecraft namespace key (diamond_:sword) is NOT mis-resolved to DIAMOND_SWORD (#3)
+            assertThrows(IllegalArgumentException.class, () -> PaperMailItems.toItemStack(
+                    MailItem.of(customNamespaceKey, 1),
+                    key -> minecraftDiamond.equals(key) ? mockDiamond : null));
+
+            // MailItem with extra NBT tags and no DataVersion is NOT degraded to bare material (#5)
+            MailItem withExtraTag = MailItem.of(CompoundBinaryTag.builder()
+                    .putString(MailItem.KEY_ID, "minecraft:diamond")
+                    .putInt(MailItem.KEY_COUNT, 5)
+                    .putString("custom_tag", "keep-me")
+                    .build());
+            assertThrows(IllegalArgumentException.class, () -> PaperMailItems.toItemStack(
+                    withExtraTag,
+                    key -> minecraftDiamond.equals(key) ? mockDiamond : null));
+        }
     }
 }

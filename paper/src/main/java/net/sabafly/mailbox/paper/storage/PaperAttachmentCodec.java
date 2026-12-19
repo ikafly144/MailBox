@@ -1,6 +1,8 @@
 package net.sabafly.mailbox.paper.storage;
 
 import net.sabafly.mailbox.api.attachment.Attachment;
+import net.sabafly.mailbox.api.attachment.AttachmentIcon;
+import net.sabafly.mailbox.api.attachment.MailItem;
 import net.sabafly.mailbox.api.storage.StoredAttachment;
 import net.sabafly.mailbox.common.mail.CommonAttachment;
 import net.sabafly.mailbox.common.storage.AttachmentCodec;
@@ -10,6 +12,7 @@ import net.sabafly.mailbox.paper.mail.IAttachment;
 import net.sabafly.mailbox.paper.mail.PaperAttachmentPreview;
 import org.bukkit.inventory.ItemStack;
 import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
 
 import java.util.Objects;
 
@@ -58,9 +61,7 @@ public final class PaperAttachmentCodec implements AttachmentCodec {
     public CommonAttachment<?> fromStoredAttachment(StoredAttachment stored) {
         Objects.requireNonNull(stored, "stored");
         byte[] previewBytes = stored.previewItemBytes();
-        ItemStack previewItem = (previewBytes == null || previewBytes.length == 0)
-                ? PaperAttachmentPreview.defaultItemFor(stored.type())
-                : itemCodec.deserialize(previewBytes);
+        ItemStack previewItem = resolvePreviewItem(previewBytes, stored.type());
         return IAttachment.deserialize(
                 stored.type(),
                 stored.id(),
@@ -81,5 +82,21 @@ public final class PaperAttachmentCodec implements AttachmentCodec {
     @Override
     public CommonAttachment<?> templateFromApi(Attachment<?> attachment) {
         return IAttachment.templateFromApi(attachment);
+    }
+
+    private ItemStack resolvePreviewItem(byte @Nullable [] previewBytes, net.sabafly.mailbox.api.attachment.AttachmentType type) {
+        if (previewBytes == null || previewBytes.length == 0) {
+            return PaperAttachmentPreview.defaultItemFor(type);
+        }
+        try {
+            return itemCodec.deserialize(previewBytes);
+        } catch (RuntimeException ignored) {
+            try {
+                MailItem mailItem = MailItem.fromGzipBytes(previewBytes);
+                return PaperAttachmentPreview.resolve(AttachmentIcon.of(mailItem), type);
+            } catch (RuntimeException fallbackIgnored) {
+                return PaperAttachmentPreview.defaultItemFor(type);
+            }
+        }
     }
 }
