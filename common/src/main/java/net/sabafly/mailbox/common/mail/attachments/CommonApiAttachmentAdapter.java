@@ -201,7 +201,14 @@ public final class CommonApiAttachmentAdapter<C extends AttachmentContent<?>>
         if (delegate.content() instanceof CurrencyContent currencyContent
                 && !currencyId.equals(currencyContent.currency())) {
             CurrencyContent pinnedContent = new CurrencyContent(currencyContent.amount(), currencyId);
-            CompoundBinaryTag pinnedPayload = CommonCurrencyAttachment.encodeNbt(currencyContent.amount(), currencyId);
+            CompoundBinaryTag existingNbt = toNbt();
+            CompoundBinaryTag.Builder nbtBuilder = CompoundBinaryTag.builder().put(existingNbt);
+            if (!existingNbt.keySet().contains(CommonCurrencyAttachment.NBT_KEY_AMOUNT)) {
+                nbtBuilder.putString(CommonCurrencyAttachment.NBT_KEY_AMOUNT, currencyContent.amount().toPlainString());
+            }
+            CompoundBinaryTag pinnedPayload = nbtBuilder
+                    .putString(CommonCurrencyAttachment.NBT_KEY_CURRENCY, currencyId.asString())
+                    .build();
             Attachment<CurrencyContent> pinnedDelegate = new Attachment<>() {
                 @Override
                 public AttachmentType type() {

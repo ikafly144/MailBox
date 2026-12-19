@@ -7,6 +7,7 @@ import net.sabafly.mailbox.common.storage.AttachmentCodec;
 import net.sabafly.mailbox.common.storage.StorageMapper;
 import net.sabafly.mailbox.paper.database.ItemCodec;
 import net.sabafly.mailbox.paper.mail.IAttachment;
+import net.sabafly.mailbox.paper.mail.PaperAttachmentPreview;
 import org.bukkit.inventory.ItemStack;
 import org.jspecify.annotations.NullMarked;
 
@@ -57,10 +58,9 @@ public final class PaperAttachmentCodec implements AttachmentCodec {
     public CommonAttachment<?> fromStoredAttachment(StoredAttachment stored) {
         Objects.requireNonNull(stored, "stored");
         byte[] previewBytes = stored.previewItemBytes();
-        if (previewBytes == null) {
-            previewBytes = itemCodec.fallbackPreviewBytes();
-        }
-        ItemStack previewItem = itemCodec.deserialize(previewBytes);
+        ItemStack previewItem = (previewBytes == null || previewBytes.length == 0)
+                ? PaperAttachmentPreview.defaultItemFor(stored.type())
+                : itemCodec.deserialize(previewBytes);
         return IAttachment.deserialize(
                 stored.type(),
                 stored.id(),

@@ -9,20 +9,29 @@ import net.sabafly.mailbox.api.attachment.AttachmentType;
 import net.sabafly.mailbox.api.attachment.CurrencyContent;
 import net.sabafly.mailbox.api.attachment.CurrencyId;
 import net.sabafly.mailbox.api.attachment.MailItem;
+import net.sabafly.mailbox.api.attachment.NbtAttachmentContent;
 import net.sabafly.mailbox.api.extension.AttachmentHandler;
 import net.sabafly.mailbox.api.storage.StoredAttachment;
+import net.sabafly.mailbox.common.MailBox;
+import net.sabafly.mailbox.common.configuration.ConfigLoader;
 import net.sabafly.mailbox.common.mail.CommonAttachment;
 import net.sabafly.mailbox.common.module.builtin.attachments.CommonBuiltinAttachmentsModule;
 import net.sabafly.mailbox.common.module.extension.ModuleExtensions;
+import net.sabafly.mailbox.common.service.PlayerRuntime;
 import net.sabafly.mailbox.common.storage.CommonAttachmentCodec;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.math.BigDecimal;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.mock;
@@ -58,15 +67,17 @@ class CommonAttachmentsTest {
                 extensions, () -> MailItem.of(Key.key("minecraft:paper")).toGzipBytes());
         CommonAttachmentFactory factory = new CommonAttachmentFactory();
 
-        // 1. Message
-        Attachment<?> msgApi = factory.message(Component.text("Hello Common"))
-                .name("Greeting")
-                .expireDuration(Duration.ofDays(3))
-                .build();
+        // 1. Message with Default icon preserves Default across save/reload (#6)
+        Attachment<?> msgApi = new CommonMessageAttachment(
+                "Greeting", false, AttachmentIcon.defaultIcon(),
+                LocalDateTime.now(), Duration.ofDays(3), Component.text("Hello Common"));
         CommonAttachment<?> msg = codec.fromApi(msgApi);
         StoredAttachment storedMsg = codec.toStoredAttachment(msg);
+        assertNotNull(storedMsg.previewItemBytes());
+        assertEquals(0, storedMsg.previewItemBytes().length, "Default icon should be stored as empty bytes");
         CommonAttachment<?> loadedMsg = codec.fromStoredAttachment(storedMsg);
         assertInstanceOf(CommonMessageAttachment.class, loadedMsg);
+        assertEquals(AttachmentIcon.defaultIcon(), loadedMsg.attachmentIcon());
         assertEquals("Greeting", loadedMsg.getPlainName());
         assertEquals(Duration.ofDays(3), loadedMsg.expireDuration());
         assertFalse(loadedMsg.isTemplate());
@@ -74,21 +85,26 @@ class CommonAttachmentsTest {
         assertTrue(loadedMsg.create(true).opened());
 
         // 2. Command
-        Attachment<?> cmdApi = factory.command("give %player% diamond 1").name("Reward").build();
+        Attachment<?> cmdApi = factory.command("give {player} diamond 1").name("Reward").build();
         CommonAttachment<?> cmd = codec.fromApi(cmdApi);
         CommonAttachment<?> loadedCmd = codec.fromStoredAttachment(codec.toStoredAttachment(cmd));
         assertInstanceOf(CommonCommandAttachment.class, loadedCmd);
-        assertEquals("give %player% diamond 1", ((CommonCommandAttachment) loadedCmd).content().value());
+        assertEquals("give {player} diamond 1", ((CommonCommandAttachment) loadedCmd).content().value());
 
-        // 3. Currency + withCurrency pinning
+        // 3. Currency + withCurrency pinning preserves custom name (#5)
         CurrencyId gold = CurrencyId.parse("vault:gold");
-        Attachment<?> curApi = factory.currency(new BigDecimal("125.50"), null).build();
+        Attachment<?> curApi = factory.currency(new BigDecimal("125.50"), null)
+                .name("Quest Reward")
+                .build();
         CommonAttachment<?> cur = codec.fromApi(curApi);
+        assertEquals("Quest Reward", cur.getPlainName());
         CommonAttachment<?> pinned = cur.withCurrency(gold);
         assertInstanceOf(CommonCurrencyAttachment.class, pinned);
+        assertEquals("Quest Reward", pinned.getPlainName());
         assertEquals(gold, ((CommonCurrencyAttachment) pinned).content().currency());
         CommonAttachment<?> loadedCur = codec.fromStoredAttachment(codec.toStoredAttachment(pinned));
         assertInstanceOf(CommonCurrencyAttachment.class, loadedCur);
+        assertEquals("Quest Reward", loadedCur.getPlainName());
         assertEquals(new BigDecimal("125.50"), ((CommonCurrencyAttachment) loadedCur).content().amount());
         assertEquals(gold, ((CommonCurrencyAttachment) loadedCur).content().currency());
 
@@ -106,14 +122,40 @@ class CommonAttachmentsTest {
     }
 
     @Test
-    void legacyCurrencyAndMessagePayloadsDecodeCleanly() {
+    void legacyCurrencyAndMessagePayloadsDecodeCleanlyIncludingCollisionEdgeCases() {
         // Legacy 8-byte double currency payload
         byte[] legacyDouble = ByteBuffer.allocate(8).putDouble(42.25).array();
         CommonCurrencyAttachment decodedDouble = CommonCurrencyAttachment.deserialize(
-                UUID.randomUUID(), "42.25", false, legacyDouble,
+                UUID.randomUUID(), "Legacy Cash", false, legacyDouble,
                 CommonCurrencyAttachment.DEFAULT_ICON, LocalDateTime.now(), null);
+        assertEquals("Legacy Cash", decodedDouble.getPlainName());
         assertEquals(0, BigDecimal.valueOf(42.25).compareTo(decodedDouble.content().amount()));
         assertNull(decodedDouble.content().currency());
+
+        // 8-byte legacy currency payload colliding with GZIP magic 0x1F 0x8B (#8)
+        byte[] gzipCollidingDouble = ByteBuffer.allocate(8).putLong(0x1f8b000000000000L).array();
+        double expectedGzipDouble = ByteBuffer.wrap(gzipCollidingDouble).getDouble();
+        ModuleExtensions extensions = new ModuleExtensions();
+        CommonBuiltinAttachmentsModule.registerDefaultHandlers(extensions);
+        CommonAttachmentCodec codec = new CommonAttachmentCodec(
+                extensions, () -> MailItem.of(Key.key("minecraft:paper")).toGzipBytes());
+        CommonAttachment<?> decodedGzipCollision = codec.deserialize(
+                AttachmentType.CURRENCY, UUID.randomUUID(), "Gzip Collision", false,
+                gzipCollidingDouble, AttachmentIcon.defaultIcon(), LocalDateTime.now(), null);
+        assertInstanceOf(CommonCurrencyAttachment.class, decodedGzipCollision);
+        assertEquals(0, BigDecimal.valueOf(expectedGzipDouble)
+                .compareTo(((CommonCurrencyAttachment) decodedGzipCollision).content().amount()));
+
+        // Legacy double+currencyId payload colliding with V1_MAGIC ("MBC\1") (#9)
+        byte[] currencyStrBytes = "vault:default".getBytes(StandardCharsets.UTF_8);
+        ByteBuffer v1CollisionBuf = ByteBuffer.allocate(8 + 2 + currencyStrBytes.length);
+        v1CollisionBuf.putLong(0x4d42430100000000L);
+        v1CollisionBuf.putShort((short) currencyStrBytes.length);
+        v1CollisionBuf.put(currencyStrBytes);
+        double expectedV1CollisionDouble = Double.longBitsToDouble(0x4d42430100000000L);
+        CurrencyContent decodedV1Collision = CommonCurrencyAttachment.decodePayload(v1CollisionBuf.array());
+        assertEquals(0, BigDecimal.valueOf(expectedV1CollisionDouble).compareTo(decodedV1Collision.amount()));
+        assertEquals(CurrencyId.parse("vault:default"), decodedV1Collision.currency());
 
         // V1 binary currency payload
         CurrencyId gems = CurrencyId.parse("vault:gems");
@@ -133,10 +175,16 @@ class CommonAttachmentsTest {
     }
 
     @Test
-    void commonApiAttachmentAdapterPinsCurrencyAndDelegatesClaim() {
+    void commonApiAttachmentAdapterPinsCurrencyPreservingExtraNbtAndDelegatesClaim() {
         AttachmentHandler handler = mock(AttachmentHandler.class);
         UUID playerId = UUID.randomUUID();
         CurrencyId gold = CurrencyId.parse("vault:gold");
+
+        CompoundBinaryTag extraNbt = CompoundBinaryTag.builder()
+                .putString("amount", "50")
+                .putString("issuer", "guild-bank")
+                .putInt("tier", 3)
+                .build();
 
         Attachment<CurrencyContent> raw = new Attachment<>() {
             @Override public AttachmentType type() { return AttachmentType.CURRENCY; }
@@ -146,19 +194,150 @@ class CommonAttachmentsTest {
             @Override public MailItem icon() { return null; }
             @Override public Component format() { return Component.text("50 Gold"); }
             @Override public Duration expireDuration() { return null; }
+            @Override public CompoundBinaryTag toNbt() { return extraNbt; }
         };
 
         CommonApiAttachmentAdapter<CurrencyContent> adapter = new CommonApiAttachmentAdapter<>(
                 raw, handler, UUID.randomUUID(), "50 Gold", false,
-                CommonCurrencyAttachment.encodeNbt(BigDecimal.valueOf(50), null),
-                AttachmentIcon.defaultIcon(), LocalDateTime.now(), null);
+                extraNbt, AttachmentIcon.defaultIcon(), LocalDateTime.now(), null);
 
         CommonApiAttachmentAdapter<CurrencyContent> pinned = adapter.withCurrency(gold);
         assertNotSame(adapter, pinned);
         assertEquals(gold, pinned.content().currency());
         assertEquals("vault:gold", pinned.toNbt().getString("currency"));
+        // Third-party extra NBT fields must be preserved (#2)
+        assertEquals("guild-bank", pinned.toNbt().getString("issuer"));
+        assertEquals(3, pinned.toNbt().getInt("tier"));
 
         when(handler.claim(playerId, raw)).thenReturn(true);
         assertDoesNotThrow(() -> adapter.apply(playerId));
+    }
+
+    @Test
+    void thirdPartyLegacyDeserializerAndConsistentUuidInCommonAttachmentCodec() {
+        AttachmentType voucherType = AttachmentType.of("thirdparty", "voucher");
+        AtomicReference<UUID> receivedNbtUuid = new AtomicReference<>();
+        AtomicBoolean claimedLegacy = new AtomicBoolean(false);
+
+        AttachmentHandler handler = new AttachmentHandler() {
+            @Override
+            public AttachmentType type() {
+                return voucherType;
+            }
+
+            @Override
+            public Attachment<?> deserializeNbt(
+                    UUID id, String name, boolean received, CompoundBinaryTag payload,
+                    MailItem icon, LocalDateTime receivedTime, Duration expireDuration) {
+                receivedNbtUuid.set(id);
+                return simpleVoucher(voucherType, name, payload);
+            }
+
+            @Override
+            public Attachment<?> deserializeLegacy(
+                    UUID id, String name, boolean received, byte[] rawPayload,
+                    MailItem icon, LocalDateTime receivedTime, Duration expireDuration) {
+                String code = new String(rawPayload, StandardCharsets.UTF_8);
+                return simpleVoucher(voucherType, name,
+                        CompoundBinaryTag.builder().putString("code", code).build());
+            }
+
+            @Override
+            public boolean claim(UUID playerId, Attachment<?> attachment) {
+                claimedLegacy.set(true);
+                return true;
+            }
+        };
+
+        ModuleExtensions extensions = new ModuleExtensions();
+        extensions.registerAttachmentHandler(handler);
+        CommonAttachmentCodec codec = new CommonAttachmentCodec(
+                extensions, () -> MailItem.of(Key.key("minecraft:paper")).toGzipBytes());
+
+        // #4: Non-GZIP legacy bytes delegate to registered third-party handler.deserializeLegacy
+        byte[] rawLegacy = "LEGACY-CODE-99".getBytes(StandardCharsets.UTF_8);
+        CommonAttachment<?> decodedLegacy = codec.deserialize(
+                voucherType, UUID.randomUUID(), "Old Voucher", false,
+                rawLegacy, AttachmentIcon.defaultIcon(), LocalDateTime.now(), null);
+        assertFalse(decodedLegacy.isUnknown());
+        assertEquals("LEGACY-CODE-99", decodedLegacy.toNbt().getString("code"));
+        decodedLegacy.apply(UUID.randomUUID());
+        assertTrue(claimedLegacy.get());
+
+        // #7: convertApi passes the exact same UUID to handler.deserializeNbt and adapter
+        Attachment<?> rawApi = simpleVoucher(voucherType, "Fresh Voucher",
+                CompoundBinaryTag.builder().putString("code", "NEW-1").build());
+        CommonAttachment<?> adapted = codec.fromApi(rawApi);
+        assertNotNull(receivedNbtUuid.get());
+        assertEquals(receivedNbtUuid.get(), adapted.getId());
+
+        // #7 (Unknown -> resolved branch): same UUID passed to deserializeNbt and adapter
+        receivedNbtUuid.set(null);
+        CommonUnknownAttachment unknown = CommonUnknownAttachment.fromNbt(
+                UUID.randomUUID(), "Deferred Voucher", voucherType, false,
+                CompoundBinaryTag.builder().putString("code", "DEF-2").build(),
+                AttachmentIcon.defaultIcon(), LocalDateTime.now(), null);
+        CommonAttachment<?> resolvedFromUnknown = codec.fromApi(unknown);
+        assertNotNull(receivedNbtUuid.get());
+        assertEquals(receivedNbtUuid.get(), resolvedFromUnknown.getId());
+    }
+
+    @Test
+    void commandAttachmentThrowsWhenConsoleCommandRejected(@TempDir Path tempDir) {
+        ConfigLoader configLoader = new ConfigLoader(tempDir);
+        configLoader.reload();
+        AtomicBoolean acceptCommand = new AtomicBoolean(false);
+        AtomicReference<String> lastDispatched = new AtomicReference<>();
+
+        MailBox box = new MailBox(configLoader) {
+            @Override protected String platformId() { return "test"; }
+            @Override protected String pluginVersion() { return "1.0.0"; }
+            @Override protected List<String> pluginAuthors() { return List.of("test"); }
+            @Override protected Path dataDirectory() { return tempDir; }
+            @Override protected ClassLoader pluginClassLoader() { return getClass().getClassLoader(); }
+
+            @Override
+            protected PlayerRuntime createPlayerRuntime() {
+                PlayerRuntime runtime = mock(PlayerRuntime.class);
+                when(runtime.isOnline(org.mockito.ArgumentMatchers.any())).thenReturn(true);
+                when(runtime.playerName(org.mockito.ArgumentMatchers.any())).thenReturn("Alex");
+                when(runtime.dispatchConsoleCommand(org.mockito.ArgumentMatchers.anyString())).thenAnswer(inv -> {
+                    lastDispatched.set(inv.getArgument(0));
+                    return acceptCommand.get();
+                });
+                return runtime;
+            }
+        };
+
+        box.onLoad();
+        box.onEnable();
+        try {
+            CommonCommandAttachment attachment = new CommonCommandAttachment(
+                    "Reward", false, AttachmentIcon.defaultIcon(),
+                    LocalDateTime.now(), null, "give {player} diamond 1");
+
+            // #3: false return value must throw so MailServiceImpl rolls back claimed state
+            assertThrows(IllegalStateException.class, () -> attachment.apply(UUID.randomUUID()));
+            assertEquals("execute as Alex run give Alex diamond 1", lastDispatched.get());
+
+            acceptCommand.set(true);
+            assertDoesNotThrow(() -> attachment.apply(UUID.randomUUID()));
+        } finally {
+            box.onDisable();
+        }
+    }
+
+    private static Attachment<NbtAttachmentContent> simpleVoucher(
+            AttachmentType type, String name, CompoundBinaryTag payload) {
+        return new Attachment<>() {
+            @Override public AttachmentType type() { return type; }
+            @Override public String name() { return name; }
+            @Override public Component displayName() { return Component.text(name); }
+            @Override public NbtAttachmentContent content() { return new NbtAttachmentContent(type, payload); }
+            @Override public MailItem icon() { return null; }
+            @Override public Component format() { return Component.text(name); }
+            @Override public Duration expireDuration() { return null; }
+            @Override public CompoundBinaryTag toNbt() { return payload; }
+        };
     }
 }
