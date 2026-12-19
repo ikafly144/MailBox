@@ -14,6 +14,7 @@ import net.sabafly.mailbox.common.module.extension.ModuleExtensions;
 import net.sabafly.mailbox.paper.module.extension.PaperAttachmentHandler;
 import net.sabafly.mailbox.api.attachment.Attachment;
 import net.sabafly.mailbox.api.attachment.AttachmentContent;
+import net.sabafly.mailbox.api.attachment.AttachmentIcon;
 import net.sabafly.mailbox.api.attachment.AttachmentNbt;
 import net.sabafly.mailbox.api.attachment.AttachmentType;
 import net.sabafly.mailbox.api.attachment.CommandContent;
@@ -297,7 +298,10 @@ public interface IAttachment<T extends IAttachment<T, C>, C extends AttachmentCo
         if (attachment instanceof IAttachment<?, ?> internal) {
             return template ? internal.createTemplateCopy() : internal.create();
         }
-        ItemStack iconStack = PaperMailItems.toItemStack(attachment.icon());
+        ItemStack iconStack = attachment instanceof CommonAttachment<?> common
+                ? PaperAttachmentPreview.resolve(common)
+                : PaperAttachmentPreview.resolve(
+                        AttachmentIcon.fromNullable(attachment.icon()), attachment.type());
         AttachmentType type = attachment.type();
         AttachmentContent<?> content = attachment.content();
         if (type.equals(AttachmentType.ITEM) && content instanceof ItemContent itemContent) {

@@ -1,7 +1,9 @@
 package net.sabafly.mailbox.paper.service;
 
 import net.kyori.adventure.audience.Audience;
+import net.kyori.adventure.text.Component;
 import net.kyori.adventure.util.TriState;
+import net.sabafly.mailbox.paper.MailBoxPaper;
 import net.sabafly.mailbox.common.mail.CommonAttachment;
 import net.sabafly.mailbox.common.service.PlayerRuntime;
 import net.sabafly.mailbox.paper.mail.IAttachment;
@@ -78,6 +80,16 @@ public final class PaperPlayerRuntime implements PlayerRuntime {
     }
 
     @Override
+    public void showNotice(UUID playerId, Component title, Component body) {
+        scheduleSync(playerId, () -> {
+            Player player = findOnlinePlayer(playerId);
+            if (player != null) {
+                MailBoxPaper.uiManager().openNotice(player, title, body);
+            }
+        }, () -> {});
+    }
+
+    @Override
     public boolean dispatchConsoleCommand(String command) {
         if (Bukkit.getServer() == null) {
             return false;
@@ -109,13 +121,25 @@ public final class PaperPlayerRuntime implements PlayerRuntime {
     @Override
     public boolean checkAttachmentRequirement(UUID playerId, CommonAttachment<?> attachment) {
         Player player = findOnlinePlayer(playerId);
-        return player != null && IAttachment.asPaper(attachment).checkRequirement(player);
+        if (player == null) {
+            return false;
+        }
+        if (attachment instanceof IAttachment<?, ?> paper) {
+            return paper.checkRequirement(player);
+        }
+        return attachment.checkRequirement(playerId);
     }
 
     @Override
     public boolean consumeAttachmentRequirement(UUID playerId, CommonAttachment<?> attachment) {
         Player player = findOnlinePlayer(playerId);
-        return player != null && IAttachment.asPaper(attachment).consumeRequirement(player);
+        if (player == null) {
+            return false;
+        }
+        if (attachment instanceof IAttachment<?, ?> paper) {
+            return paper.consumeRequirement(player);
+        }
+        return attachment.consumeRequirement(playerId);
     }
 
     @Override
@@ -124,7 +148,11 @@ public final class PaperPlayerRuntime implements PlayerRuntime {
         if (player == null) {
             throw new IllegalStateException("Player is not online: " + playerId);
         }
-        IAttachment.asPaper(attachment).apply(player);
+        if (attachment instanceof IAttachment<?, ?> paper) {
+            paper.apply(player);
+        } else {
+            attachment.apply(playerId);
+        }
     }
 
     @Override
