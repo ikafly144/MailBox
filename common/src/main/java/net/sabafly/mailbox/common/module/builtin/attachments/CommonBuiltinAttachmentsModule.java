@@ -87,8 +87,17 @@ public final class CommonBuiltinAttachmentsModule implements MailBoxModule {
                 UUID id, String name, boolean received, CompoundBinaryTag payload,
                 @Nullable MailItem previewIcon, @Nullable LocalDateTime receivedTime,
                 @Nullable Duration expireDuration) {
-            AttachmentIcon icon = previewIcon != null ? AttachmentIcon.of(previewIcon) : CommonCurrencyAttachment.DEFAULT_ICON;
+            AttachmentIcon icon = AttachmentIcon.fromNullable(previewIcon);
             return CommonCurrencyAttachment.deserializeNbt(id, name, received, payload, icon, receivedTime, expireDuration);
+        }
+
+        @Override
+        public Attachment<?> deserializeLegacy(
+                UUID id, String name, boolean received, byte[] legacyData,
+                @Nullable MailItem previewIcon, @Nullable LocalDateTime receivedTime,
+                @Nullable Duration expireDuration) {
+            return CommonCurrencyAttachment.deserialize(
+                    id, name, received, legacyData, AttachmentIcon.fromNullable(previewIcon), receivedTime, expireDuration);
         }
 
         @Override
@@ -112,8 +121,17 @@ public final class CommonBuiltinAttachmentsModule implements MailBoxModule {
                 UUID id, String name, boolean received, CompoundBinaryTag payload,
                 @Nullable MailItem previewIcon, @Nullable LocalDateTime receivedTime,
                 @Nullable Duration expireDuration) {
-            AttachmentIcon icon = previewIcon != null ? AttachmentIcon.of(previewIcon) : CommonCommandAttachment.DEFAULT_ICON;
+            AttachmentIcon icon = AttachmentIcon.fromNullable(previewIcon);
             return CommonCommandAttachment.deserializeNbt(id, name, received, payload, icon, receivedTime, expireDuration);
+        }
+
+        @Override
+        public Attachment<?> deserializeLegacy(
+                UUID id, String name, boolean received, byte[] legacyData,
+                @Nullable MailItem previewIcon, @Nullable LocalDateTime receivedTime,
+                @Nullable Duration expireDuration) {
+            return CommonCommandAttachment.deserialize(
+                    id, name, received, legacyData, AttachmentIcon.fromNullable(previewIcon), receivedTime, expireDuration);
         }
 
         @Override
@@ -137,8 +155,17 @@ public final class CommonBuiltinAttachmentsModule implements MailBoxModule {
                 UUID id, String name, boolean received, CompoundBinaryTag payload,
                 @Nullable MailItem previewIcon, @Nullable LocalDateTime receivedTime,
                 @Nullable Duration expireDuration) {
-            AttachmentIcon icon = previewIcon != null ? AttachmentIcon.of(previewIcon) : CommonMessageAttachment.DEFAULT_ICON;
+            AttachmentIcon icon = AttachmentIcon.fromNullable(previewIcon);
             return CommonMessageAttachment.deserializeNbt(id, name, received, payload, icon, receivedTime, expireDuration);
+        }
+
+        @Override
+        public Attachment<?> deserializeLegacy(
+                UUID id, String name, boolean received, byte[] legacyData,
+                @Nullable MailItem previewIcon, @Nullable LocalDateTime receivedTime,
+                @Nullable Duration expireDuration) {
+            return CommonMessageAttachment.deserialize(
+                    id, name, received, legacyData, AttachmentIcon.fromNullable(previewIcon), receivedTime, expireDuration);
         }
 
         @Override

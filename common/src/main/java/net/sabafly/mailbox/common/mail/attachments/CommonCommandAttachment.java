@@ -83,7 +83,12 @@ public class CommonCommandAttachment extends BaseCommonAttachment<CommonCommandA
         if (matcher.find()) {
             cmd = matcher.replaceAll(Matcher.quoteReplacement(playerName));
         }
-        runtime.dispatchConsoleCommand("execute as " + playerName + " run " + cmd);
+        String dispatchedCommand = "execute as " + playerName + " run " + cmd;
+        if (!runtime.dispatchConsoleCommand(dispatchedCommand)) {
+            throw new IllegalStateException(
+                    "Console command was not accepted by PlayerRuntime for attachment '"
+                            + getId() + "': " + dispatchedCommand);
+        }
     }
 
     @Override

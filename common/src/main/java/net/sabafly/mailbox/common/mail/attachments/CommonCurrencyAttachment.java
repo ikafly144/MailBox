@@ -36,7 +36,9 @@ import static net.kyori.adventure.text.minimessage.MiniMessage.miniMessage;
 public class CommonCurrencyAttachment extends BaseCommonAttachment<CommonCurrencyAttachment, CurrencyContent> {
 
     public static final AttachmentIcon DEFAULT_ICON = AttachmentIcon.of(Key.key("minecraft:emerald"));
-    private static final int LEGACY_BINARY_LENGTH = 8;
+    public static final int LEGACY_BINARY_LENGTH = 8;
+    public static final String NBT_KEY_AMOUNT = "amount";
+    public static final String NBT_KEY_CURRENCY = "currency";
     private static final byte[] V1_MAGIC = { 'M', 'B', 'C', 1 };
     public static final int MAX_PLAIN_AMOUNT_LENGTH = 1024;
 
@@ -217,28 +219,42 @@ public class CommonCurrencyAttachment extends BaseCommonAttachment<CommonCurrenc
                 && data[1] == V1_MAGIC[1]
                 && data[2] == V1_MAGIC[2]
                 && data[3] == V1_MAGIC[3]) {
-            ByteBuffer buffer = ByteBuffer.wrap(data, V1_MAGIC.length, data.length - V1_MAGIC.length);
-            int amountLen = Short.toUnsignedInt(buffer.getShort());
-            if (buffer.remaining() < amountLen + 2) {
-                throw new IllegalArgumentException("Corrupted v1 currency attachment amount length: " + amountLen);
+            try {
+                ByteBuffer buffer = ByteBuffer.wrap(data, V1_MAGIC.length, data.length - V1_MAGIC.length);
+                int amountLen = Short.toUnsignedInt(buffer.getShort());
+                if (amountLen <= 0 || buffer.remaining() < amountLen + 2) {
+                    throw new IllegalArgumentException("Corrupted v1 currency attachment amount length: " + amountLen);
+                }
+                byte[] amountBytes = new byte[amountLen];
+                buffer.get(amountBytes);
+                BigDecimal amount = new BigDecimal(new String(amountBytes, StandardCharsets.UTF_8));
+                int currencyLen = Short.toUnsignedInt(buffer.getShort());
+                if (buffer.remaining() != currencyLen) {
+                    throw new IllegalArgumentException(
+                            "Corrupted v1 currency attachment currency length: expected " + currencyLen
+                                    + ", actual " + buffer.remaining());
+                }
+                @Nullable CurrencyId currency = null;
+                if (currencyLen > 0) {
+                    byte[] currencyBytes = new byte[currencyLen];
+                    buffer.get(currencyBytes);
+                    currency = CurrencyId.parse(new String(currencyBytes, StandardCharsets.UTF_8));
+                }
+                return new CurrencyContent(amount, currency);
+            } catch (IllegalArgumentException v1Failure) {
+                // Fall through in case a legacy double+currency payload starts with V1_MAGIC bytes.
+                try {
+                    return decodeLegacyDoublePayload(data);
+                } catch (IllegalArgumentException ignored) {
+                    throw v1Failure;
+                }
             }
-            byte[] amountBytes = new byte[amountLen];
-            buffer.get(amountBytes);
-            BigDecimal amount = new BigDecimal(new String(amountBytes, StandardCharsets.UTF_8));
-            int currencyLen = Short.toUnsignedInt(buffer.getShort());
-            if (buffer.remaining() != currencyLen) {
-                throw new IllegalArgumentException(
-                        "Corrupted v1 currency attachment currency length: expected " + currencyLen
-                                + ", actual " + buffer.remaining());
-            }
-            @Nullable CurrencyId currency = null;
-            if (currencyLen > 0) {
-                byte[] currencyBytes = new byte[currencyLen];
-                buffer.get(currencyBytes);
-                currency = CurrencyId.parse(new String(currencyBytes, StandardCharsets.UTF_8));
-            }
-            return new CurrencyContent(amount, currency);
         }
+
+        return decodeLegacyDoublePayload(data);
+    }
+
+    private static CurrencyContent decodeLegacyDoublePayload(byte[] data) {
 
         if (data.length < LEGACY_BINARY_LENGTH) {
             throw new IllegalArgumentException("Corrupted currency attachment payload: length " + data.length);
@@ -264,16 +280,19 @@ public class CommonCurrencyAttachment extends BaseCommonAttachment<CommonCurrenc
 
     public static CommonCurrencyAttachment deserializeNbt(
             UUID id,
-            String ignoredName,
+            @Nullable String name,
             boolean received,
             CompoundBinaryTag payload,
             AttachmentIcon icon,
             @Nullable LocalDateTime receivedTime,
             @Nullable Duration expireDuration) {
         CurrencyContent decoded = decodeNbtContent(payload);
+        String resolvedName = (name != null && !name.isBlank())
+                ? name
+                : formatSafe(decoded.amount(), decoded.currency());
         return new CommonCurrencyAttachment(
                 id,
-                formatSafe(decoded.amount(), decoded.currency()),
+                resolvedName,
                 received,
                 icon,
                 receivedTime,
@@ -284,7 +303,7 @@ public class CommonCurrencyAttachment extends BaseCommonAttachment<CommonCurrenc
 
     public static CommonCurrencyAttachment deserialize(
             UUID id,
-            String ignoredName,
+            @Nullable String name,
             boolean received,
             byte[] data,
             AttachmentIcon icon,
@@ -292,16 +311,19 @@ public class CommonCurrencyAttachment extends BaseCommonAttachment<CommonCurrenc
             @Nullable Duration expireDuration) {
         if (data.length != LEGACY_BINARY_LENGTH && AttachmentNbt.looksLikeGzip(data)) {
             try {
-                return deserializeNbt(id, ignoredName, received, AttachmentNbt.fromGzipBytes(data),
+                return deserializeNbt(id, name, received, AttachmentNbt.fromGzipBytes(data),
                         icon, receivedTime, expireDuration);
             } catch (IllegalArgumentException ignored) {
                 // Fall through to legacy decoding.
             }
         }
         CurrencyContent decoded = decodePayload(data);
+        String resolvedName = (name != null && !name.isBlank())
+                ? name
+                : formatSafe(decoded.amount(), decoded.currency());
         return new CommonCurrencyAttachment(
                 id,
-                formatSafe(decoded.amount(), decoded.currency()),
+                resolvedName,
                 received,
                 icon,
                 receivedTime,
@@ -323,9 +345,13 @@ public class CommonCurrencyAttachment extends BaseCommonAttachment<CommonCurrenc
     @Override
     public CommonCurrencyAttachment withCurrency(CurrencyId currencyId) {
         Objects.requireNonNull(currencyId, "currencyId");
+        String currentName = getPlainName();
+        String resolvedName = !currentName.isBlank()
+                ? currentName
+                : formatSafe(content().amount(), currencyId);
         return new CommonCurrencyAttachment(
                 getId(),
-                formatSafe(content().amount(), currencyId),
+                resolvedName,
                 opened(),
                 attachmentIcon(),
                 getReceivedTime(),

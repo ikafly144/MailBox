@@ -49,7 +49,9 @@ public final class CommonAttachmentCodec implements AttachmentCodec {
         Objects.requireNonNull(attachment, "attachment");
         byte[] previewBytes = attachment.serializePreviewBytes();
         if (previewBytes == null) {
-            previewBytes = fallbackPreviewBytes.get();
+            previewBytes = attachment.attachmentIcon() instanceof AttachmentIcon.Default
+                    ? new byte[0]
+                    : fallbackPreviewBytes.get();
         }
         byte[] dataBytes = attachment.serialize();
         return StoredAttachment.fromRawBytes(
@@ -95,12 +97,26 @@ public final class CommonAttachmentCodec implements AttachmentCodec {
         }
         AttachmentHandler handler = handlerOpt.get();
         try {
-            if (AttachmentNbt.looksLikeGzip(data)) {
+            boolean isLegacyEightByteCurrency = type.equals(AttachmentType.CURRENCY)
+                    && data.length == CommonCurrencyAttachment.LEGACY_BINARY_LENGTH;
+            if (!isLegacyEightByteCurrency && AttachmentNbt.looksLikeGzip(data)) {
                 CompoundBinaryTag payload = AttachmentNbt.fromGzipBytes(data);
                 Attachment<?> decoded = handler.deserializeNbt(
                         id, name, received, payload, icon.toMailItem(), receivedTime, expireDuration);
                 return CommonApiAttachmentAdapter.adapt(
                         decoded, handler, id, name, received, payload, icon, receivedTime, expireDuration);
+            }
+            // Legacy non-GZIP path: delegate to registered handler first
+            try {
+                @Nullable Attachment<?> legacyDecoded = handler.deserializeLegacy(
+                        id, name, received, data, icon.toMailItem(), receivedTime, expireDuration);
+                if (legacyDecoded != null) {
+                    CompoundBinaryTag payload = resolvePayload(legacyDecoded);
+                    return CommonApiAttachmentAdapter.adapt(
+                            legacyDecoded, handler, id, name, received, payload, icon, receivedTime, expireDuration);
+                }
+            } catch (RuntimeException ignored) {
+                // Fall through to built-in legacy decoders below if applicable
             }
             // Legacy non-GZIP fallback for built-in types
             if (type.equals(AttachmentType.MESSAGE)) {
@@ -140,8 +156,9 @@ public final class CommonAttachmentCodec implements AttachmentCodec {
                 AttachmentHandler handler = handlerOpt.get();
                 try {
                     LocalDateTime receivedTime = template ? null : LocalDateTime.now();
+                    UUID attachmentId = UUID.randomUUID();
                     Attachment<?> decoded = handler.deserializeNbt(
-                            UUID.randomUUID(),
+                            attachmentId,
                             unknown.getPlainName(),
                             false,
                             unknown.toNbt(),
@@ -149,7 +166,7 @@ public final class CommonAttachmentCodec implements AttachmentCodec {
                             receivedTime,
                             unknown.expireDuration());
                     return CommonApiAttachmentAdapter.adapt(
-                            decoded, handler, UUID.randomUUID(), unknown.getPlainName(), false,
+                            decoded, handler, attachmentId, unknown.getPlainName(), false,
                             unknown.toNbt(), unknown.attachmentIcon(), receivedTime, unknown.expireDuration());
                 } catch (RuntimeException ignored) {
                     // Keep as CommonUnknownAttachment
@@ -168,8 +185,9 @@ public final class CommonAttachmentCodec implements AttachmentCodec {
         if (handlerOpt.isPresent()) {
             AttachmentHandler handler = handlerOpt.get();
             try {
+                UUID attachmentId = UUID.randomUUID();
                 Attachment<?> decoded = handler.deserializeNbt(
-                        UUID.randomUUID(),
+                        attachmentId,
                         attachment.name(),
                         false,
                         payload,
@@ -177,7 +195,7 @@ public final class CommonAttachmentCodec implements AttachmentCodec {
                         receivedTime,
                         attachment.expireDuration());
                 return CommonApiAttachmentAdapter.adapt(
-                        decoded, handler, UUID.randomUUID(), attachment.name(), false,
+                        decoded, handler, attachmentId, attachment.name(), false,
                         payload, icon, receivedTime, attachment.expireDuration());
             } catch (RuntimeException ignored) {
                 // Fall through to CommonUnknownAttachment
