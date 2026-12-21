@@ -426,6 +426,9 @@ public abstract class JdbcDataStore implements DataStore {
             addIndexIfMissing(conn, meta, catalog, schema, actualTableNames, existingIndexes,
                     "mailbox_users", "idx_mailbox_users_status_type", "status, user_type");
             addIndexIfMissing(conn, meta, catalog, schema, actualTableNames, existingIndexes,
+                    "mailbox_users", "idx_mailbox_users_status_address",
+                    isMysqlDialect ? "status, address(255)" : "status, address");
+            addIndexIfMissing(conn, meta, catalog, schema, actualTableNames, existingIndexes,
                     "mailbox_users", "idx_mailbox_users_display_name",
                     isMysqlDialect ? "display_name(255)" : "display_name");
             addIndexIfMissing(conn, meta, catalog, schema, actualTableNames, existingIndexes,
@@ -1093,12 +1096,17 @@ public abstract class JdbcDataStore implements DataStore {
         }
     }
 
-    @SuppressWarnings("PatternValidation")
     public List<Key> searchUserAddresses(@Nullable String prefix, int limit) {
+        return searchUserAddresses(prefix, limit, null);
+    }
+
+    @SuppressWarnings("PatternValidation")
+    public List<Key> searchUserAddresses(@Nullable String prefix, int limit, @Nullable String afterAddress) {
         if (limit < 1) {
             throw new IllegalArgumentException("limit must be >= 1: " + limit);
         }
         String normalized = prefix == null ? "" : prefix.trim().toLowerCase(Locale.ROOT);
+        String normalizedCursor = afterAddress == null ? "" : afterAddress.trim().toLowerCase(Locale.ROOT);
         StringBuilder sql = new StringBuilder(
                 "SELECT address FROM mailbox_users WHERE address IS NOT NULL AND status = 'ACTIVE'");
         List<Object> params = new ArrayList<>();
@@ -1108,15 +1116,19 @@ public abstract class JdbcDataStore implements DataStore {
                 String valuePrefix = normalized.substring(mcPrefix.length());
                 sql.append(" AND address NOT LIKE '%:%'");
                 if (!valuePrefix.isEmpty()) {
-                    sql.append(" AND LOWER(address) LIKE ? ESCAPE '!'");
+                    sql.append(" AND address LIKE ? ESCAPE '!'");
                     params.add(escapeLike(valuePrefix) + "%");
                 }
             } else {
-                sql.append(" AND LOWER(address) LIKE ? ESCAPE '!'");
+                sql.append(" AND address LIKE ? ESCAPE '!'");
                 params.add(escapeLike(normalized) + "%");
             }
         }
-        sql.append(" ORDER BY LOWER(address) ASC LIMIT ?");
+        if (!normalizedCursor.isEmpty()) {
+            sql.append(" AND address > ?");
+            params.add(normalizedCursor);
+        }
+        sql.append(" ORDER BY status ASC, address ASC LIMIT ?");
         params.add(limit);
 
         try (Connection conn = getConnection()) {
@@ -4013,10 +4025,16 @@ public abstract class JdbcDataStore implements DataStore {
 
         @Override
         public CompletableFuture<List<Key>> searchUserAddresses(@Nullable String prefix, int limit) {
+            return searchUserAddresses(prefix, limit, null);
+        }
+
+        @Override
+        public CompletableFuture<List<Key>> searchUserAddresses(
+                @Nullable String prefix, int limit, @Nullable String afterAddress) {
             if (limit < 1) {
                 return CompletableFuture.failedFuture(new IllegalArgumentException("limit must be >= 1: " + limit));
             }
-            return supplyAsync(() -> JdbcDataStore.this.searchUserAddresses(prefix, limit));
+            return supplyAsync(() -> JdbcDataStore.this.searchUserAddresses(prefix, limit, afterAddress));
         }
     }
 

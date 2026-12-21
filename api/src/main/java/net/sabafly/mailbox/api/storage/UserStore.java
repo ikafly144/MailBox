@@ -28,7 +28,8 @@ import java.util.concurrent.CompletableFuture;
  * <p>Implementations with {@link DataStoreCapabilities#supportsGlobalUserEnumeration()}
  * set to {@code false} may fail {@link #getAllUsers()}, {@link #getAllPlayerUsers()},
  * {@link #getAllUserAddresses()}, {@link #queryUsers(UserQuery)}, {@link #countUsers(UserQuery)},
- * and {@link #searchUserAddresses(String, int)} with {@link MailException.ErrorCode#UNSUPPORTED_OPERATION}.
+ * {@link #searchUserAddresses(String, int)}, and {@link #searchUserAddresses(String, int, String)}
+ * with {@link MailException.ErrorCode#UNSUPPORTED_OPERATION}.
  * Implementations with {@link DataStoreCapabilities#supportsOfflineUserAccess()} set to
  * {@code false} are only required to serve connected registered players and recipient
  * lookups ({@link #getUser(UUID)} and {@link #getUserByAddress(Key)}) required for mail
@@ -209,6 +210,39 @@ public interface UserStore {
                 .filter(MailUser::isActive)
                 .map(MailUser::key)
                 .filter(key -> matchesAddressPrefix(key, normalized))
+                .sorted(Comparator.comparing(k -> k.asMinimalString().toLowerCase(Locale.ROOT)))
+                .limit(limit)
+                .toList());
+    }
+
+    /**
+     * Searches active user addresses matching the given prefix after an exclusive lower-bound
+     * minimal address cursor, sorted ascending by address.
+     *
+     * <p>Requires {@link DataStoreCapabilities#supportsGlobalUserEnumeration()}.
+     * When {@code afterAddress} is {@code null} or blank, this delegates to
+     * {@link #searchUserAddresses(String, int)}.
+     *
+     * @param prefix       case-insensitive address prefix (optional)
+     * @param limit        maximum number of addresses to return (must be >= 1)
+     * @param afterAddress exclusive lower-bound minimal address cursor from the previous page (optional)
+     * @return matching active user addresses strictly greater than {@code afterAddress}
+     */
+    default CompletableFuture<List<Key>> searchUserAddresses(
+            @Nullable String prefix, int limit, @Nullable String afterAddress) {
+        if (limit < 1) {
+            return CompletableFuture.failedFuture(new IllegalArgumentException("limit must be >= 1: " + limit));
+        }
+        String normalizedCursor = afterAddress == null ? "" : afterAddress.trim().toLowerCase(Locale.ROOT);
+        if (normalizedCursor.isEmpty()) {
+            return searchUserAddresses(prefix, limit);
+        }
+        String normalized = prefix == null ? "" : prefix.trim().toLowerCase(Locale.ROOT);
+        return getAllUsers().thenApply(users -> users.stream()
+                .filter(MailUser::isActive)
+                .map(MailUser::key)
+                .filter(key -> matchesAddressPrefix(key, normalized))
+                .filter(key -> key.asMinimalString().toLowerCase(Locale.ROOT).compareTo(normalizedCursor) > 0)
                 .sorted(Comparator.comparing(k -> k.asMinimalString().toLowerCase(Locale.ROOT)))
                 .limit(limit)
                 .toList());
