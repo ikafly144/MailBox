@@ -60,6 +60,24 @@ public interface PlayerRuntime {
     }
 
     /**
+     * Presents a titled notice to an online player (e.g., via a dialog UI on Paper,
+     * or falling back to chat messages on headless/proxy platforms).
+     *
+     * @return {@code true} if the notice was accepted/displayed to an available player target,
+     *         {@code false} if no display target was available
+     */
+    default boolean showNotice(UUID playerId, Component title, Component body) {
+        Optional<Audience> target = audience(playerId);
+        if (target.isEmpty()) {
+            return false;
+        }
+        Audience a = target.get();
+        a.sendMessage(title);
+        a.sendMessage(body);
+        return true;
+    }
+
+    /**
      * Dispatches a command as the server console on the appropriate platform thread.
      *
      * @return {@code true} if the command was accepted/scheduled, {@code false} if unsupported

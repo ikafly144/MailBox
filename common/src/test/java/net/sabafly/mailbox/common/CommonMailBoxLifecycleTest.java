@@ -15,6 +15,8 @@ import net.sabafly.mailbox.api.query.Page;
 import net.sabafly.mailbox.common.configuration.ConfigLoader;
 import net.sabafly.mailbox.common.module.ModuleManagerImpl;
 import net.sabafly.mailbox.common.notification.ChatNotificationChannel;
+import net.kyori.adventure.text.Component;
+import net.sabafly.mailbox.common.module.builtin.attachments.CommonBuiltinAttachmentsModule;
 import net.sabafly.mailbox.common.platform.PlatformEvent;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -109,13 +111,19 @@ class CommonMailBoxLifecycleTest {
             assertEquals(playerId, registered.id());
             assertTrue(api.users().isPlayerRegistered(playerId).join());
 
-            // 2. Send a mail via real MailServiceImpl
+            assertTrue(api.modules().isEnabled(CommonBuiltinAttachmentsModule.ID));
+
+            // 2. Send a mail with common attachments via real MailServiceImpl + CommonAttachmentCodec
             Mail sent = api.mails().send(MailDraft.builder()
                     .sender(headless.getSystemUser())
                     .receiver(registered)
                     .subject("Welcome")
                     .content("Hello from headless common core!")
+                    .attachments(List.of(
+                            api.attachments().message(Component.text("Notice body")).name("Welcome Note").build(),
+                            api.attachments().command("say hi %player%").name("Greeting Cmd").build()))
                     .build()).join();
+            assertEquals(2, sent.attachments().size());
             assertNotNull(sent.id());
             assertEquals("Welcome", sent.subject());
 

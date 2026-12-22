@@ -160,6 +160,11 @@ final class PaperMailBoxCore extends MailBox {
     }
 
     @Override
+    protected boolean enableCommonBuiltinAttachmentsModule() {
+        return false;
+    }
+
+    @Override
     protected AttachmentCodec createAttachmentCodec() {
         return PaperAttachmentCodec.DEFAULT;
     }
