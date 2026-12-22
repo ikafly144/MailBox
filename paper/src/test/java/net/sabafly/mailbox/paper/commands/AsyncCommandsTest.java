@@ -1,6 +1,6 @@
 package net.sabafly.mailbox.paper.commands;
 
-import net.sabafly.mailbox.paper.storage.PaperAttachmentCodec;
+import net.sabafly.mailbox.paper.TestStorageMappers;
 import net.kyori.adventure.key.Key;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
@@ -140,7 +140,7 @@ class AsyncCommandsTest {
                 uuids,
                 MailTemplateRef.of("EventGift"),
                 store,
-                PaperAttachmentCodec.DEFAULT_MAPPER,
+                TestStorageMappers.DEFAULT_MAPPER,
                 templateService,
                 msg,
                 IMMEDIATE_DISPATCH).join();
@@ -183,7 +183,7 @@ class AsyncCommandsTest {
                 List.of(foundId, missingId),
                 MailTemplateRef.of("Promo"),
                 store,
-                PaperAttachmentCodec.DEFAULT_MAPPER,
+                TestStorageMappers.DEFAULT_MAPPER,
                 templateService,
                 msg,
                 IMMEDIATE_DISPATCH).join();
@@ -200,7 +200,7 @@ class AsyncCommandsTest {
                 List.of(missingId),
                 MailTemplateRef.of("Promo"),
                 store,
-                PaperAttachmentCodec.DEFAULT_MAPPER,
+                TestStorageMappers.DEFAULT_MAPPER,
                 templateService,
                 msg,
                 IMMEDIATE_DISPATCH).join();
@@ -249,22 +249,22 @@ class AsyncCommandsTest {
         Messages msg = new Messages();
 
         // Create
-        MailCommands.executeTemplateCreateAsync(sender, "NewTpl", store, PaperAttachmentCodec.DEFAULT_MAPPER, msg, IMMEDIATE_DISPATCH).join();
+        MailCommands.executeTemplateCreateAsync(sender, "NewTpl", store, TestStorageMappers.DEFAULT_MAPPER, msg, IMMEDIATE_DISPATCH).join();
         verify(templateStore).createTemplate(any(StoredMailTemplate.class));
 
         // Edit subject
         MailCommands.executeTemplateEditSubjectAsync(
-                sender, MailTemplateRef.of("Welcome"), "Renamed", store, PaperAttachmentCodec.DEFAULT_MAPPER, msg, IMMEDIATE_DISPATCH).join();
+                sender, MailTemplateRef.of("Welcome"), "Renamed", store, TestStorageMappers.DEFAULT_MAPPER, msg, IMMEDIATE_DISPATCH).join();
         verify(templateStore, times(1)).updateTemplate(any(StoredMailTemplate.class));
 
         // Edit content
         MailCommands.executeTemplateEditContentAsync(
-                sender, MailTemplateRef.of("Welcome"), "Updated body", store, PaperAttachmentCodec.DEFAULT_MAPPER, msg, IMMEDIATE_DISPATCH).join();
+                sender, MailTemplateRef.of("Welcome"), "Updated body", store, TestStorageMappers.DEFAULT_MAPPER, msg, IMMEDIATE_DISPATCH).join();
         verify(templateStore, times(2)).updateTemplate(any(StoredMailTemplate.class));
 
         // Edit sender
         MailCommands.executeTemplateEditSenderAsync(
-                sender, MailTemplateRef.of("Welcome"), new MailUserRef(aliceKey), store, PaperAttachmentCodec.DEFAULT_MAPPER, msg, IMMEDIATE_DISPATCH).join();
+                sender, MailTemplateRef.of("Welcome"), new MailUserRef(aliceKey), store, TestStorageMappers.DEFAULT_MAPPER, msg, IMMEDIATE_DISPATCH).join();
         verify(templateStore, times(3)).updateTemplate(any(StoredMailTemplate.class));
 
         // Edit COD (with currency conflict)
@@ -273,7 +273,7 @@ class AsyncCommandsTest {
         when(attachmentStore.getTemplateAttachments(templateId))
                 .thenReturn(CompletableFuture.completedFuture(List.of(currencyAtt)));
         MailCommands.executeTemplateEditCodAsync(
-                sender, MailTemplateRef.of("Welcome"), 100.0, store, PaperAttachmentCodec.DEFAULT_MAPPER, msg, IMMEDIATE_DISPATCH).join();
+                sender, MailTemplateRef.of("Welcome"), 100.0, store, TestStorageMappers.DEFAULT_MAPPER, msg, IMMEDIATE_DISPATCH).join();
         // Should NOT update template when currency attachment exists
         verify(templateStore, times(3)).updateTemplate(any(StoredMailTemplate.class));
 
@@ -281,9 +281,9 @@ class AsyncCommandsTest {
         when(attachmentStore.getTemplateAttachments(templateId))
                 .thenReturn(CompletableFuture.completedFuture(List.of()));
         MailCommands.executeTemplateAttachmentListAsync(
-                sender, MailTemplateRef.of("Welcome"), store, PaperAttachmentCodec.DEFAULT_MAPPER, msg, IMMEDIATE_DISPATCH).join();
+                sender, MailTemplateRef.of("Welcome"), store, TestStorageMappers.DEFAULT_MAPPER, msg, IMMEDIATE_DISPATCH).join();
         MailCommands.executeTemplateAttachmentDeleteAsync(
-                sender, MailTemplateRef.of("Welcome"), 0, store, PaperAttachmentCodec.DEFAULT_MAPPER, msg, IMMEDIATE_DISPATCH).join();
+                sender, MailTemplateRef.of("Welcome"), 0, store, TestStorageMappers.DEFAULT_MAPPER, msg, IMMEDIATE_DISPATCH).join();
         verify(attachmentStore, never()).deleteTemplateAttachment(any(), any());
 
         // Attachment add forbidden when template has COD > 0
@@ -294,12 +294,12 @@ class AsyncCommandsTest {
         when(currencyAttachment.type()).thenReturn(AttachmentType.CURRENCY);
         MailCommands.executeTemplateAttachmentAddAsync(
                 sender, MailTemplateRef.of("CodTpl"), currencyAttachment, currencyAttachment,
-                store, PaperAttachmentCodec.DEFAULT_MAPPER, msg, IMMEDIATE_DISPATCH).join();
+                store, TestStorageMappers.DEFAULT_MAPPER, msg, IMMEDIATE_DISPATCH).join();
         verify(attachmentStore, never()).createTemplateAttachment(eq(templateId), any());
 
         // Delete
         MailCommands.executeTemplateDeleteAsync(
-                sender, MailTemplateRef.of("Welcome"), store, PaperAttachmentCodec.DEFAULT_MAPPER, msg, IMMEDIATE_DISPATCH).join();
+                sender, MailTemplateRef.of("Welcome"), store, TestStorageMappers.DEFAULT_MAPPER, msg, IMMEDIATE_DISPATCH).join();
         verify(templateStore).deleteTemplate(templateId);
 
         // Storage error handling
@@ -307,7 +307,7 @@ class AsyncCommandsTest {
                 .thenReturn(CompletableFuture.failedFuture(new RuntimeException("db timeout")));
         CommandSender errSender = mock(CommandSender.class);
         MailCommands.executeTemplateDeleteAsync(
-                errSender, MailTemplateRef.of("Broken"), store, PaperAttachmentCodec.DEFAULT_MAPPER, msg, IMMEDIATE_DISPATCH).join();
+                errSender, MailTemplateRef.of("Broken"), store, TestStorageMappers.DEFAULT_MAPPER, msg, IMMEDIATE_DISPATCH).join();
         ArgumentCaptor<Component> errCaptor = ArgumentCaptor.forClass(Component.class);
         verify(errSender).sendMessage(errCaptor.capture());
         assertTrue(plain(errCaptor.getValue()).contains("db timeout"));
@@ -507,7 +507,7 @@ class AsyncCommandsTest {
             long t1 = System.nanoTime();
             MailTemplateRef sendRef = MailTemplateRef.of("BenchTemplate");
             CompletableFuture<Void> sendFuture = MailCommands.executeTemplateSendAsync(
-                    sender, playerIds, sendRef, store, PaperAttachmentCodec.DEFAULT_MAPPER, templateService, msg, IMMEDIATE_DISPATCH);
+                    sender, playerIds, sendRef, store, TestStorageMappers.DEFAULT_MAPPER, templateService, msg, IMMEDIATE_DISPATCH);
             double sendAfterMainMs = (System.nanoTime() - t1) / 1_000_000.0;
             sendFuture.join();
             assertEquals(1, batchLookupCalls.get());
@@ -523,7 +523,7 @@ class AsyncCommandsTest {
             long t3 = System.nanoTime();
             MailTemplateRef editRef = MailTemplateRef.of("BenchTemplate");
             CompletableFuture<Void> editFuture = MailCommands.executeTemplateEditSubjectAsync(
-                    sender, editRef, "BenchRenamed", store, PaperAttachmentCodec.DEFAULT_MAPPER, msg, IMMEDIATE_DISPATCH);
+                    sender, editRef, "BenchRenamed", store, TestStorageMappers.DEFAULT_MAPPER, msg, IMMEDIATE_DISPATCH);
             double editAfterMainMs = (System.nanoTime() - t3) / 1_000_000.0;
             editFuture.join();
 

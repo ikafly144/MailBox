@@ -1,6 +1,5 @@
 package net.sabafly.mailbox.paper.commands.arguments;
 
-import net.sabafly.mailbox.paper.storage.PaperAttachmentCodec;
 import net.sabafly.mailbox.paper.MailBoxPaper;
 import net.sabafly.mailbox.common.mail.MailTemplateImpl;
 import net.sabafly.mailbox.common.storage.StorageMapper;
@@ -45,7 +44,7 @@ public record MailTemplateRef(String rawInput, @Nullable UUID parsedId) {
      * Resolves this template asynchronously against the active {@link DataStore}.
      */
     public CompletableFuture<Optional<MailTemplateImpl>> resolve() {
-        return resolve(MailBoxPaper.dataStore(), PaperAttachmentCodec.DEFAULT_MAPPER);
+        return resolve(MailBoxPaper.dataStore(), MailBoxPaper.storageMapper());
     }
 
     /**
@@ -75,7 +74,7 @@ public record MailTemplateRef(String rawInput, @Nullable UUID parsedId) {
      * are unsupported or {@link MailException.ErrorCode#TEMPLATE_NOT_FOUND} when absent.
      */
     public CompletableFuture<MailTemplateImpl> resolveRequired() {
-        return resolveRequired(MailBoxPaper.dataStore(), PaperAttachmentCodec.DEFAULT_MAPPER);
+        return resolveRequired(MailBoxPaper.dataStore(), MailBoxPaper.storageMapper());
     }
 
     /**

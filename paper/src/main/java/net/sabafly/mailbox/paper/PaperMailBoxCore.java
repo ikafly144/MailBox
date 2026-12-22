@@ -23,7 +23,6 @@ import net.sabafly.mailbox.paper.database.ItemCodec;
 import net.sabafly.mailbox.paper.database.UserConverter;
 import net.sabafly.mailbox.paper.listener.PlayerListener;
 import net.sabafly.mailbox.paper.mail.attachments.AttachmentFactoryImpl;
-import net.sabafly.mailbox.paper.mail.attachments.CurrencyAttachment;
 import net.sabafly.mailbox.paper.module.builtin.attachments.BuiltinAttachmentsModule;
 import net.sabafly.mailbox.paper.module.builtin.commands.CommandsModule;
 import net.sabafly.mailbox.paper.module.builtin.packetevents.PacketEventsModule;
@@ -35,7 +34,6 @@ import net.sabafly.mailbox.paper.module.extension.PaperAttachmentContributors;
 import net.sabafly.mailbox.paper.schedule.PaperPlatformScheduler;
 import net.sabafly.mailbox.paper.service.PaperPlayerRuntime;
 import net.sabafly.mailbox.paper.service.PaperUserFactory;
-import net.sabafly.mailbox.paper.storage.PaperAttachmentCodec;
 import net.sabafly.mailbox.paper.ui.core.UiManager;
 import org.bukkit.Bukkit;
 import org.bukkit.plugin.ServicePriority;
@@ -62,7 +60,7 @@ import java.util.function.Supplier;
  * Thin Paper platform adapter extending {@link MailBox}.
  *
  * <p>Supplies Paper-specific SPI implementations ({@link PaperPlayerRuntime},
- * {@link PaperAttachmentCodec}, {@link PaperPlatformScheduler},
+ * {@link PaperPlatformScheduler},
  * {@link PaperUserFactory}, {@link AttachmentFactoryImpl}, {@link UiManager}),
  * chat notification rendering, commands, listeners, and Paper built-in modules,
  * while {@link MailBox} owns core service wiring and lifecycle orchestration.</p>
@@ -160,35 +158,8 @@ final class PaperMailBoxCore extends MailBox {
     }
 
     @Override
-    protected boolean enableCommonBuiltinAttachmentsModule() {
-        return false;
-    }
-
-    @Override
-    protected AttachmentCodec createAttachmentCodec() {
-        return PaperAttachmentCodec.DEFAULT;
-    }
-
-    @Override
     protected AttachmentFactory createAttachmentFactory() {
         return new AttachmentFactoryImpl();
-    }
-
-    @Override
-    protected MailServiceImpl.PayoutAttachmentFactory createPayoutAttachmentFactory() {
-        return new MailServiceImpl.PayoutAttachmentFactory() {
-            @Override
-            public CommonAttachment<?> create(double amount, @Nullable Duration expireDuration) {
-                return create(amount, null, expireDuration);
-            }
-
-            @Override
-            public CommonAttachment<?> create(double amount, @Nullable CurrencyId currency, @Nullable Duration expireDuration) {
-                CurrencyAttachment attachment = CurrencyAttachment.createNew(BigDecimal.valueOf(amount), currency);
-                attachment.setExpireDuration(expireDuration);
-                return attachment;
-            }
-        };
     }
 
     @Override

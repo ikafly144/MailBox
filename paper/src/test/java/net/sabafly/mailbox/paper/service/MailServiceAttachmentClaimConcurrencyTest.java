@@ -2,14 +2,15 @@ package net.sabafly.mailbox.paper.service;
 
 import net.sabafly.mailbox.common.service.MailServiceImpl;
 
-import net.sabafly.mailbox.paper.storage.PaperAttachmentCodec;
+import net.sabafly.mailbox.paper.TestStorageMappers;
+import net.sabafly.mailbox.api.attachment.AttachmentIcon;
 import net.sabafly.mailbox.common.concurrent.AsyncExecutor;
 
 import net.kyori.adventure.key.Key;
 import net.sabafly.mailbox.common.configuration.Config;
 import net.sabafly.mailbox.common.configuration.Messages;
 import net.sabafly.mailbox.paper.database.ItemCodec;
-import net.sabafly.mailbox.paper.mail.IAttachment;
+import net.sabafly.mailbox.common.mail.CommonAttachment;
 import net.sabafly.mailbox.common.mail.MailImpl;
 import net.sabafly.mailbox.paper.mail.PlayerMailUser;
 import net.sabafly.mailbox.common.model.SystemMailUser;
@@ -77,6 +78,7 @@ class MailServiceAttachmentClaimConcurrencyTest {
     void setUp() {
         dummyIcon = Mockito.mock(ItemStack.class);
         when(dummyIcon.clone()).thenReturn(dummyIcon);
+        when(dummyIcon.serializeAsBytes()).thenReturn("ITEM".getBytes(StandardCharsets.UTF_8));
         ItemCodec stubCodec = new ItemCodec() {
             @Override
             public byte[] serialize(ItemStack item) {
@@ -94,7 +96,7 @@ class MailServiceAttachmentClaimConcurrencyTest {
             }
         };
 
-        mapper = PaperAttachmentCodec.mapper(stubCodec);
+        mapper = TestStorageMappers.mapper(stubCodec);
         database = new TestH2(
                 "jdbc:h2:mem:claim_concurrency_" + UUID.randomUUID() + ";mode=MySQL;DB_CLOSE_DELAY=-1");
         database.initialize().join();
@@ -147,7 +149,7 @@ class MailServiceAttachmentClaimConcurrencyTest {
                 playerRuntime,
                 Messages::new,
                 MailServiceImpl.EconomyOperations.defaultFromExtensions(),
-                (amount, expireDuration) -> { var att = net.sabafly.mailbox.paper.mail.attachments.CurrencyAttachment.createNew(java.math.BigDecimal.valueOf(amount), null); att.setExpireDuration(expireDuration); return att; },
+                (amount, expireDuration) -> { var att = net.sabafly.mailbox.common.mail.attachments.CommonCurrencyAttachment.createNew(java.math.BigDecimal.valueOf(amount), null); att.setExpireDuration(expireDuration); return att; },
                 _ -> {});
     }
 
@@ -170,8 +172,8 @@ class MailServiceAttachmentClaimConcurrencyTest {
     @Test
     void concurrentSingleClaimsInvokeApplyAtMostOnce() throws Exception {
         LocalDateTime now = LocalDateTime.now();
-        IAttachment<?, ?> attachment = new ItemAttachment(
-                UUID.randomUUID(), "Diamond", false, dummyIcon, now, Duration.ofDays(1), dummyIcon);
+        CommonAttachment<?> attachment = new ItemAttachment(
+                UUID.randomUUID(), "Diamond", false, AttachmentIcon.defaultIcon(), now, Duration.ofDays(1), dummyIcon);
         MailImpl mail = new MailImpl(UUID.randomUUID(), SystemMailUser.SYSTEM_USER, receiverUser,
                 "Prize", "body", List.of(attachment), false, now);
         database.createMail(mapper.toStoredMail(mail));
@@ -215,8 +217,8 @@ class MailServiceAttachmentClaimConcurrencyTest {
     @Test
     void concurrentSingleAndBulkClaimsInvokeApplyAtMostOnce() throws Exception {
         LocalDateTime now = LocalDateTime.now();
-        IAttachment<?, ?> attachment = new ItemAttachment(
-                UUID.randomUUID(), "Emerald", false, dummyIcon, now, Duration.ofDays(1), dummyIcon);
+        CommonAttachment<?> attachment = new ItemAttachment(
+                UUID.randomUUID(), "Emerald", false, AttachmentIcon.defaultIcon(), now, Duration.ofDays(1), dummyIcon);
         MailImpl mail = new MailImpl(UUID.randomUUID(), SystemMailUser.SYSTEM_USER, receiverUser,
                 "BulkRace", "body", List.of(attachment), false, now);
         database.createMail(mapper.toStoredMail(mail));
@@ -261,8 +263,8 @@ class MailServiceAttachmentClaimConcurrencyTest {
     @Test
     void cancelledSingleClaimRollsBackReservation() {
         LocalDateTime now = LocalDateTime.now();
-        IAttachment<?, ?> attachment = new ItemAttachment(
-                UUID.randomUUID(), "Cancellable", false, dummyIcon, now, Duration.ofDays(1), dummyIcon);
+        CommonAttachment<?> attachment = new ItemAttachment(
+                UUID.randomUUID(), "Cancellable", false, AttachmentIcon.defaultIcon(), now, Duration.ofDays(1), dummyIcon);
         MailImpl mail = new MailImpl(UUID.randomUUID(), SystemMailUser.SYSTEM_USER, receiverUser,
                 "CancelTest", "body", List.of(attachment), false, now);
         database.createMail(mapper.toStoredMail(mail));
@@ -282,8 +284,8 @@ class MailServiceAttachmentClaimConcurrencyTest {
     @Test
     void throwingApplyInSingleClaimRollsBackReservation() {
         LocalDateTime now = LocalDateTime.now();
-        IAttachment<?, ?> attachment = new ItemAttachment(
-                UUID.randomUUID(), "FailingItem", false, dummyIcon, now, Duration.ofDays(1), dummyIcon);
+        CommonAttachment<?> attachment = new ItemAttachment(
+                UUID.randomUUID(), "FailingItem", false, AttachmentIcon.defaultIcon(), now, Duration.ofDays(1), dummyIcon);
         MailImpl mail = new MailImpl(UUID.randomUUID(), SystemMailUser.SYSTEM_USER, receiverUser,
                 "ThrowTest", "body", List.of(attachment), false, now);
         database.createMail(mapper.toStoredMail(mail));
@@ -303,14 +305,14 @@ class MailServiceAttachmentClaimConcurrencyTest {
     @Test
     void bulkClaimRollsBackOnlyUnappliedAndCancelledAttachments() {
         LocalDateTime now = LocalDateTime.now();
-        IAttachment<?, ?> cancelledAtt = new ItemAttachment(
-                UUID.randomUUID(), "Att0-Cancelled", false, dummyIcon, now, Duration.ofDays(1), dummyIcon);
-        IAttachment<?, ?> appliedAtt = new ItemAttachment(
-                UUID.randomUUID(), "Att1-Applied", false, dummyIcon, now, Duration.ofDays(1), dummyIcon);
-        IAttachment<?, ?> failingAtt = new ItemAttachment(
-                UUID.randomUUID(), "Att2-Fails", false, dummyIcon, now, Duration.ofDays(1), dummyIcon);
-        IAttachment<?, ?> unreachedAtt = new ItemAttachment(
-                UUID.randomUUID(), "Att3-Unreached", false, dummyIcon, now, Duration.ofDays(1), dummyIcon);
+        CommonAttachment<?> cancelledAtt = new ItemAttachment(
+                UUID.randomUUID(), "Att0-Cancelled", false, AttachmentIcon.defaultIcon(), now, Duration.ofDays(1), dummyIcon);
+        CommonAttachment<?> appliedAtt = new ItemAttachment(
+                UUID.randomUUID(), "Att1-Applied", false, AttachmentIcon.defaultIcon(), now, Duration.ofDays(1), dummyIcon);
+        CommonAttachment<?> failingAtt = new ItemAttachment(
+                UUID.randomUUID(), "Att2-Fails", false, AttachmentIcon.defaultIcon(), now, Duration.ofDays(1), dummyIcon);
+        CommonAttachment<?> unreachedAtt = new ItemAttachment(
+                UUID.randomUUID(), "Att3-Unreached", false, AttachmentIcon.defaultIcon(), now, Duration.ofDays(1), dummyIcon);
 
         MailImpl mail = new MailImpl(UUID.randomUUID(), SystemMailUser.SYSTEM_USER, receiverUser,
                 "BulkPartialFail", "body", List.of(cancelledAtt, appliedAtt, failingAtt, unreachedAtt), false, now);

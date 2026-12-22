@@ -34,9 +34,6 @@ public final class PaperAttachmentPreview {
 
     public static ItemStack resolve(CommonAttachment<?> attachment) {
         Objects.requireNonNull(attachment, "attachment");
-        if (attachment instanceof IAttachment<?, ?> paper) {
-            return paper.getPreviewItem();
-        }
         return resolve(attachment.attachmentIcon(), attachment.getType());
     }
 

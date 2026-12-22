@@ -3,7 +3,8 @@ package net.sabafly.mailbox.paper.service;
 import net.sabafly.mailbox.common.service.MailServiceImpl;
 import net.sabafly.mailbox.common.service.TemplateServiceImpl;
 
-import net.sabafly.mailbox.paper.storage.PaperAttachmentCodec;
+import net.sabafly.mailbox.paper.TestStorageMappers;
+import net.sabafly.mailbox.api.attachment.AttachmentIcon;
 import net.sabafly.mailbox.common.concurrent.AsyncExecutor;
 
 import net.kyori.adventure.key.Key;
@@ -16,7 +17,7 @@ import net.sabafly.mailbox.common.storage.StorageMapper;
 import net.sabafly.mailbox.common.mail.MailImpl;
 import net.sabafly.mailbox.common.mail.MailTemplateImpl;
 import net.sabafly.mailbox.paper.mail.PlayerMailUser;
-import net.sabafly.mailbox.paper.mail.attachments.CommandAttachment;
+import net.sabafly.mailbox.common.mail.attachments.CommonCommandAttachment;
 import net.sabafly.mailbox.paper.mail.attachments.ItemAttachment;
 import net.sabafly.mailbox.api.event.MailMetadataUpdateEvent;
 import net.sabafly.mailbox.api.event.MailSendEvent;
@@ -87,6 +88,7 @@ class MailServiceMetadataTest {
         playerRuntime = new TestPlayerRuntime();
         dummyIcon = Mockito.mock(ItemStack.class);
         when(dummyIcon.clone()).thenReturn(dummyIcon);
+        when(dummyIcon.serializeAsBytes()).thenReturn("ITEM".getBytes(StandardCharsets.UTF_8));
 
         ItemCodec stubCodec = new ItemCodec() {
             @Override
@@ -105,7 +107,7 @@ class MailServiceMetadataTest {
             }
         };
 
-        mapper = PaperAttachmentCodec.mapper(stubCodec);
+        mapper = TestStorageMappers.mapper(stubCodec);
         database = new TestH2("jdbc:h2:mem:meta_test_" + UUID.randomUUID() + ";mode=MySQL;DB_CLOSE_DELAY=-1");
         database.initialize().join();
         executor = new AsyncExecutor("Meta-Test-Worker", 2);
@@ -142,8 +144,8 @@ class MailServiceMetadataTest {
             }
         };
 
-        MailServiceImpl.PayoutAttachmentFactory payoutFactory = (amount, expireDuration) -> new CommandAttachment(
-                "PAYOUT:" + amount, false, dummyIcon, LocalDateTime.now(), expireDuration, "payout " + amount);
+        MailServiceImpl.PayoutAttachmentFactory payoutFactory = (amount, expireDuration) -> new CommonCommandAttachment(
+                "PAYOUT:" + amount, false, AttachmentIcon.defaultIcon(), LocalDateTime.now(), expireDuration, "payout " + amount);
 
         mailService = new MailServiceImpl(
                 database,
@@ -194,13 +196,13 @@ class MailServiceMetadataTest {
         return playerRuntime.register(player);
     }
 
-    private CommandAttachment sampleCommandAttachment(String name) {
-        return new CommandAttachment(UUID.randomUUID(), name, false, dummyIcon, LocalDateTime.now(), Duration.ofDays(7),
+    private CommonCommandAttachment sampleCommandAttachment(String name) {
+        return new CommonCommandAttachment(UUID.randomUUID(), name, false, AttachmentIcon.defaultIcon(), LocalDateTime.now(), Duration.ofDays(7),
                 "say " + name);
     }
 
     private ItemAttachment sampleItemAttachment(String name) {
-        return new ItemAttachment(UUID.randomUUID(), name, false, dummyIcon, LocalDateTime.now(), Duration.ofDays(7),
+        return new ItemAttachment(UUID.randomUUID(), name, false, AttachmentIcon.defaultIcon(), LocalDateTime.now(), Duration.ofDays(7),
                 dummyIcon);
     }
 

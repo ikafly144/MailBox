@@ -1,18 +1,19 @@
 package net.sabafly.mailbox.paper.database;
 
-import net.sabafly.mailbox.paper.storage.PaperAttachmentCodec;
+import net.sabafly.mailbox.paper.TestStorageMappers;
+import net.sabafly.mailbox.api.attachment.AttachmentIcon;
 import net.kyori.adventure.key.Key;
 import net.sabafly.mailbox.common.storage.h2.H2DataStore;
 import net.sabafly.mailbox.common.storage.StorageMapper;
 import net.sabafly.mailbox.api.storage.StoredMail;
 import net.sabafly.mailbox.api.storage.StoredMailTemplate;
-import net.sabafly.mailbox.paper.mail.IAttachment;
+import net.sabafly.mailbox.common.mail.CommonAttachment;
 import net.sabafly.mailbox.common.mail.MailImpl;
 import net.sabafly.mailbox.common.mail.MailTemplateImpl;
 import net.sabafly.mailbox.paper.mail.PluginMailUser;
 import net.sabafly.mailbox.common.model.SystemMailUser;
-import net.sabafly.mailbox.paper.mail.attachments.CommandAttachment;
-import net.sabafly.mailbox.paper.mail.attachments.MessageAttachment;
+import net.sabafly.mailbox.common.mail.attachments.CommonCommandAttachment;
+import net.sabafly.mailbox.common.mail.attachments.CommonMessageAttachment;
 import net.sabafly.mailbox.paper.mail.attachments.ItemAttachment;
 import net.sabafly.mailbox.api.model.CodStatus;
 import net.sabafly.mailbox.api.model.MailMetadata;
@@ -51,6 +52,7 @@ class DatabaseQueryTest {
         void setUp() {
                 dummyIcon = Mockito.mock(ItemStack.class);
                 when(dummyIcon.clone()).thenReturn(dummyIcon);
+        when(dummyIcon.serializeAsBytes()).thenReturn("ITEM".getBytes(StandardCharsets.UTF_8));
 
                 ItemCodec stubCodec = new ItemCodec() {
                         @Override
@@ -70,7 +72,7 @@ class DatabaseQueryTest {
                 };
 
                 String jdbcUrl = "jdbc:h2:mem:db_query_test_" + UUID.randomUUID() + ";mode=MySQL;DB_CLOSE_DELAY=-1";
-                mapper = PaperAttachmentCodec.mapper(stubCodec);
+                mapper = TestStorageMappers.mapper(stubCodec);
                 database = new H2DataStore(jdbcUrl, Runnable::run);
                 database.initialize().join();
 
@@ -92,7 +94,7 @@ class DatabaseQueryTest {
                         String content,
                         boolean read,
                         LocalDateTime sentAt,
-                        List<IAttachment<?, ?>> attachments) {
+                        List<CommonAttachment<?>> attachments) {
                 MailImpl mail = new MailImpl(UUID.randomUUID(), sender, receiver, subject, content, attachments, read,
                                 sentAt);
                 database.createMail(mapper.toStoredMail(mail));
@@ -127,12 +129,12 @@ class DatabaseQueryTest {
         void filtersByReadAndUnclaimedAttachmentAndExcludesExpired() {
                 LocalDateTime now = LocalDateTime.now();
 
-                IAttachment<?, ?> unclaimedActive = new ItemAttachment(
-                                UUID.randomUUID(), "Diamond", false, dummyIcon, now, Duration.ofDays(7), dummyIcon);
-                IAttachment<?, ?> claimedAtt = new CommandAttachment(
-                                UUID.randomUUID(), "ClaimedCmd", true, dummyIcon, now, Duration.ofDays(7), "say hi");
-                IAttachment<?, ?> expiredUnclaimed = new CommandAttachment(
-                                UUID.randomUUID(), "ExpiredCmd", false, dummyIcon, now.minusHours(2),
+                CommonAttachment<?> unclaimedActive = new ItemAttachment(
+                                UUID.randomUUID(), "Diamond", false, AttachmentIcon.defaultIcon(), now, Duration.ofDays(7), dummyIcon);
+                CommonAttachment<?> claimedAtt = new CommonCommandAttachment(
+                                UUID.randomUUID(), "ClaimedCmd", true, AttachmentIcon.defaultIcon(), now, Duration.ofDays(7), "say hi");
+                CommonAttachment<?> expiredUnclaimed = new CommonCommandAttachment(
+                                UUID.randomUUID(), "ExpiredCmd", false, AttachmentIcon.defaultIcon(), now.minusHours(2),
                                 Duration.ofHours(1), "say expired");
 
                 MailImpl m1 = createMail(bob, alice, "Unclaimed Active", "c1", false, now.minusMinutes(4),
@@ -193,14 +195,14 @@ class DatabaseQueryTest {
         void codFieldsPersistFilterCasTransitionAndResetReceiveTime() {
                 LocalDateTime now = LocalDateTime.now();
 
-                IAttachment<?, ?> pendingAtt = new CommandAttachment(
-                                UUID.randomUUID(), "PendingCmd", false, dummyIcon, now.minusHours(5),
+                CommonAttachment<?> pendingAtt = new CommonCommandAttachment(
+                                UUID.randomUUID(), "PendingCmd", false, AttachmentIcon.defaultIcon(), now.minusHours(5),
                                 Duration.ofDays(7), "say pending");
-                IAttachment<?, ?> paidAtt = new CommandAttachment(
-                                UUID.randomUUID(), "PaidCmd", false, dummyIcon, now.minusHours(5), Duration.ofDays(7),
+                CommonAttachment<?> paidAtt = new CommonCommandAttachment(
+                                UUID.randomUUID(), "PaidCmd", false, AttachmentIcon.defaultIcon(), now.minusHours(5), Duration.ofDays(7),
                                 "say paid");
-                IAttachment<?, ?> expiredAtt = new CommandAttachment(
-                                UUID.randomUUID(), "ExpiredCodCmd", false, dummyIcon, now.minusHours(5),
+                CommonAttachment<?> expiredAtt = new CommonCommandAttachment(
+                                UUID.randomUUID(), "ExpiredCodCmd", false, AttachmentIcon.defaultIcon(), now.minusHours(5),
                                 Duration.ofDays(7), "say exp");
 
                 MailImpl pendingCod = new MailImpl(
@@ -421,13 +423,13 @@ class DatabaseQueryTest {
     void createMailRollsBackWhenAttachmentInsertFails() {
         UUID duplicateAttId = UUID.randomUUID();
         LocalDateTime now = LocalDateTime.now();
-        MessageAttachment firstAttachment = new MessageAttachment(
-                duplicateAttId, "Original", false, dummyIcon, now, null,
+        CommonMessageAttachment firstAttachment = new CommonMessageAttachment(
+                duplicateAttId, "Original", false, AttachmentIcon.defaultIcon(), now, null,
                 net.kyori.adventure.text.Component.text("first"));
         createMail(bob, alice, "Existing Mail", "body", false, now, List.of(firstAttachment));
 
-        MessageAttachment collidingAttachment = new MessageAttachment(
-                duplicateAttId, "Duplicate", false, dummyIcon, now, null,
+        CommonMessageAttachment collidingAttachment = new CommonMessageAttachment(
+                duplicateAttId, "Duplicate", false, AttachmentIcon.defaultIcon(), now, null,
                 net.kyori.adventure.text.Component.text("second"));
         UUID mailId = UUID.randomUUID();
         MailImpl mail = new MailImpl(
@@ -453,8 +455,8 @@ class DatabaseQueryTest {
     void attachmentUpdatesAndDeletesAreScopedByParentId() {
         LocalDateTime now = LocalDateTime.now();
         UUID attId = UUID.randomUUID();
-        MessageAttachment att = new MessageAttachment(
-                attId, "OrigName", false, dummyIcon, now, null,
+        CommonMessageAttachment att = new CommonMessageAttachment(
+                attId, "OrigName", false, AttachmentIcon.defaultIcon(), now, null,
                 net.kyori.adventure.text.Component.text("hello"));
         MailImpl mail1 = createMail(bob, alice, "Mail 1", "body", false, now, List.of(att));
         MailImpl mail2 = createMail(bob, alice, "Mail 2", "body", false, now, List.of());
@@ -474,8 +476,8 @@ class DatabaseQueryTest {
         UUID tpl1Id = UUID.randomUUID();
         UUID tpl2Id = UUID.randomUUID();
         UUID tplAttId = UUID.randomUUID();
-        MessageAttachment tplAtt = new MessageAttachment(
-                tplAttId, "TplOrig", false, dummyIcon, now, null,
+        CommonMessageAttachment tplAtt = new CommonMessageAttachment(
+                tplAttId, "TplOrig", false, AttachmentIcon.defaultIcon(), now, null,
                 net.kyori.adventure.text.Component.text("tpl"));
         net.sabafly.mailbox.common.mail.MailTemplateImpl tpl1 = new net.sabafly.mailbox.common.mail.MailTemplateImpl(
                 tpl1Id, "Tpl1", "body", List.of(tplAtt), false, bob, null, null, null, null);
@@ -521,8 +523,8 @@ class DatabaseQueryTest {
         String oversizedText = "x".repeat(300_000);
         byte[] legacyBytes = oversizedText.getBytes(java.nio.charset.StandardCharsets.UTF_8);
         UUID attId = UUID.randomUUID();
-        MessageAttachment legacyMsg = MessageAttachment.deserialize(
-                attId, "HugeLegacy", false, legacyBytes, dummyIcon, LocalDateTime.now(), null);
+        CommonMessageAttachment legacyMsg = CommonMessageAttachment.deserialize(
+                attId, "HugeLegacy", false, legacyBytes, AttachmentIcon.defaultIcon(), LocalDateTime.now(), null);
 
         MailImpl mail = createMail(bob, alice, "Huge", "body", false, LocalDateTime.now(), List.of(legacyMsg));
         assertFalse(database.getMail(mail.id()).orElseThrow().attachments().getFirst().received());
@@ -531,14 +533,14 @@ class DatabaseQueryTest {
         MailImpl reloaded = mapper.fromStoredMail(database.getMail(mail.id()).orElseThrow());
         assertTrue(reloaded.attachmentsInternal().getFirst().opened());
         assertEquals(oversizedText, net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText()
-                .serialize(((MessageAttachment) reloaded.attachmentsInternal().getFirst()).content().value()));
+                .serialize(((CommonMessageAttachment) reloaded.attachmentsInternal().getFirst()).content().value()));
     }
 
     @Test
     void tryClaimMailAttachmentSucceedsOnceUnderConcurrentCallsAndSupportsRollback() throws Exception {
         UUID attId = UUID.randomUUID();
         ItemAttachment attachment = new ItemAttachment(
-                attId, "Gem", false, dummyIcon, LocalDateTime.now(), Duration.ofDays(1), dummyIcon);
+                attId, "Gem", false, AttachmentIcon.defaultIcon(), LocalDateTime.now(), Duration.ofDays(1), dummyIcon);
         createMail(bob, alice, "AtomicClaim", "body", false, LocalDateTime.now(), List.of(attachment));
 
         int threads = 8;

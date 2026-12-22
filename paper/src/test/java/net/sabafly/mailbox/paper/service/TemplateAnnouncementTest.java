@@ -4,7 +4,8 @@ import net.sabafly.mailbox.common.service.MailServiceImpl;
 import net.sabafly.mailbox.common.service.PlayerRuntime;
 import net.sabafly.mailbox.common.service.TemplateServiceImpl;
 
-import net.sabafly.mailbox.paper.storage.PaperAttachmentCodec;
+import net.sabafly.mailbox.paper.TestStorageMappers;
+import net.sabafly.mailbox.api.attachment.AttachmentIcon;
 import net.sabafly.mailbox.common.concurrent.AsyncExecutor;
 import net.sabafly.mailbox.common.event.EventBusImpl;
 import net.sabafly.mailbox.common.service.UserLifecycleGuard;
@@ -26,8 +27,8 @@ import net.sabafly.mailbox.paper.mail.PlayerMailUser;
 import net.sabafly.mailbox.paper.mail.PluginMailUser;
 import net.sabafly.mailbox.common.model.SystemMailUser;
 import net.sabafly.mailbox.common.mail.TemplateAnnouncementImpl;
-import net.sabafly.mailbox.paper.mail.attachments.CommandAttachment;
-import net.sabafly.mailbox.paper.mail.attachments.CurrencyAttachment;
+import net.sabafly.mailbox.common.mail.attachments.CommonCommandAttachment;
+import net.sabafly.mailbox.common.mail.attachments.CommonCurrencyAttachment;
 import net.sabafly.mailbox.api.exception.MailException;
 import net.sabafly.mailbox.api.model.MailMetadata;
 import net.sabafly.mailbox.api.model.MailUser;
@@ -115,6 +116,7 @@ class TemplateAnnouncementTest {
 
         dummyIcon = Mockito.mock(ItemStack.class);
         Mockito.when(dummyIcon.clone()).thenReturn(dummyIcon);
+        Mockito.when(dummyIcon.serializeAsBytes()).thenReturn("ITEM".getBytes(StandardCharsets.UTF_8));
         ItemCodec codec = new ItemCodec() {
             @Override
             public byte[] serialize(ItemStack item) {
@@ -134,7 +136,7 @@ class TemplateAnnouncementTest {
 
         String jdbc = "jdbc:h2:mem:ann_test_" + UUID.randomUUID().toString().replace("-", "")
                 + ";mode=MySQL;DB_CLOSE_DELAY=-1";
-        mapper = PaperAttachmentCodec.mapper(codec);
+        mapper = TestStorageMappers.mapper(codec);
         database = new TestH2(jdbc);
         database.initialize().join();
 
@@ -153,7 +155,7 @@ class TemplateAnnouncementTest {
                 PlayerRuntime.headless(),
                 net.sabafly.mailbox.common.configuration.Messages::new,
                 MailServiceImpl.EconomyOperations.defaultFromExtensions(),
-                (amount, expireDuration) -> { var att = net.sabafly.mailbox.paper.mail.attachments.CurrencyAttachment.createNew(java.math.BigDecimal.valueOf(amount), null); att.setExpireDuration(expireDuration); return att; },
+                (amount, expireDuration) -> { var att = net.sabafly.mailbox.common.mail.attachments.CommonCurrencyAttachment.createNew(java.math.BigDecimal.valueOf(amount), null); att.setExpireDuration(expireDuration); return att; },
                 invalidatedPlayers::add);
         templateService = new TemplateServiceImpl(
                 database,
@@ -199,8 +201,8 @@ class TemplateAnnouncementTest {
         MailMetadata customMeta = MailMetadata.builder()
                 .put(Key.key("event", "campaign"), "winter-2026")
                 .build();
-        CommandAttachment cmdAtt = new CommandAttachment(
-                UUID.randomUUID(), "Reward", false, dummyIcon, null, Duration.ofDays(7), "give {player} diamond 1");
+        CommonCommandAttachment cmdAtt = new CommonCommandAttachment(
+                UUID.randomUUID(), "Reward", false, AttachmentIcon.defaultIcon(), null, Duration.ofDays(7), "give {player} diamond 1");
         MailTemplateImpl template = new MailTemplateImpl(
                 UUID.randomUUID(),
                 "Welcome {player}",
@@ -337,8 +339,8 @@ class TemplateAnnouncementTest {
                 ((MailException) missingAttErr.getCause()).errorCode());
 
         // COD template with Vault attachment should fail (bypass Paper ItemType deserialization via in-memory lookup)
-        CurrencyAttachment vaultAtt = new CurrencyAttachment(
-                "Coins", false, dummyIcon, null, null, new BigDecimal("50.0"));
+        CommonCurrencyAttachment vaultAtt = new CommonCurrencyAttachment(
+                "Coins", false, AttachmentIcon.defaultIcon(), null, null, new BigDecimal("50.0"), null);
         MailTemplateImpl vaultCod = new MailTemplateImpl(
                 UUID.randomUUID(), "Vault COD", "Body", List.of(vaultAtt), false,
                 SystemMailUser.SYSTEM_USER, null, null, null, null, 100.0);
@@ -464,8 +466,8 @@ class TemplateAnnouncementTest {
         MailMetadata customMeta = MailMetadata.builder()
                 .put(Key.key("event", "scale"), "batch-500")
                 .build();
-        CommandAttachment cmdAtt = new CommandAttachment(
-                UUID.randomUUID(), "Bonus", false, dummyIcon, null, Duration.ofDays(3), "give {player} emerald 5");
+        CommonCommandAttachment cmdAtt = new CommonCommandAttachment(
+                UUID.randomUUID(), "Bonus", false, AttachmentIcon.defaultIcon(), null, Duration.ofDays(3), "give {player} emerald 5");
         MailTemplateImpl template = new MailTemplateImpl(
                 UUID.randomUUID(),
                 "News for {player}",

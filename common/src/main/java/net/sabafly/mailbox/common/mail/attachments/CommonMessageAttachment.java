@@ -85,6 +85,11 @@ public class CommonMessageAttachment extends BaseCommonAttachment<CommonMessageA
     }
 
     @Override
+    public boolean canOpen() {
+        return !isExpired();
+    }
+
+    @Override
     public boolean checkRequirement(UUID playerId) {
         return true;
     }

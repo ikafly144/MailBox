@@ -10,6 +10,7 @@ import net.sabafly.mailbox.common.configuration.ConfigLoader;
 import net.sabafly.mailbox.common.configuration.Messages;
 import net.sabafly.mailbox.common.module.extension.ModuleExtensions;
 import net.sabafly.mailbox.common.notification.NotificationService;
+import net.sabafly.mailbox.common.storage.StorageMapper;
 import net.sabafly.mailbox.paper.module.extension.PaperAttachmentContributors;
 import net.sabafly.mailbox.paper.ui.core.UiManager;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -123,6 +124,10 @@ public final class MailBoxPaper extends JavaPlugin {
 
     public static DataStore dataStore() {
         return MailBox.dataStore();
+    }
+
+    public static StorageMapper storageMapper() {
+        return getInstance().core.storageMapper();
     }
 
     public static MailBoxAPI api() {

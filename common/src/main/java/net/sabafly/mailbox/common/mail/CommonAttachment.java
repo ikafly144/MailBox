@@ -22,9 +22,8 @@ import java.util.UUID;
  * Platform-independent internal attachment contract shared by {@code mailbox-common}
  * models, storage mappers, schedulers, and services.
  *
- * <p>Platform adapters (such as Paper's {@code IAttachment}) extend this interface
- * to supply platform-specific preview rendering, binary serialization, and player
- * requirement/delivery operations.</p>
+ * <p>Platform-specific attachment implementations (such as Paper's {@code ItemAttachment})
+ * implement this interface directly alongside {@code mailbox-common}'s built-in attachments.</p>
  *
  * @param <C> content payload type
  */
