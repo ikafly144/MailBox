@@ -1,5 +1,6 @@
 package net.sabafly.mailbox.paper.service;
 
+import net.kyori.adventure.audience.Audience;
 import net.kyori.adventure.util.TriState;
 import net.sabafly.mailbox.common.mail.CommonAttachment;
 import net.sabafly.mailbox.common.service.PlayerRuntime;
@@ -15,6 +16,7 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -68,6 +70,30 @@ public final class PaperPlayerRuntime implements PlayerRuntime {
     public boolean hasPermission(UUID playerId, String node) {
         Player player = findOnlinePlayer(playerId);
         return player != null && player.hasPermission(node);
+    }
+
+    @Override
+    public Optional<Audience> audience(UUID playerId) {
+        return Optional.ofNullable(findOnlinePlayer(playerId));
+    }
+
+    @Override
+    public boolean dispatchConsoleCommand(String command) {
+        if (Bukkit.getServer() == null) {
+            return false;
+        }
+        ThreadUtils.runSync(() -> Bukkit.dispatchCommand(Bukkit.getConsoleSender(), command));
+        return true;
+    }
+
+    @Override
+    public boolean dispatchPlayerCommand(UUID playerId, String command) {
+        return scheduleSync(playerId, () -> {
+            Player player = findOnlinePlayer(playerId);
+            if (player != null) {
+                Bukkit.dispatchCommand(player, command);
+            }
+        }, () -> {});
     }
 
     @Override
