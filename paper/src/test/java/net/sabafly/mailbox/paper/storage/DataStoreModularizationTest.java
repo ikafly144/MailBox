@@ -13,7 +13,7 @@ import net.sabafly.mailbox.common.notification.NotificationService;
 import net.kyori.adventure.util.TriState;
 import net.sabafly.mailbox.common.schedule.PlatformScheduler;
 import net.sabafly.mailbox.common.schedule.ScheduleManager;
-import net.sabafly.mailbox.paper.storage.PaperAttachmentCodec;
+import net.sabafly.mailbox.paper.TestStorageMappers;
 import net.sabafly.mailbox.common.concurrent.AsyncExecutor;
 import net.sabafly.mailbox.common.event.EventBusImpl;
 import net.sabafly.mailbox.common.service.MailServiceImpl;
@@ -253,7 +253,7 @@ class DataStoreModularizationTest {
 
         ScheduleManager scheduleManager = new ScheduleManager(
                 proxyStore,
-                PaperAttachmentCodec.DEFAULT_MAPPER,
+                TestStorageMappers.DEFAULT_MAPPER,
                 mailService::processExpiredCodMails,
                 notificationService,
                 _ -> {},
@@ -335,7 +335,7 @@ class DataStoreModularizationTest {
         AsyncExecutor executor = new AsyncExecutor("MinimalStoreTest", 2);
         try {
             MailServiceImpl mailService = mock(MailServiceImpl.class);
-            TemplateServiceImpl templateService = new TemplateServiceImpl(minimalStore, PaperAttachmentCodec.DEFAULT_MAPPER, executor, mailService, Config::new, () -> false, _ -> {});
+            TemplateServiceImpl templateService = new TemplateServiceImpl(minimalStore, TestStorageMappers.DEFAULT_MAPPER, executor, mailService, Config::new, () -> false, _ -> {});
 
             CompletionException ex = assertThrows(
                     CompletionException.class,

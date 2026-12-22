@@ -6,7 +6,9 @@ import io.papermc.paper.registry.data.dialog.input.DialogInput;
 import io.papermc.paper.registry.data.dialog.type.DialogType;
 import net.kyori.adventure.text.Component;
 import net.sabafly.mailbox.common.configuration.Messages;
-import net.sabafly.mailbox.paper.mail.attachments.CommandAttachment;
+import net.sabafly.mailbox.api.attachment.AttachmentIcon;
+import net.sabafly.mailbox.api.paper.PaperMailItems;
+import net.sabafly.mailbox.common.mail.attachments.CommonCommandAttachment;
 import net.sabafly.mailbox.paper.ui.core.ScreenNavigator;
 import net.sabafly.mailbox.paper.ui.dialog.DialogBuilderHelper;
 import net.sabafly.mailbox.paper.ui.dialog.DialogScreen;
@@ -31,7 +33,7 @@ import static net.sabafly.mailbox.paper.MailBoxPaper.messages;
 @NullMarked
 public class CommandAttachmentDialogScreen extends DialogScreen {
 
-        private final Consumer<CommandAttachment> onCreate;
+        private final Consumer<CommonCommandAttachment> onCreate;
         private String name = "";
         private String command = "";
         private ItemStack icon = ItemType.COMMAND_BLOCK.createItemStack();
@@ -40,7 +42,7 @@ public class CommandAttachmentDialogScreen extends DialogScreen {
         public CommandAttachmentDialogScreen(
                         Player viewer,
                         ScreenNavigator navigator,
-                        Consumer<CommandAttachment> onCreate) {
+                        Consumer<CommonCommandAttachment> onCreate) {
                 super(viewer, navigator);
                 this.onCreate = Objects.requireNonNull(onCreate, "onCreate");
         }
@@ -99,7 +101,8 @@ public class CommandAttachmentDialogScreen extends DialogScreen {
                                                                 refresh();
                                                                 return;
                                                         }
-                                                        onCreate.accept(new CommandAttachment(name, false, icon.clone(),
+                                                        onCreate.accept(new CommonCommandAttachment(name, false,
+                                                                        AttachmentIcon.of(PaperMailItems.fromItemStack(icon)),
                                                                         null, Duration.ZERO, command));
                                                         navigator.pop();
                                                 }));

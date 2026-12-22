@@ -1,6 +1,7 @@
 package net.sabafly.mailbox.paper.database;
 
-import net.sabafly.mailbox.paper.storage.PaperAttachmentCodec;
+import net.sabafly.mailbox.paper.TestStorageMappers;
+import net.sabafly.mailbox.api.attachment.AttachmentIcon;
 import net.kyori.adventure.key.Key;
 import net.kyori.adventure.util.TriState;
 import net.sabafly.mailbox.common.configuration.Config;
@@ -16,13 +17,12 @@ import net.sabafly.mailbox.api.storage.StoredMail;
 import net.sabafly.mailbox.api.storage.StoredMailTemplate;
 import net.sabafly.mailbox.api.storage.UserTemplateKey;
 import net.sabafly.mailbox.common.mail.CommonAttachment;
-import net.sabafly.mailbox.paper.mail.IAttachment;
 import net.sabafly.mailbox.common.mail.MailImpl;
 import net.sabafly.mailbox.common.mail.MailTemplateImpl;
 import net.sabafly.mailbox.paper.mail.PlayerMailUser;
 import net.sabafly.mailbox.paper.mail.PluginMailUser;
 import net.sabafly.mailbox.common.model.SystemMailUser;
-import net.sabafly.mailbox.paper.mail.attachments.CommandAttachment;
+import net.sabafly.mailbox.common.mail.attachments.CommonCommandAttachment;
 import net.sabafly.mailbox.paper.mail.attachments.ItemAttachment;
 import net.sabafly.mailbox.api.attachment.AttachmentType;
 import net.sabafly.mailbox.api.model.CodStatus;
@@ -77,6 +77,7 @@ class DatabaseOptimizationTest {
     void setUp() {
         dummyIcon = Mockito.mock(ItemStack.class);
         when(dummyIcon.clone()).thenReturn(dummyIcon);
+        when(dummyIcon.serializeAsBytes()).thenReturn("ITEM".getBytes(StandardCharsets.UTF_8));
 
         ItemCodec stubCodec = new ItemCodec() {
             @Override
@@ -97,7 +98,7 @@ class DatabaseOptimizationTest {
 
         String jdbcUrl = "jdbc:h2:mem:db_opt_test_" + UUID.randomUUID() + ";mode=MySQL;DB_CLOSE_DELAY=-1";
         // Restrict pool size to 1 to prove zero nested getConnection() calls anywhere
-        mapper = PaperAttachmentCodec.mapper(stubCodec);
+        mapper = TestStorageMappers.mapper(stubCodec);
         database = new H2DataStore(jdbcUrl, Runnable::run, 1);
         database.initialize().join();
 
@@ -128,10 +129,10 @@ class DatabaseOptimizationTest {
         assertTrue(addresses.contains(bob.key()));
 
         LocalDateTime now = LocalDateTime.now();
-        IAttachment<?, ?> att1 = new ItemAttachment(
-                UUID.randomUUID(), "Sword", false, dummyIcon, now, Duration.ofDays(1), dummyIcon);
-        IAttachment<?, ?> att2 = new CommandAttachment(
-                UUID.randomUUID(), "Reward", false, dummyIcon, now, Duration.ofDays(1), "say hi");
+        CommonAttachment<?> att1 = new ItemAttachment(
+                UUID.randomUUID(), "Sword", false, AttachmentIcon.defaultIcon(), now, Duration.ofDays(1), dummyIcon);
+        CommonAttachment<?> att2 = new CommonCommandAttachment(
+                UUID.randomUUID(), "Reward", false, AttachmentIcon.defaultIcon(), now, Duration.ofDays(1), "say hi");
         Key metaKey = Key.key("shop", "tx");
 
         MailImpl mail = new MailImpl(
@@ -154,12 +155,12 @@ class DatabaseOptimizationTest {
         assertEquals(1, database.queryMailsByMetadata(
                 List.of(MetadataFilter.equalsValue(metaKey, "TX-1")), MailSort.NEWEST_FIRST, 1, 10).size());
 
-        IAttachment<?, ?> tplAttKeep = new CommandAttachment(
-                UUID.randomUUID(), "KeepCmd", false, dummyIcon, null, Duration.ofDays(1), "say keep");
-        IAttachment<?, ?> tplAttRemove = new CommandAttachment(
-                UUID.randomUUID(), "RemoveCmd", false, dummyIcon, null, Duration.ofDays(1), "say old");
-        IAttachment<?, ?> tplAttAdd = new CommandAttachment(
-                UUID.randomUUID(), "AddCmd", false, dummyIcon, null, Duration.ofDays(1), "say new");
+        CommonAttachment<?> tplAttKeep = new CommonCommandAttachment(
+                UUID.randomUUID(), "KeepCmd", false, AttachmentIcon.defaultIcon(), null, Duration.ofDays(1), "say keep");
+        CommonAttachment<?> tplAttRemove = new CommonCommandAttachment(
+                UUID.randomUUID(), "RemoveCmd", false, AttachmentIcon.defaultIcon(), null, Duration.ofDays(1), "say old");
+        CommonAttachment<?> tplAttAdd = new CommonCommandAttachment(
+                UUID.randomUUID(), "AddCmd", false, AttachmentIcon.defaultIcon(), null, Duration.ofDays(1), "say new");
 
         MailTemplateImpl template = new MailTemplateImpl(
                 UUID.randomUUID(), "DailyGift", "Content",
@@ -228,18 +229,18 @@ class DatabaseOptimizationTest {
     void loginNotificationSummaryCountsAccurately() {
         LocalDateTime now = LocalDateTime.now();
 
-        IAttachment<?, ?> unclaimedActive = new ItemAttachment(
-                UUID.randomUUID(), "Gem", false, dummyIcon, now, Duration.ofDays(1), dummyIcon);
-        IAttachment<?, ?> claimed = new CommandAttachment(
-                UUID.randomUUID(), "Claimed", true, dummyIcon, now, Duration.ofDays(1), "say 1");
-        IAttachment<?, ?> expired = new CommandAttachment(
-                UUID.randomUUID(), "Expired", false, dummyIcon, now.minusHours(2), Duration.ofHours(1), "say 2");
-        IAttachment<?, ?> readMailUnclaimed = new ItemAttachment(
-                UUID.randomUUID(), "Coin", false, dummyIcon, now, Duration.ofDays(1), dummyIcon);
-        IAttachment<?, ?> pendingCodAtt = new ItemAttachment(
-                UUID.randomUUID(), "Locked", false, dummyIcon, now, Duration.ofDays(1), dummyIcon);
-        IAttachment<?, ?> paidCodAtt = new ItemAttachment(
-                UUID.randomUUID(), "Unlocked", false, dummyIcon, now, Duration.ofDays(1), dummyIcon);
+        CommonAttachment<?> unclaimedActive = new ItemAttachment(
+                UUID.randomUUID(), "Gem", false, AttachmentIcon.defaultIcon(), now, Duration.ofDays(1), dummyIcon);
+        CommonAttachment<?> claimed = new CommonCommandAttachment(
+                UUID.randomUUID(), "Claimed", true, AttachmentIcon.defaultIcon(), now, Duration.ofDays(1), "say 1");
+        CommonAttachment<?> expired = new CommonCommandAttachment(
+                UUID.randomUUID(), "Expired", false, AttachmentIcon.defaultIcon(), now.minusHours(2), Duration.ofHours(1), "say 2");
+        CommonAttachment<?> readMailUnclaimed = new ItemAttachment(
+                UUID.randomUUID(), "Coin", false, AttachmentIcon.defaultIcon(), now, Duration.ofDays(1), dummyIcon);
+        CommonAttachment<?> pendingCodAtt = new ItemAttachment(
+                UUID.randomUUID(), "Locked", false, AttachmentIcon.defaultIcon(), now, Duration.ofDays(1), dummyIcon);
+        CommonAttachment<?> paidCodAtt = new ItemAttachment(
+                UUID.randomUUID(), "Unlocked", false, AttachmentIcon.defaultIcon(), now, Duration.ofDays(1), dummyIcon);
 
         database.createMail(mapper.toStoredMail(new MailImpl(UUID.randomUUID(), bob, alice, "M1", "c",
                 List.of(unclaimedActive, claimed, expired), false, now)));
@@ -396,16 +397,16 @@ class DatabaseOptimizationTest {
         assertEquals(PlayerMailStats.EMPTY, database.getPlayerMailStats(alice.id()));
 
         LocalDateTime now = LocalDateTime.now();
-        IAttachment<?, ?> unclaimedActive = new ItemAttachment(
-                UUID.randomUUID(), "Gem", false, dummyIcon, now, Duration.ofDays(1), dummyIcon);
-        IAttachment<?, ?> claimed = new CommandAttachment(
-                UUID.randomUUID(), "Claimed", true, dummyIcon, now, Duration.ofDays(1), "say 1");
-        IAttachment<?, ?> expired = new CommandAttachment(
-                UUID.randomUUID(), "Expired", false, dummyIcon, now.minusHours(2), Duration.ofHours(1), "say 2");
-        IAttachment<?, ?> pendingCodAtt = new ItemAttachment(
-                UUID.randomUUID(), "Locked", false, dummyIcon, now, Duration.ofDays(1), dummyIcon);
-        IAttachment<?, ?> paidCodAtt = new ItemAttachment(
-                UUID.randomUUID(), "Unlocked", false, dummyIcon, now, Duration.ofDays(1), dummyIcon);
+        CommonAttachment<?> unclaimedActive = new ItemAttachment(
+                UUID.randomUUID(), "Gem", false, AttachmentIcon.defaultIcon(), now, Duration.ofDays(1), dummyIcon);
+        CommonAttachment<?> claimed = new CommonCommandAttachment(
+                UUID.randomUUID(), "Claimed", true, AttachmentIcon.defaultIcon(), now, Duration.ofDays(1), "say 1");
+        CommonAttachment<?> expired = new CommonCommandAttachment(
+                UUID.randomUUID(), "Expired", false, AttachmentIcon.defaultIcon(), now.minusHours(2), Duration.ofHours(1), "say 2");
+        CommonAttachment<?> pendingCodAtt = new ItemAttachment(
+                UUID.randomUUID(), "Locked", false, AttachmentIcon.defaultIcon(), now, Duration.ofDays(1), dummyIcon);
+        CommonAttachment<?> paidCodAtt = new ItemAttachment(
+                UUID.randomUUID(), "Unlocked", false, AttachmentIcon.defaultIcon(), now, Duration.ofDays(1), dummyIcon);
 
         database.createMail(mapper.toStoredMail(new MailImpl(UUID.randomUUID(), bob, alice, "Old Mail", "c",
                 List.of(unclaimedActive, claimed, expired), false, now.minusMinutes(10))));
@@ -503,8 +504,8 @@ class DatabaseOptimizationTest {
                 UUID.randomUUID(), "DisabledBot", "shop", null, null, UserStatus.DISABLED);
         database.createUser(disabledSender);
 
-        IAttachment<?, ?> itemAtt = new ItemAttachment(
-                UUID.randomUUID(), "Sword", false, dummyIcon, null, Duration.ofDays(1), dummyIcon);
+        CommonAttachment<?> itemAtt = new ItemAttachment(
+                UUID.randomUUID(), "Sword", false, AttachmentIcon.defaultIcon(), null, Duration.ofDays(1), dummyIcon);
 
         MailTemplateImpl activeItemTpl = new MailTemplateImpl(
                 UUID.randomUUID(), "ItemGift", "Body", List.of(itemAtt), true,
@@ -591,9 +592,7 @@ class DatabaseOptimizationTest {
     void idlePeriodicTickProjectionEliminatesBlobReadsAndBytesTransferred() throws Exception {
         AtomicInteger itemDeserializeCount = new AtomicInteger();
         byte[] largeBlob = new byte[4096];
-        for (int i = 0; i < largeBlob.length; i++) {
-            largeBlob[i] = (byte) ('A' + (i % 26));
-        }
+        new java.util.Random(42L).nextBytes(largeBlob);
 
         ItemCodec countingCodec = new ItemCodec() {
             @Override
@@ -612,7 +611,7 @@ class DatabaseOptimizationTest {
                 return largeBlob;
             }
         };
-        StorageMapper countingMapper = PaperAttachmentCodec.mapper(countingCodec);
+        StorageMapper countingMapper = TestStorageMappers.mapper(countingCodec);
 
         int playerCount = 20;
         int templateCount = 5;
@@ -632,8 +631,8 @@ class DatabaseOptimizationTest {
 
         LocalDateTime now = LocalDateTime.now();
         for (int t = 0; t < templateCount; t++) {
-            IAttachment<?, ?> att = new ItemAttachment(
-                    UUID.randomUUID(), "Reward" + t, false, dummyIcon, null, Duration.ofDays(1), dummyIcon);
+            CommonAttachment<?> att = new ItemAttachment(
+                    UUID.randomUUID(), "Reward" + t, false, AttachmentIcon.defaultIcon(), null, Duration.ofDays(1), dummyIcon, countingCodec);
             MailTemplateImpl tpl = new MailTemplateImpl(
                     UUID.randomUUID(), "AutoTpl" + t, "Body" + t, List.of(att), true,
                     bob, now.minusHours(1), now.plusHours(1), Duration.ofHours(1), null, 0.0);
@@ -677,8 +676,8 @@ class DatabaseOptimizationTest {
             assertEquals(templateCount, beforeAttachmentBlobReads);
             assertTrue(beforeBlobBytesTransferred > templateCount * largeBlob.length,
                     "Expected significant blob transfer on legacy idle tick path");
-            assertTrue(beforeDeserializations >= templateCount * 2,
-                    "Expected attachment preview + payload deserialization on legacy idle tick path");
+            assertTrue(beforeDeserializations >= templateCount,
+                    "Expected attachment payload deserialization on legacy idle tick path");
 
             // Measure AFTER: lightweight getActivePlayerUserIds + getActiveAutoSendTemplateHeaders
             itemDeserializeCount.set(0);

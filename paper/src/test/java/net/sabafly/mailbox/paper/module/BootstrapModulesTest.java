@@ -11,7 +11,9 @@ import net.sabafly.mailbox.api.attachment.Attachment;
 import net.sabafly.mailbox.api.attachment.AttachmentType;
 import net.sabafly.mailbox.api.extension.AttachmentHandler;
 import net.sabafly.mailbox.api.paper.PaperBootstrapExtension;
-import net.sabafly.mailbox.paper.mail.IAttachment;
+import net.sabafly.mailbox.api.attachment.AttachmentIcon;
+import net.sabafly.mailbox.common.mail.CommonAttachment;
+import net.sabafly.mailbox.common.storage.CommonAttachmentCodec;
 import org.bukkit.inventory.ItemStack;
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -271,28 +273,26 @@ class BootstrapModulesTest {
 
         try {
             byte[] emptyNbtBytes = AttachmentNbt.toGzipBytes(CompoundBinaryTag.empty());
-            IAttachment<?, ?> restored = IAttachment.deserialize(
+            CommonAttachmentCodec codec = new CommonAttachmentCodec(extensions, () -> new byte[0]);
+            CommonAttachment<?> restored = codec.deserialize(
                     customType,
                     UUID.randomUUID(),
                     "<gold>Token</gold>",
                     false,
                     emptyNbtBytes,
-                    mock(ItemStack.class),
+                    AttachmentIcon.defaultIcon(),
                     null,
-                    null,
-                    mock(net.sabafly.mailbox.paper.database.ItemCodec.class),
-                    extensions);
+                    null);
             assertEquals(richDisplay, restored.getName());
             assertEquals("<gold>Token</gold>", restored.getPlainName());
 
-            Player player = mock(Player.class);
-            when(player.getUniqueId()).thenReturn(UUID.randomUUID());
+            UUID playerId = UUID.randomUUID();
 
             claimResult.set(false);
-            assertThrows(IllegalStateException.class, () -> restored.apply(player));
+            assertThrows(IllegalStateException.class, () -> restored.apply(playerId));
 
             claimResult.set(true);
-            assertDoesNotThrow(() -> restored.apply(player));
+            assertDoesNotThrow(() -> restored.apply(playerId));
         } finally {
             assertDoesNotThrow(handle::close);
         }

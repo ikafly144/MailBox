@@ -2,7 +2,8 @@ package net.sabafly.mailbox.paper.service;
 
 import net.sabafly.mailbox.common.service.MailServiceImpl;
 
-import net.sabafly.mailbox.paper.storage.PaperAttachmentCodec;
+import net.sabafly.mailbox.paper.TestStorageMappers;
+import net.sabafly.mailbox.api.attachment.AttachmentIcon;
 import net.sabafly.mailbox.common.concurrent.AsyncExecutor;
 
 import net.kyori.adventure.key.Key;
@@ -13,11 +14,11 @@ import net.sabafly.mailbox.paper.database.ItemCodec;
 import net.sabafly.mailbox.common.storage.h2.H2DataStore;
 import net.sabafly.mailbox.common.storage.StorageMapper;
 import net.sabafly.mailbox.api.storage.StoredMail;
-import net.sabafly.mailbox.paper.mail.IAttachment;
+import net.sabafly.mailbox.common.mail.CommonAttachment;
 import net.sabafly.mailbox.common.mail.MailImpl;
 import net.sabafly.mailbox.paper.mail.PlayerMailUser;
 import net.sabafly.mailbox.common.model.SystemMailUser;
-import net.sabafly.mailbox.paper.mail.attachments.CommandAttachment;
+import net.sabafly.mailbox.common.mail.attachments.CommonCommandAttachment;
 import net.sabafly.mailbox.paper.mail.attachments.ItemAttachment;
 import net.sabafly.mailbox.api.attachment.MailAttachment;
 import net.sabafly.mailbox.api.exception.MailException;
@@ -83,6 +84,7 @@ class MailServiceAdminTest {
         playerRuntime = new TestPlayerRuntime();
         dummyIcon = Mockito.mock(ItemStack.class);
         when(dummyIcon.clone()).thenReturn(dummyIcon);
+        when(dummyIcon.serializeAsBytes()).thenReturn("ITEM".getBytes(StandardCharsets.UTF_8));
 
         ItemCodec stubCodec = new ItemCodec() {
             @Override
@@ -101,7 +103,7 @@ class MailServiceAdminTest {
             }
         };
 
-        mapper = PaperAttachmentCodec.mapper(stubCodec);
+        mapper = TestStorageMappers.mapper(stubCodec);
         database = new TestH2("jdbc:h2:mem:admin_test_" + UUID.randomUUID() + ";mode=MySQL;DB_CLOSE_DELAY=-1");
         database.initialize().join();
         executor = new AsyncExecutor("Admin-Test-Worker", 2);
@@ -142,7 +144,7 @@ class MailServiceAdminTest {
                 playerRuntime,
                 Messages::new,
                 economyOps,
-                (amount, expireDuration) -> { var att = net.sabafly.mailbox.paper.mail.attachments.CurrencyAttachment.createNew(java.math.BigDecimal.valueOf(amount), null); att.setExpireDuration(expireDuration); return att; },
+                (amount, expireDuration) -> { var att = net.sabafly.mailbox.common.mail.attachments.CommonCurrencyAttachment.createNew(java.math.BigDecimal.valueOf(amount), null); att.setExpireDuration(expireDuration); return att; },
                 _ -> {});
 
         adminPlayer = createMockPlayer(UUID.randomUUID(), "AdminUser");
@@ -177,17 +179,17 @@ class MailServiceAdminTest {
     @Test
     void adminDeleteAndBulkDeleteForceRemovesProtectedMails() {
         LocalDateTime now = LocalDateTime.now();
-        IAttachment<?, ?> unclaimedAtt = new ItemAttachment(
-                UUID.randomUUID(), "Diamond", false, dummyIcon, now, Duration.ofDays(7), dummyIcon);
-        IAttachment<?, ?> pendingCodAtt = new ItemAttachment(
-                UUID.randomUUID(), "CodItem", false, dummyIcon, now, Duration.ofDays(7), dummyIcon);
+        CommonAttachment<?> unclaimedAtt = new ItemAttachment(
+                UUID.randomUUID(), "Diamond", false, AttachmentIcon.defaultIcon(), now, Duration.ofDays(7), dummyIcon);
+        CommonAttachment<?> pendingCodAtt = new ItemAttachment(
+                UUID.randomUUID(), "CodItem", false, AttachmentIcon.defaultIcon(), now, Duration.ofDays(7), dummyIcon);
 
         MailImpl withAtt = new MailImpl(UUID.randomUUID(), senderUser, targetUser, "AttMail", "body",
                 List.of(unclaimedAtt), false, now);
         MailImpl pendingCod = new MailImpl(UUID.randomUUID(), senderUser, targetUser, "CodMail", "body",
                 List.of(pendingCodAtt), false, now, 100.0, CodStatus.PENDING, now.plusDays(1), null);
         MailImpl extraAtt = new MailImpl(UUID.randomUUID(), senderUser, targetUser, "ExtraMail", "body",
-                List.of(new ItemAttachment(UUID.randomUUID(), "Gold", false, dummyIcon, now, Duration.ofDays(7),
+                List.of(new ItemAttachment(UUID.randomUUID(), "Gold", false, AttachmentIcon.defaultIcon(), now, Duration.ofDays(7),
                         dummyIcon)),
                 false, now);
 
@@ -231,12 +233,12 @@ class MailServiceAdminTest {
     @Test
     void adminClaimAttachmentConfiscatesToAdminAndRejectsPendingCod() {
         LocalDateTime now = LocalDateTime.now();
-        IAttachment<?, ?> att1 = new ItemAttachment(
-                UUID.randomUUID(), "Gem1", false, dummyIcon, now, Duration.ofDays(7), dummyIcon);
-        IAttachment<?, ?> att2 = new ItemAttachment(
-                UUID.randomUUID(), "Gem2", false, dummyIcon, now, Duration.ofDays(7), dummyIcon);
-        IAttachment<?, ?> codAtt = new ItemAttachment(
-                UUID.randomUUID(), "LockedCod", false, dummyIcon, now, Duration.ofDays(7), dummyIcon);
+        CommonAttachment<?> att1 = new ItemAttachment(
+                UUID.randomUUID(), "Gem1", false, AttachmentIcon.defaultIcon(), now, Duration.ofDays(7), dummyIcon);
+        CommonAttachment<?> att2 = new ItemAttachment(
+                UUID.randomUUID(), "Gem2", false, AttachmentIcon.defaultIcon(), now, Duration.ofDays(7), dummyIcon);
+        CommonAttachment<?> codAtt = new ItemAttachment(
+                UUID.randomUUID(), "LockedCod", false, AttachmentIcon.defaultIcon(), now, Duration.ofDays(7), dummyIcon);
 
         MailImpl normalMail = new MailImpl(UUID.randomUUID(), senderUser, targetUser, "Normal", "b",
                 List.of(att1, att2), false, now);
@@ -264,12 +266,12 @@ class MailServiceAdminTest {
     @Test
     void adminResetAndRemoveAttachmentsPersistCorrectly() {
         LocalDateTime now = LocalDateTime.now();
-        IAttachment<?, ?> claimed = new ItemAttachment(
-                UUID.randomUUID(), "Claimed", true, dummyIcon, now.minusDays(2), Duration.ofDays(1), dummyIcon);
-        IAttachment<?, ?> expired = new CommandAttachment(
-                UUID.randomUUID(), "Expired", false, dummyIcon, now.minusDays(2), Duration.ofHours(1), "say hi");
-        IAttachment<?, ?> toRemove = new CommandAttachment(
-                UUID.randomUUID(), "RemoveMe", false, dummyIcon, now, Duration.ofDays(1), "say bye");
+        CommonAttachment<?> claimed = new ItemAttachment(
+                UUID.randomUUID(), "Claimed", true, AttachmentIcon.defaultIcon(), now.minusDays(2), Duration.ofDays(1), dummyIcon);
+        CommonAttachment<?> expired = new CommonCommandAttachment(
+                UUID.randomUUID(), "Expired", false, AttachmentIcon.defaultIcon(), now.minusDays(2), Duration.ofHours(1), "say hi");
+        CommonAttachment<?> toRemove = new CommonCommandAttachment(
+                UUID.randomUUID(), "RemoveMe", false, AttachmentIcon.defaultIcon(), now, Duration.ofDays(1), "say bye");
 
         MailImpl mail = new MailImpl(UUID.randomUUID(), senderUser, targetUser, "ResetTest", "b",
                 List.of(claimed, expired, toRemove), false, now);
@@ -297,10 +299,10 @@ class MailServiceAdminTest {
     @Test
     void adminForceCancelCodSupportsReturnAndVoidAndPreventsDoubleCancel() {
         LocalDateTime now = LocalDateTime.now();
-        IAttachment<?, ?> attReturn = new ItemAttachment(
-                UUID.randomUUID(), "ReturnSword", false, dummyIcon, now, Duration.ofDays(7), dummyIcon);
-        IAttachment<?, ?> attVoid = new ItemAttachment(
-                UUID.randomUUID(), "VoidSword", false, dummyIcon, now, Duration.ofDays(7), dummyIcon);
+        CommonAttachment<?> attReturn = new ItemAttachment(
+                UUID.randomUUID(), "ReturnSword", false, AttachmentIcon.defaultIcon(), now, Duration.ofDays(7), dummyIcon);
+        CommonAttachment<?> attVoid = new ItemAttachment(
+                UUID.randomUUID(), "VoidSword", false, AttachmentIcon.defaultIcon(), now, Duration.ofDays(7), dummyIcon);
 
         MailImpl codReturnMail = new MailImpl(UUID.randomUUID(), senderUser, targetUser, "CodReturn", "b",
                 List.of(attReturn), false, now, 100.0, CodStatus.PENDING, now.plusDays(1), null);
@@ -331,8 +333,8 @@ class MailServiceAdminTest {
     void adminEditMailUpdatesSubjectAndContentWithoutTouchingAttachmentsOrMetadata() {
         LocalDateTime now = LocalDateTime.now();
         Key customKey = Key.key("shop", "order_id");
-        IAttachment<?, ?> att = new CommandAttachment(
-                UUID.randomUUID(), "KeepAtt", false, dummyIcon, now, Duration.ofDays(1), "say ok");
+        CommonAttachment<?> att = new CommonCommandAttachment(
+                UUID.randomUUID(), "KeepAtt", false, AttachmentIcon.defaultIcon(), now, Duration.ofDays(1), "say ok");
         MailImpl mail = new MailImpl(UUID.randomUUID(), senderUser, targetUser, "OldSub", "OldContent",
                 List.of(att), false, now, 0.0, CodStatus.NONE, null, null,
                 MailMetadata.of(customKey, "ORD-42"));

@@ -3,7 +3,8 @@ package net.sabafly.mailbox.paper.service;
 import net.sabafly.mailbox.common.service.MailServiceImpl;
 import net.sabafly.mailbox.common.service.TemplateServiceImpl;
 
-import net.sabafly.mailbox.paper.storage.PaperAttachmentCodec;
+import net.sabafly.mailbox.paper.TestStorageMappers;
+import net.sabafly.mailbox.api.attachment.AttachmentIcon;
 import net.sabafly.mailbox.common.concurrent.AsyncExecutor;
 
 import net.kyori.adventure.key.Key;
@@ -16,15 +17,15 @@ import net.sabafly.mailbox.paper.database.ItemCodec;
 import net.sabafly.mailbox.common.storage.h2.H2DataStore;
 import net.sabafly.mailbox.common.storage.StorageMapper;
 import net.sabafly.mailbox.api.storage.StoredMail;
-import net.sabafly.mailbox.paper.mail.IAttachment;
+import net.sabafly.mailbox.common.mail.CommonAttachment;
 import net.sabafly.mailbox.common.mail.MailImpl;
 import net.sabafly.mailbox.paper.mail.PlayerMailUser;
 import net.sabafly.mailbox.common.model.SystemMailUser;
-import net.sabafly.mailbox.paper.mail.attachments.CommandAttachment;
+import net.sabafly.mailbox.common.mail.attachments.CommonCommandAttachment;
 import net.sabafly.mailbox.paper.mail.attachments.ItemAttachment;
-import net.sabafly.mailbox.paper.mail.attachments.MessageAttachment;
-import net.sabafly.mailbox.paper.mail.attachments.UnknownAttachment;
-import net.sabafly.mailbox.paper.mail.attachments.CurrencyAttachment;
+import net.sabafly.mailbox.common.mail.attachments.CommonMessageAttachment;
+import net.sabafly.mailbox.common.mail.attachments.CommonUnknownAttachment;
+import net.sabafly.mailbox.common.mail.attachments.CommonCurrencyAttachment;
 import net.sabafly.mailbox.api.extension.EconomyProvider;
 import net.sabafly.mailbox.api.extension.ResolvedCurrency;
 import net.sabafly.mailbox.paper.utils.EconomyUtils;
@@ -104,6 +105,7 @@ class MailServiceCodTest {
         playerRuntime = new TestPlayerRuntime();
         dummyIcon = Mockito.mock(ItemStack.class);
         when(dummyIcon.clone()).thenReturn(dummyIcon);
+        when(dummyIcon.serializeAsBytes()).thenReturn("ITEM".getBytes(StandardCharsets.UTF_8));
 
         ItemCodec stubCodec = new ItemCodec() {
             @Override
@@ -122,7 +124,7 @@ class MailServiceCodTest {
             }
         };
 
-        mapper = PaperAttachmentCodec.mapper(stubCodec);
+        mapper = TestStorageMappers.mapper(stubCodec);
         database = new TestH2("jdbc:h2:mem:cod_test_" + UUID.randomUUID() + ";mode=MySQL;DB_CLOSE_DELAY=-1");
         database.initialize().join();
         executor = new AsyncExecutor("COD-Test-Worker", 2);
@@ -162,8 +164,8 @@ class MailServiceCodTest {
             }
         };
 
-        MailServiceImpl.PayoutAttachmentFactory payoutFactory = (amount, expireDuration) -> new CommandAttachment(
-                "PAYOUT:" + amount, false, dummyIcon, LocalDateTime.now(), expireDuration, "payout " + amount);
+        MailServiceImpl.PayoutAttachmentFactory payoutFactory = (amount, expireDuration) -> new CommonCommandAttachment(
+                "PAYOUT:" + amount, false, AttachmentIcon.defaultIcon(), LocalDateTime.now(), expireDuration, "payout " + amount);
 
         mailService = new MailServiceImpl(
                 database,
@@ -219,13 +221,13 @@ class MailServiceCodTest {
         return playerRuntime.register(player);
     }
 
-    private CommandAttachment sampleCommandAttachment(String label) {
-        return new CommandAttachment(UUID.randomUUID(), label, false, dummyIcon, null, Duration.ofDays(7),
+    private CommonCommandAttachment sampleCommandAttachment(String label) {
+        return new CommonCommandAttachment(UUID.randomUUID(), label, false, AttachmentIcon.defaultIcon(), null, Duration.ofDays(7),
                 "say " + label);
     }
 
     private ItemAttachment sampleItemAttachment(String name) {
-        return new ItemAttachment(UUID.randomUUID(), name, false, dummyIcon, LocalDateTime.now(), Duration.ofDays(7),
+        return new ItemAttachment(UUID.randomUUID(), name, false, AttachmentIcon.defaultIcon(), LocalDateTime.now(), Duration.ofDays(7),
                 dummyIcon);
     }
 
@@ -270,8 +272,8 @@ class MailServiceCodTest {
                 () -> mailService.sendFromPlayer(sellerPlayer.getUniqueId(), buyerUser, "Empty", "Buy", List.of(), 100.0).join());
 
         // Vault attachment forbidden
-        CurrencyAttachment vaultAtt = new CurrencyAttachment("50", false, dummyIcon, null, Duration.ofDays(7),
-                new BigDecimal("50.0"));
+        CommonCurrencyAttachment vaultAtt = new CommonCurrencyAttachment("50", false, AttachmentIcon.defaultIcon(), null, Duration.ofDays(7),
+                new BigDecimal("50.0"), null);
         assertThrowsMailException(MailException.ErrorCode.COD_INVALID_AMOUNT, () -> mailService
                 .sendFromPlayer(sellerPlayer.getUniqueId(), buyerUser, "Cash", "Buy", List.of(vaultAtt), 100.0).join());
 
@@ -621,13 +623,13 @@ class MailServiceCodTest {
             @Override public String format(double a) { return a + " Gold"; }
         };
         MailServiceImpl.PayoutAttachmentFactory payoutFactory = new MailServiceImpl.PayoutAttachmentFactory() {
-            @Override public IAttachment<?, ?> create(double amount, @Nullable Duration expireDuration) {
+            @Override public CommonAttachment<?> create(double amount, @Nullable Duration expireDuration) {
                 return create(amount, null, expireDuration);
             }
-            @Override public IAttachment<?, ?> create(double amount, @Nullable CurrencyId currency, @Nullable Duration expireDuration) {
+            @Override public CommonAttachment<?> create(double amount, @Nullable CurrencyId currency, @Nullable Duration expireDuration) {
                 payoutCurrencies.add(currency);
-                CurrencyAttachment att = new CurrencyAttachment(
-                        amount + " Gold", false, dummyIcon, null, expireDuration, BigDecimal.valueOf(amount), currency);
+                CommonCurrencyAttachment att = new CommonCurrencyAttachment(
+                        amount + " Gold", false, AttachmentIcon.defaultIcon(), null, expireDuration, BigDecimal.valueOf(amount), currency);
                 return att;
             }
         };
@@ -683,10 +685,10 @@ class MailServiceCodTest {
         ResolvedCurrency resolvedPrimary = new ResolvedCurrency(providerA, primaryId);
         ResolvedCurrency resolvedExplicit = new ResolvedCurrency(providerB, explicitId);
 
-        CurrencyAttachment defaultAtt = new CurrencyAttachment(
-                "25 Gold", false, dummyIcon, null, Duration.ofDays(7), new BigDecimal("25"), null);
-        CurrencyAttachment explicitAtt = new CurrencyAttachment(
-                "10 Gems", false, dummyIcon, null, Duration.ofDays(7), new BigDecimal("10"), explicitId);
+        CommonCurrencyAttachment defaultAtt = new CommonCurrencyAttachment(
+                "25 Gold", false, AttachmentIcon.defaultIcon(), null, Duration.ofDays(7), new BigDecimal("25"), null);
+        CommonCurrencyAttachment explicitAtt = new CommonCurrencyAttachment(
+                "10 Gems", false, AttachmentIcon.defaultIcon(), null, Duration.ofDays(7), new BigDecimal("10"), explicitId);
 
         config.mail.mailPrice = 0;
         config.mail.attachmentPrice = 0;
@@ -703,7 +705,7 @@ class MailServiceCodTest {
             }
         };
         MailServiceImpl.PayoutAttachmentFactory noopFactory = (amount, expireDuration) ->
-                new CurrencyAttachment(String.valueOf(amount), false, dummyIcon, null, expireDuration,
+                new CommonCurrencyAttachment(String.valueOf(amount), false, AttachmentIcon.defaultIcon(), null, expireDuration,
                         BigDecimal.valueOf(amount), null);
         MailServiceImpl service = new MailServiceImpl(
                 database,
@@ -719,9 +721,9 @@ class MailServiceCodTest {
                 sellerPlayer.getUniqueId(), buyerUser, "Snapshot", "Body",
                 List.of(defaultAtt, explicitAtt), 0.0, null).join();
 
-        List<CurrencyAttachment> saved = sent.attachments().stream()
-                .filter(CurrencyAttachment.class::isInstance)
-                .map(CurrencyAttachment.class::cast)
+        List<CommonCurrencyAttachment> saved = sent.attachments().stream()
+                .filter(CommonCurrencyAttachment.class::isInstance)
+                .map(CommonCurrencyAttachment.class::cast)
                 .toList();
         assertEquals(2, saved.size());
         assertEquals(primaryId, saved.get(0).content().currency(),
@@ -745,11 +747,11 @@ class MailServiceCodTest {
         // Deny only vault2:gems while keeping mailbox.attachment.currency.* = TRUE
         when(sellerPlayer.permissionValue("mailbox.attachment.currency.vault2.gems")).thenReturn(TriState.FALSE);
 
-        CurrencyAttachment deniedAttachment = new CurrencyAttachment(
-                "Gems", false, dummyIcon, null, Duration.ofDays(7),
+        CommonCurrencyAttachment deniedAttachment = new CommonCurrencyAttachment(
+                "Gems", false, AttachmentIcon.defaultIcon(), null, Duration.ofDays(7),
                 new BigDecimal("10"), gemsId);
-        CurrencyAttachment allowedAttachment = new CurrencyAttachment(
-                "Gold", false, dummyIcon, null, Duration.ofDays(7),
+        CommonCurrencyAttachment allowedAttachment = new CommonCurrencyAttachment(
+                "Gold", false, AttachmentIcon.defaultIcon(), null, Duration.ofDays(7),
                 new BigDecimal("10"), goldId);
 
         config.mail.mailPrice = 0;
@@ -767,7 +769,7 @@ class MailServiceCodTest {
             }
         };
         MailServiceImpl.PayoutAttachmentFactory noopFactory = (amount, expireDuration) ->
-                new CurrencyAttachment(String.valueOf(amount), false, dummyIcon, null, expireDuration,
+                new CommonCurrencyAttachment(String.valueOf(amount), false, AttachmentIcon.defaultIcon(), null, expireDuration,
                         BigDecimal.valueOf(amount), null);
         MailServiceImpl service = new MailServiceImpl(
                 database,
@@ -789,13 +791,13 @@ class MailServiceCodTest {
 
     @Test
     void payCodRejectsMailContainingUnknownAttachmentWithoutCharging() {
-        UnknownAttachment unsupported = UnknownAttachment.fromNbt(
+        CommonUnknownAttachment unsupported = CommonUnknownAttachment.fromNbt(
                 UUID.randomUUID(),
                 "Voucher",
                 AttachmentType.of("thirdparty", "voucher"),
                 false,
                 CompoundBinaryTag.builder().putString("code", "ABC").build(),
-                dummyIcon,
+                AttachmentIcon.defaultIcon(),
                 LocalDateTime.now(),
                 Duration.ofDays(7));
         MailImpl pendingCod = new MailImpl(
@@ -824,8 +826,8 @@ class MailServiceCodTest {
     void rejectCodReturnsOversizedLegacyAttachmentToSenderWithoutFailing() {
         String oversizedText = "r".repeat(300_000);
         byte[] legacyBytes = oversizedText.getBytes(java.nio.charset.StandardCharsets.UTF_8);
-        MessageAttachment oversizedLegacy = MessageAttachment.deserialize(
-                UUID.randomUUID(), "HugeLegacyNotice", false, legacyBytes, dummyIcon, LocalDateTime.now(), Duration.ofDays(7));
+        CommonMessageAttachment oversizedLegacy = CommonMessageAttachment.deserialize(
+                UUID.randomUUID(), "HugeLegacyNotice", false, legacyBytes, AttachmentIcon.defaultIcon(), LocalDateTime.now(), Duration.ofDays(7));
         MailImpl pendingCod = new MailImpl(
                 UUID.randomUUID(),
                 sellerUser,
@@ -848,8 +850,8 @@ class MailServiceCodTest {
         assertEquals(1, sellerInbox.size());
         MailImpl returnedMail = mapper.fromStoredMail(sellerInbox.getFirst());
         assertEquals(1, returnedMail.attachmentsInternal().size());
-        MessageAttachment returned = assertInstanceOf(
-                MessageAttachment.class, returnedMail.attachmentsInternal().getFirst());
+        CommonMessageAttachment returned = assertInstanceOf(
+                CommonMessageAttachment.class, returnedMail.attachmentsInternal().getFirst());
         assertEquals(oversizedText, net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText()
                 .serialize(returned.content().value()));
     }
@@ -877,8 +879,8 @@ class MailServiceCodTest {
                 _ -> {});
 
         // 1. sendFromPlayer with COD fails fast before charging
-        MessageAttachment att = new MessageAttachment(
-                UUID.randomUUID(), "Note", false, dummyIcon, LocalDateTime.now(), null, Component.text("Hi"));
+        CommonMessageAttachment att = new CommonMessageAttachment(
+                UUID.randomUUID(), "Note", false, AttachmentIcon.defaultIcon(), LocalDateTime.now(), null, Component.text("Hi"));
         CompletionException sendEx = assertThrows(CompletionException.class, () -> unsupportedService.sendFromPlayer(
                 sellerPlayer.getUniqueId(), buyerUser, "COD", "body", List.of(att), 100.0).join());
         MailException sendCause = assertInstanceOf(MailException.class, sendEx.getCause());
@@ -913,10 +915,10 @@ class MailServiceCodTest {
     @Test
     void sendFromPlayerReChecksPermissionsInsideSyncBlockBeforeConsuming() {
         java.util.concurrent.atomic.AtomicBoolean consumed = new java.util.concurrent.atomic.AtomicBoolean();
-        MessageAttachment trackingAtt = new MessageAttachment(
-                UUID.randomUUID(), "Note", false, dummyIcon, LocalDateTime.now(), null, Component.text("Hi")) {
+        CommonMessageAttachment trackingAtt = new CommonMessageAttachment(
+                UUID.randomUUID(), "Note", false, AttachmentIcon.defaultIcon(), LocalDateTime.now(), null, Component.text("Hi")) {
             @Override
-            public boolean consumeRequirement(Player player) {
+            public boolean consumeRequirement(UUID playerId) {
                 consumed.set(true);
                 return true;
             }
@@ -963,8 +965,8 @@ class MailServiceCodTest {
         MailServiceImpl service = new MailServiceImpl(
                 database, mapper, executor, () -> config, vaultEnabled::get,
                 firedEvents::add, playerRuntime, Messages::new, ops,
-                (amount, expireDuration) -> new CurrencyAttachment(
-                        amount + " Gold", false, dummyIcon, null, expireDuration, BigDecimal.valueOf(amount), goldId),
+                (amount, expireDuration) -> new CommonCurrencyAttachment(
+                        amount + " Gold", false, AttachmentIcon.defaultIcon(), null, expireDuration, BigDecimal.valueOf(amount), goldId),
                 _ -> {});
 
         // A CommonAttachment that uses default withCurrency() returning this (currency remains null)

@@ -3,7 +3,6 @@ package net.sabafly.mailbox.paper.service;
 import net.kyori.adventure.util.TriState;
 import net.sabafly.mailbox.common.mail.CommonAttachment;
 import net.sabafly.mailbox.common.service.PlayerRuntime;
-import net.sabafly.mailbox.paper.mail.IAttachment;
 import net.sabafly.mailbox.paper.mail.attachments.ItemAttachment;
 import org.bukkit.World;
 import org.bukkit.entity.Player;
@@ -99,13 +98,25 @@ final class TestPlayerRuntime implements PlayerRuntime {
     @Override
     public boolean checkAttachmentRequirement(UUID playerId, CommonAttachment<?> attachment) {
         Player p = find(playerId);
-        return p != null && IAttachment.asPaper(attachment).checkRequirement(p);
+        if (p == null) {
+            return false;
+        }
+        if (attachment instanceof ItemAttachment item) {
+            return item.checkRequirement(p);
+        }
+        return attachment.checkRequirement(playerId);
     }
 
     @Override
     public boolean consumeAttachmentRequirement(UUID playerId, CommonAttachment<?> attachment) {
         Player p = find(playerId);
-        return p != null && IAttachment.asPaper(attachment).consumeRequirement(p);
+        if (p == null) {
+            return false;
+        }
+        if (attachment instanceof ItemAttachment item) {
+            return item.consumeRequirement(p);
+        }
+        return attachment.consumeRequirement(playerId);
     }
 
     @Override
@@ -114,7 +125,11 @@ final class TestPlayerRuntime implements PlayerRuntime {
         if (p == null) {
             throw new IllegalStateException("Test player is not registered as online: " + playerId);
         }
-        IAttachment.asPaper(attachment).apply(p);
+        if (attachment instanceof ItemAttachment item) {
+            item.apply(p);
+        } else {
+            attachment.apply(playerId);
+        }
     }
 
     @Override

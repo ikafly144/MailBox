@@ -1,7 +1,11 @@
 package net.sabafly.mailbox.paper.module.builtin.attachments;
 
 import net.kyori.adventure.nbt.CompoundBinaryTag;
+import net.sabafly.mailbox.api.attachment.Attachment;
+import net.sabafly.mailbox.api.attachment.AttachmentIcon;
 import net.sabafly.mailbox.api.attachment.AttachmentType;
+import net.sabafly.mailbox.api.attachment.MailItem;
+import net.sabafly.mailbox.api.extension.AttachmentHandler;
 import net.sabafly.mailbox.api.module.MailBoxModule;
 import net.sabafly.mailbox.api.module.ModuleContext;
 import net.sabafly.mailbox.api.module.ModuleDescriptor;
@@ -9,13 +13,7 @@ import net.sabafly.mailbox.api.module.ModulePhase;
 import net.sabafly.mailbox.common.module.extension.ExtensionRegistration;
 import net.sabafly.mailbox.common.module.extension.ModuleExtensions;
 import net.sabafly.mailbox.paper.database.ItemCodec;
-import net.sabafly.mailbox.paper.mail.IAttachment;
-import net.sabafly.mailbox.paper.mail.attachments.CommandAttachment;
-import net.sabafly.mailbox.paper.mail.attachments.CurrencyAttachment;
 import net.sabafly.mailbox.paper.mail.attachments.ItemAttachment;
-import net.sabafly.mailbox.paper.mail.attachments.MessageAttachment;
-import net.sabafly.mailbox.paper.module.extension.PaperAttachmentHandler;
-import org.bukkit.inventory.ItemStack;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 
@@ -27,10 +25,11 @@ import java.util.Objects;
 import java.util.UUID;
 
 /**
- * Built-in module that registers the four core {@link PaperAttachmentHandler}
- * implementations ({@code mailbox:item}, {@code mailbox:currency},
- * {@code mailbox:command}, {@code mailbox:message}) into
- * {@link ModuleExtensions}.
+ * Paper built-in module that registers the Paper-specific {@code mailbox:item}
+ * {@link AttachmentHandler} into {@link ModuleExtensions}.
+ *
+ * <p>Currency, command, and message handlers are registered by
+ * {@code CommonBuiltinAttachmentsModule} in {@code mailbox-common}.</p>
  */
 @NullMarked
 public final class BuiltinAttachmentsModule implements MailBoxModule {
@@ -46,7 +45,7 @@ public final class BuiltinAttachmentsModule implements MailBoxModule {
 
     public static ModuleDescriptor descriptor(String version, List<String> authors) {
         return ModuleDescriptor.builder(ID, "Built-in Attachments", version)
-                .description("Registers built-in item, currency, command, and message attachment handlers")
+                .description("Registers Paper built-in item attachment handler")
                 .authors(authors)
                 .platforms(List.of("paper"))
                 .build();
@@ -71,112 +70,57 @@ public final class BuiltinAttachmentsModule implements MailBoxModule {
     }
 
     public static List<ExtensionRegistration> registerDefaultHandlers(ModuleExtensions extensions) {
-        Objects.requireNonNull(extensions, "extensions");
-        return List.of(
-                extensions.registerAttachmentHandler(new ItemHandler()),
-                extensions.registerAttachmentHandler(new CurrencyHandler()),
-                extensions.registerAttachmentHandler(new CommandHandler()),
-                extensions.registerAttachmentHandler(new MessageHandler())
-        );
+        return registerDefaultHandlers(extensions, ItemCodec.BUKKIT);
     }
 
-    private static final class ItemHandler implements PaperAttachmentHandler {
+    public static List<ExtensionRegistration> registerDefaultHandlers(
+            ModuleExtensions extensions,
+            ItemCodec itemCodec) {
+        Objects.requireNonNull(extensions, "extensions");
+        Objects.requireNonNull(itemCodec, "itemCodec");
+        return List.of(extensions.registerAttachmentHandler(new ItemHandler(itemCodec)));
+    }
+
+    private static final class ItemHandler implements AttachmentHandler {
+
+        private final ItemCodec itemCodec;
+
+        private ItemHandler(ItemCodec itemCodec) {
+            this.itemCodec = Objects.requireNonNull(itemCodec, "itemCodec");
+        }
+
         @Override
         public AttachmentType type() {
             return AttachmentType.ITEM;
         }
 
         @Override
-        public IAttachment<?, ?> deserializeNbt(
+        public Attachment<?> deserializeNbt(
                 UUID id, String name, boolean received, CompoundBinaryTag payload,
-                ItemStack previewItem, @Nullable LocalDateTime receivedTime,
-                @Nullable Duration expireDuration, ItemCodec codec) {
+                @Nullable MailItem previewIcon, @Nullable LocalDateTime receivedTime,
+                @Nullable Duration expireDuration) {
             return ItemAttachment.deserializeNbt(
-                    id, name, received, payload, previewItem, receivedTime, expireDuration, codec);
+                    id, name, received, payload, AttachmentIcon.fromNullable(previewIcon),
+                    receivedTime, expireDuration, itemCodec);
         }
 
         @Override
-        public IAttachment<?, ?> deserializeLegacy(
+        public Attachment<?> deserializeLegacy(
                 UUID id, String name, boolean received, byte[] legacyData,
-                ItemStack previewItem, @Nullable LocalDateTime receivedTime,
-                @Nullable Duration expireDuration, ItemCodec codec) {
+                @Nullable MailItem previewIcon, @Nullable LocalDateTime receivedTime,
+                @Nullable Duration expireDuration) {
             return ItemAttachment.deserialize(
-                    id, name, received, legacyData, previewItem, receivedTime, expireDuration, codec);
-        }
-    }
-
-    private static final class CurrencyHandler implements PaperAttachmentHandler {
-        @Override
-        public AttachmentType type() {
-            return AttachmentType.CURRENCY;
+                    id, name, received, legacyData, AttachmentIcon.fromNullable(previewIcon),
+                    receivedTime, expireDuration, itemCodec);
         }
 
         @Override
-        public IAttachment<?, ?> deserializeNbt(
-                UUID id, String name, boolean received, CompoundBinaryTag payload,
-                ItemStack previewItem, @Nullable LocalDateTime receivedTime,
-                @Nullable Duration expireDuration, ItemCodec codec) {
-            return CurrencyAttachment.deserializeNbt(
-                    id, name, received, payload, previewItem, receivedTime, expireDuration);
-        }
-
-        @Override
-        public IAttachment<?, ?> deserializeLegacy(
-                UUID id, String name, boolean received, byte[] legacyData,
-                ItemStack previewItem, @Nullable LocalDateTime receivedTime,
-                @Nullable Duration expireDuration, ItemCodec codec) {
-            return CurrencyAttachment.deserialize(
-                    id, name, received, legacyData, previewItem, receivedTime, expireDuration);
-        }
-    }
-
-    private static final class CommandHandler implements PaperAttachmentHandler {
-        @Override
-        public AttachmentType type() {
-            return AttachmentType.COMMAND;
-        }
-
-        @Override
-        public IAttachment<?, ?> deserializeNbt(
-                UUID id, String name, boolean received, CompoundBinaryTag payload,
-                ItemStack previewItem, @Nullable LocalDateTime receivedTime,
-                @Nullable Duration expireDuration, ItemCodec codec) {
-            return CommandAttachment.deserializeNbt(
-                    id, name, received, payload, previewItem, receivedTime, expireDuration);
-        }
-
-        @Override
-        public IAttachment<?, ?> deserializeLegacy(
-                UUID id, String name, boolean received, byte[] legacyData,
-                ItemStack previewItem, @Nullable LocalDateTime receivedTime,
-                @Nullable Duration expireDuration, ItemCodec codec) {
-            return CommandAttachment.deserialize(
-                    id, name, received, legacyData, previewItem, receivedTime, expireDuration);
-        }
-    }
-
-    private static final class MessageHandler implements PaperAttachmentHandler {
-        @Override
-        public AttachmentType type() {
-            return AttachmentType.MESSAGE;
-        }
-
-        @Override
-        public IAttachment<?, ?> deserializeNbt(
-                UUID id, String name, boolean received, CompoundBinaryTag payload,
-                ItemStack previewItem, @Nullable LocalDateTime receivedTime,
-                @Nullable Duration expireDuration, ItemCodec codec) {
-            return MessageAttachment.deserializeNbt(
-                    id, name, received, payload, previewItem, receivedTime, expireDuration);
-        }
-
-        @Override
-        public IAttachment<?, ?> deserializeLegacy(
-                UUID id, String name, boolean received, byte[] legacyData,
-                ItemStack previewItem, @Nullable LocalDateTime receivedTime,
-                @Nullable Duration expireDuration, ItemCodec codec) {
-            return MessageAttachment.deserialize(
-                    id, name, received, legacyData, previewItem, receivedTime, expireDuration);
+        public boolean claim(UUID playerId, Attachment<?> attachment) {
+            if (attachment instanceof ItemAttachment item) {
+                item.apply(playerId);
+                return true;
+            }
+            return false;
         }
     }
 }

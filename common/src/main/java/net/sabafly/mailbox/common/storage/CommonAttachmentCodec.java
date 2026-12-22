@@ -117,6 +117,9 @@ public final class CommonAttachmentCodec implements AttachmentCodec {
             try {
                 @Nullable Attachment<?> legacyDecoded = handler.deserializeLegacy(
                         id, name, received, data, icon.toMailItem(), receivedTime, expireDuration);
+                if (legacyDecoded instanceof CommonAttachment<?> common) {
+                    return common;
+                }
                 if (legacyDecoded != null) {
                     CompoundBinaryTag payload = resolvePayload(legacyDecoded);
                     return CommonApiAttachmentAdapter.adaptLegacy(
@@ -158,25 +161,19 @@ public final class CommonAttachmentCodec implements AttachmentCodec {
     private CommonAttachment<?> convertApi(Attachment<?> attachment, boolean template) {
         Objects.requireNonNull(attachment, "attachment");
         if (attachment instanceof CommonUnknownAttachment unknown) {
-            Optional<AttachmentHandler> handlerOpt = extensions.attachmentHandler(unknown.getType());
-            if (handlerOpt.isPresent() && unknown.isNbtBacked()) {
-                AttachmentHandler handler = handlerOpt.get();
-                try {
-                    LocalDateTime receivedTime = template ? null : LocalDateTime.now();
-                    UUID attachmentId = UUID.randomUUID();
-                    Attachment<?> decoded = handler.deserializeNbt(
-                            attachmentId,
-                            unknown.getPlainName(),
-                            false,
-                            unknown.toNbt(),
-                            unknown.icon(),
-                            receivedTime,
-                            unknown.expireDuration());
-                    return CommonApiAttachmentAdapter.adapt(
-                            decoded, handler, attachmentId, unknown.getPlainName(), false,
-                            unknown.toNbt(), unknown.attachmentIcon(), receivedTime, unknown.expireDuration());
-                } catch (RuntimeException ignored) {
-                    // Keep as CommonUnknownAttachment
+            if (extensions.attachmentHandler(unknown.getType()).isPresent()) {
+                LocalDateTime receivedTime = template ? null : LocalDateTime.now();
+                CommonAttachment<?> resolved = deserialize(
+                        unknown.getType(),
+                        UUID.randomUUID(),
+                        unknown.getPlainName(),
+                        false,
+                        unknown.serialize(),
+                        unknown.attachmentIcon(),
+                        receivedTime,
+                        unknown.expireDuration());
+                if (!resolved.isUnknown()) {
+                    return resolved;
                 }
             }
             return template ? unknown.createTemplateCopy() : unknown.create();

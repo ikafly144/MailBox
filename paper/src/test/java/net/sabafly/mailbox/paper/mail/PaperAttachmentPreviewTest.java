@@ -5,6 +5,7 @@ import net.kyori.adventure.text.Component;
 import net.sabafly.mailbox.api.attachment.Attachment;
 import net.sabafly.mailbox.api.attachment.AttachmentIcon;
 import net.sabafly.mailbox.api.attachment.AttachmentType;
+import net.sabafly.mailbox.api.attachment.MailAttachment;
 import net.sabafly.mailbox.api.attachment.MailItem;
 import net.sabafly.mailbox.api.attachment.MessageContent;
 import net.sabafly.mailbox.api.extension.AttachmentHandler;
@@ -12,8 +13,9 @@ import net.sabafly.mailbox.api.storage.StoredAttachment;
 import net.sabafly.mailbox.common.mail.CommonAttachment;
 import net.sabafly.mailbox.common.mail.attachments.CommonApiAttachmentAdapter;
 import net.sabafly.mailbox.common.mail.attachments.CommonMessageAttachment;
+import net.sabafly.mailbox.common.storage.CommonAttachmentCodec;
+import net.sabafly.mailbox.paper.TestStorageMappers;
 import net.sabafly.mailbox.paper.database.ItemCodec;
-import net.sabafly.mailbox.paper.storage.PaperAttachmentCodec;
 import org.bukkit.inventory.ItemStack;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
@@ -31,26 +33,22 @@ import static org.mockito.Mockito.when;
 class PaperAttachmentPreviewTest {
 
     @Test
-    void iAttachmentFromApiResolvesDefaultIconForCommonMessageAndAdapter() {
+    void resolveHandlesDefaultIconForCommonMessageAdapterAndMailAttachment() {
         ItemStack defaultPaper = mock(ItemStack.class);
         when(defaultPaper.clone()).thenReturn(defaultPaper);
 
-        try (var mockedPreview = Mockito.mockStatic(PaperAttachmentPreview.class)) {
-            mockedPreview.when(() -> PaperAttachmentPreview.resolve(any(CommonAttachment.class)))
-                    .thenReturn(defaultPaper);
-            mockedPreview.when(() -> PaperAttachmentPreview.resolve(any(AttachmentIcon.class), any(AttachmentType.class)))
+        try (var mockedPreview = Mockito.mockStatic(PaperAttachmentPreview.class, Mockito.CALLS_REAL_METHODS)) {
+            mockedPreview.when(() -> PaperAttachmentPreview.defaultItemFor(AttachmentType.MESSAGE))
                     .thenReturn(defaultPaper);
 
-            // #1: CommonMessageAttachment with AttachmentIcon.Default (icon() == null)
+            // CommonMessageAttachment with AttachmentIcon.Default (icon() == null)
             CommonMessageAttachment msg = new CommonMessageAttachment(
                     "Note", false, AttachmentIcon.defaultIcon(),
                     LocalDateTime.now(), null, Component.text("Hello"));
             assertNull(msg.icon());
+            assertSame(defaultPaper, PaperAttachmentPreview.resolve(msg));
 
-            IAttachment<?, ?> convertedMsg = IAttachment.fromApi(msg, null);
-            assertSame(defaultPaper, convertedMsg.getPreviewItem());
-
-            // #1: CommonApiAttachmentAdapter with AttachmentIcon.Default (icon() == null)
+            // CommonApiAttachmentAdapter with AttachmentIcon.Default (icon() == null)
             AttachmentHandler handler = mock(AttachmentHandler.class);
             Attachment<MessageContent> raw = new Attachment<>() {
                 @Override public AttachmentType type() { return AttachmentType.MESSAGE; }
@@ -66,19 +64,23 @@ class PaperAttachmentPreviewTest {
                     CommonMessageAttachment.encodeNbt(Component.text("Body")),
                     AttachmentIcon.defaultIcon(), LocalDateTime.now(), null);
             assertNull(adapter.icon());
+            assertSame(defaultPaper, PaperAttachmentPreview.resolve(adapter));
 
-            IAttachment<?, ?> convertedAdapter = IAttachment.fromApi(adapter, null);
-            assertSame(defaultPaper, convertedAdapter.getPreviewItem());
+            // Plain MailAttachment (not CommonAttachment) with null icon
+            MailAttachment<?> plainApi = mock(MailAttachment.class);
+            when(plainApi.icon()).thenReturn(null);
+            when(plainApi.type()).thenReturn(AttachmentType.MESSAGE);
+            assertSame(defaultPaper, PaperAttachmentPreview.resolve(plainApi));
         }
     }
 
     @Test
-    void paperAttachmentCodecResolvesEmptyPreviewBytesToTypeDefault() {
+    void commonAttachmentCodecResolvesEmptyPreviewBytesToTypeDefault() {
         ItemStack defaultPaper = mock(ItemStack.class);
         when(defaultPaper.clone()).thenReturn(defaultPaper);
 
         ItemCodec itemCodec = mock(ItemCodec.class);
-        PaperAttachmentCodec paperCodec = new PaperAttachmentCodec(itemCodec);
+        CommonAttachmentCodec codec = TestStorageMappers.codec(itemCodec);
 
         StoredAttachment stored = StoredAttachment.fromRawBytes(
                 UUID.randomUUID(),
@@ -90,25 +92,25 @@ class PaperAttachmentPreviewTest {
                 LocalDateTime.now(),
                 null);
 
-        try (var mockedPreview = Mockito.mockStatic(PaperAttachmentPreview.class)) {
+        CommonAttachment<?> decoded = codec.fromStoredAttachment(stored);
+        assertInstanceOf(CommonMessageAttachment.class, decoded);
+        assertEquals(AttachmentIcon.defaultIcon(), decoded.attachmentIcon());
+
+        try (var mockedPreview = Mockito.mockStatic(PaperAttachmentPreview.class, Mockito.CALLS_REAL_METHODS)) {
             mockedPreview.when(() -> PaperAttachmentPreview.defaultItemFor(AttachmentType.MESSAGE))
                     .thenReturn(defaultPaper);
-
-            CommonAttachment<?> decoded = paperCodec.fromStoredAttachment(stored);
-            assertInstanceOf(IAttachment.class, decoded);
-            assertSame(defaultPaper, ((IAttachment<?, ?>) decoded).getPreviewItem());
+            assertSame(defaultPaper, PaperAttachmentPreview.resolve(decoded));
             mockedPreview.verify(() -> PaperAttachmentPreview.defaultItemFor(AttachmentType.MESSAGE));
         }
     }
 
     @Test
-    void paperAttachmentCodecFallsBackWhenItemCodecRejectsCommonDataVersionAbsentPreview() {
+    void commonAttachmentCodecPreservesCrossPlatformItemIconAndResolvesPreview() {
         ItemStack resolvedBook = mock(ItemStack.class);
         when(resolvedBook.clone()).thenReturn(resolvedBook);
 
         ItemCodec itemCodec = mock(ItemCodec.class);
-        when(itemCodec.deserialize(any())).thenThrow(new IllegalArgumentException("DataVersion missing"));
-        PaperAttachmentCodec paperCodec = new PaperAttachmentCodec(itemCodec);
+        CommonAttachmentCodec codec = TestStorageMappers.codec(itemCodec);
 
         byte[] commonPreviewBytes = MailItem.of(Key.key("minecraft:book")).toGzipBytes();
         StoredAttachment stored = StoredAttachment.fromRawBytes(
@@ -121,13 +123,14 @@ class PaperAttachmentPreviewTest {
                 LocalDateTime.now(),
                 null);
 
-        try (var mockedPreview = Mockito.mockStatic(PaperAttachmentPreview.class)) {
+        CommonAttachment<?> decoded = codec.fromStoredAttachment(stored);
+        assertInstanceOf(CommonMessageAttachment.class, decoded);
+        assertInstanceOf(AttachmentIcon.Custom.class, decoded.attachmentIcon());
+
+        try (var mockedPreview = Mockito.mockStatic(PaperAttachmentPreview.class, Mockito.CALLS_REAL_METHODS)) {
             mockedPreview.when(() -> PaperAttachmentPreview.resolve(any(AttachmentIcon.class), eq(AttachmentType.MESSAGE)))
                     .thenReturn(resolvedBook);
-
-            CommonAttachment<?> decoded = paperCodec.fromStoredAttachment(stored);
-            assertInstanceOf(IAttachment.class, decoded);
-            assertSame(resolvedBook, ((IAttachment<?, ?>) decoded).getPreviewItem());
+            assertSame(resolvedBook, PaperAttachmentPreview.resolve(decoded));
             mockedPreview.verify(() -> PaperAttachmentPreview.resolve(any(AttachmentIcon.class), eq(AttachmentType.MESSAGE)));
         }
     }

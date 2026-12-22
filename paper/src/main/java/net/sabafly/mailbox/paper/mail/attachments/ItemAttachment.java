@@ -2,13 +2,16 @@ package net.sabafly.mailbox.paper.mail.attachments;
 
 import net.kyori.adventure.nbt.CompoundBinaryTag;
 import net.kyori.adventure.text.Component;
-import net.sabafly.mailbox.api.attachment.AttachmentNbt;
-import net.sabafly.mailbox.paper.database.ItemCodec;
 import net.sabafly.mailbox.api.attachment.Attachment;
+import net.sabafly.mailbox.api.attachment.AttachmentIcon;
+import net.sabafly.mailbox.api.attachment.AttachmentNbt;
 import net.sabafly.mailbox.api.attachment.AttachmentType;
 import net.sabafly.mailbox.api.attachment.ItemContent;
 import net.sabafly.mailbox.api.attachment.MailItem;
 import net.sabafly.mailbox.api.paper.PaperMailItems;
+import net.sabafly.mailbox.common.mail.attachments.BaseCommonAttachment;
+import net.sabafly.mailbox.paper.database.ItemCodec;
+import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 import org.jspecify.annotations.NullMarked;
@@ -22,9 +25,11 @@ import java.util.UUID;
 import static net.kyori.adventure.text.minimessage.MiniMessage.miniMessage;
 
 @NullMarked
-public class ItemAttachment extends BaseAttachment<ItemAttachment, ItemContent> {
+public class ItemAttachment extends BaseCommonAttachment<ItemAttachment, ItemContent> {
 
     private final ItemStack itemStack;
+    private final ItemCodec itemCodec;
+    private final byte @Nullable [] legacyFallbackBytes;
     private @Nullable ItemContent itemContent;
 
     public ItemAttachment(
@@ -37,10 +42,12 @@ public class ItemAttachment extends BaseAttachment<ItemAttachment, ItemContent> 
                 UUID.randomUUID(),
                 miniMessage().serialize(getEffectiveName(item)),
                 received,
-                item.clone(),
+                safeIconFromItemStack(item),
                 receivedTime,
                 expireDuration,
-                item
+                item,
+                ItemCodec.BUKKIT,
+                null
         );
     }
 
@@ -55,42 +62,68 @@ public class ItemAttachment extends BaseAttachment<ItemAttachment, ItemContent> 
                 id,
                 miniMessage().serialize(getEffectiveName(item)),
                 received,
-                item.clone(),
+                safeIconFromItemStack(item),
                 receivedTime,
                 expireDuration,
-                item
+                item,
+                ItemCodec.BUKKIT,
+                null
         );
     }
-
-    private final @Nullable byte[] legacyFallbackBytes;
 
     public ItemAttachment(
             UUID id,
             String name,
             boolean received,
-            ItemStack previewItem,
+            AttachmentIcon icon,
             @Nullable LocalDateTime receivedTime,
             @Nullable Duration expireDuration,
             ItemStack item
     ) {
-        this(id, name, received, previewItem, receivedTime, expireDuration, item, null);
+        this(id, name, received, icon, receivedTime, expireDuration, item, ItemCodec.BUKKIT, null);
+    }
+
+    public ItemAttachment(
+            UUID id,
+            String name,
+            boolean received,
+            AttachmentIcon icon,
+            @Nullable LocalDateTime receivedTime,
+            @Nullable Duration expireDuration,
+            ItemStack item,
+            ItemCodec itemCodec
+    ) {
+        this(id, name, received, icon, receivedTime, expireDuration, item, itemCodec, null);
     }
 
     private ItemAttachment(
             UUID id,
             String name,
             boolean received,
-            ItemStack previewItem,
+            AttachmentIcon icon,
             @Nullable LocalDateTime receivedTime,
             @Nullable Duration expireDuration,
             ItemStack item,
-            @Nullable byte[] legacyFallbackBytes
+            ItemCodec itemCodec,
+            byte @Nullable [] legacyFallbackBytes
     ) {
-        super(id, name, AttachmentType.ITEM, received, previewItem, receivedTime, expireDuration);
+        super(id, name, AttachmentType.ITEM, received, icon, receivedTime, expireDuration);
         Objects.requireNonNull(item, "item");
         ItemStack cloned = item.clone();
         this.itemStack = cloned != null ? cloned : item;
+        this.itemCodec = Objects.requireNonNull(itemCodec, "itemCodec");
         this.legacyFallbackBytes = legacyFallbackBytes == null ? null : legacyFallbackBytes.clone();
+    }
+
+    private static AttachmentIcon safeIconFromItemStack(@Nullable ItemStack item) {
+        if (item == null) {
+            return AttachmentIcon.defaultIcon();
+        }
+        try {
+            return AttachmentIcon.of(PaperMailItems.fromItemStack(item));
+        } catch (RuntimeException ignored) {
+            return AttachmentIcon.defaultIcon();
+        }
     }
 
     private static Component getEffectiveName(ItemStack itemStack) {
@@ -120,11 +153,11 @@ public class ItemAttachment extends BaseAttachment<ItemAttachment, ItemContent> 
     }
 
     @Override
-    public void apply(Player player) {
-        player.give(itemStack.clone());
+    public boolean checkRequirement(UUID playerId) {
+        Player player = Bukkit.getPlayer(Objects.requireNonNull(playerId, "playerId"));
+        return player != null && checkRequirement(player);
     }
 
-    @Override
     public boolean checkRequirement(Player player) {
         return player.getInventory()
                 .all(itemStack.getType())
@@ -136,6 +169,11 @@ public class ItemAttachment extends BaseAttachment<ItemAttachment, ItemContent> 
     }
 
     @Override
+    public boolean consumeRequirement(UUID playerId) {
+        Player player = Bukkit.getPlayer(Objects.requireNonNull(playerId, "playerId"));
+        return player != null && consumeRequirement(player);
+    }
+
     public boolean consumeRequirement(Player player) {
         if (!checkRequirement(player)) {
             return false;
@@ -145,8 +183,21 @@ public class ItemAttachment extends BaseAttachment<ItemAttachment, ItemContent> 
     }
 
     @Override
+    public void apply(UUID playerId) {
+        Player player = Bukkit.getPlayer(Objects.requireNonNull(playerId, "playerId"));
+        if (player == null) {
+            throw new IllegalStateException("Player is not online: " + playerId);
+        }
+        apply(player);
+    }
+
+    public void apply(Player player) {
+        player.give(itemStack.clone());
+    }
+
+    @Override
     public CompoundBinaryTag toNbt() {
-        return toNbt(ItemCodec.BUKKIT);
+        return toNbt(itemCodec);
     }
 
     public CompoundBinaryTag toNbt(ItemCodec codec) {
@@ -157,10 +208,9 @@ public class ItemAttachment extends BaseAttachment<ItemAttachment, ItemContent> 
 
     @Override
     public byte[] serialize() {
-        return serialize(ItemCodec.BUKKIT);
+        return serialize(itemCodec);
     }
 
-    @Override
     public byte[] serialize(ItemCodec codec) {
         try {
             return AttachmentNbt.toGzipBytes(toNbt(codec));
@@ -177,7 +227,7 @@ public class ItemAttachment extends BaseAttachment<ItemAttachment, ItemContent> 
             String name,
             boolean received,
             CompoundBinaryTag payload,
-            ItemStack previewItem,
+            AttachmentIcon icon,
             @Nullable LocalDateTime receivedTime,
             @Nullable Duration expireDuration,
             ItemCodec codec
@@ -189,7 +239,7 @@ public class ItemAttachment extends BaseAttachment<ItemAttachment, ItemContent> 
             throw new IllegalArgumentException("Missing 'item' payload in ItemAttachment NBT");
         }
         ItemStack item = codec.deserialize(itemBytes);
-        return new ItemAttachment(id, name, received, previewItem, receivedTime, expireDuration, item);
+        return new ItemAttachment(id, name, received, icon, receivedTime, expireDuration, item, codec, null);
     }
 
     public static ItemAttachment deserialize(
@@ -197,7 +247,7 @@ public class ItemAttachment extends BaseAttachment<ItemAttachment, ItemContent> 
             String name,
             boolean received,
             byte[] data,
-            ItemStack previewItem,
+            AttachmentIcon icon,
             @Nullable LocalDateTime receivedTime,
             @Nullable Duration expireDuration,
             ItemCodec codec
@@ -206,7 +256,7 @@ public class ItemAttachment extends BaseAttachment<ItemAttachment, ItemContent> 
             try {
                 CompoundBinaryTag tag = AttachmentNbt.fromGzipBytes(data);
                 if (tag.keySet().contains("item")) {
-                    return deserializeNbt(id, name, received, tag, previewItem, receivedTime, expireDuration, codec);
+                    return deserializeNbt(id, name, received, tag, icon, receivedTime, expireDuration, codec);
                 }
             } catch (IllegalArgumentException ignored) {
                 // Legacy GZIP ItemStack payloads may exceed AttachmentNbt.MAX_UNCOMPRESSED_BYTES;
@@ -214,7 +264,7 @@ public class ItemAttachment extends BaseAttachment<ItemAttachment, ItemContent> 
             }
         }
         ItemStack item = codec.deserialize(data);
-        return new ItemAttachment(id, name, received, previewItem, receivedTime, expireDuration, item, data);
+        return new ItemAttachment(id, name, received, icon, receivedTime, expireDuration, item, codec, data);
     }
 
     @Override
@@ -223,10 +273,11 @@ public class ItemAttachment extends BaseAttachment<ItemAttachment, ItemContent> 
                 UUID.randomUUID(),
                 getPlainName(),
                 opened,
-                getPreviewItem().clone(),
+                attachmentIcon(),
                 LocalDateTime.now(),
                 defaultExpiration(expireDuration()),
                 itemStack.clone(),
+                itemCodec,
                 legacyFallbackBytes
         );
     }
@@ -237,33 +288,41 @@ public class ItemAttachment extends BaseAttachment<ItemAttachment, ItemContent> 
                 UUID.randomUUID(),
                 getPlainName(),
                 false,
-                getPreviewItem().clone(),
+                attachmentIcon(),
                 null,
                 expireDuration(),
                 itemStack.clone(),
+                itemCodec,
                 legacyFallbackBytes
         );
     }
 
-    public static final class Builder extends BaseBuilder<ItemContent> {
+    public static final class Builder extends BaseCommonAttachment.BaseBuilder<ItemContent> {
 
         private final ItemStack item;
 
         public static Builder of(MailItem item) {
-            return of(PaperMailItems.toItemStack(Objects.requireNonNull(item, "item")));
+            Objects.requireNonNull(item, "item");
+            ItemStack stack = PaperMailItems.toItemStack(item);
+            return new Builder(
+                    miniMessage().serialize(getEffectiveName(stack)),
+                    AttachmentIcon.of(item),
+                    null,
+                    stack
+            );
         }
 
         public static Builder of(ItemStack item) {
             Objects.requireNonNull(item, "item");
             return new Builder(
                     miniMessage().serialize(getEffectiveName(item)),
-                    item.clone(),
+                    safeIconFromItemStack(item),
                     null,
                     item.clone()
             );
         }
 
-        private Builder(String name, ItemStack icon, @Nullable Duration expireDuration, ItemStack item) {
+        private Builder(String name, AttachmentIcon icon, @Nullable Duration expireDuration, ItemStack item) {
             super(name, icon, expireDuration);
             this.item = item;
         }
@@ -274,7 +333,7 @@ public class ItemAttachment extends BaseAttachment<ItemAttachment, ItemContent> 
                     UUID.randomUUID(),
                     name,
                     false,
-                    icon.clone(),
+                    icon,
                     null,
                     expireDuration,
                     item.clone()

@@ -7,7 +7,9 @@ import io.papermc.paper.registry.data.dialog.input.TextDialogInput;
 import io.papermc.paper.registry.data.dialog.type.DialogType;
 import net.kyori.adventure.text.Component;
 import net.sabafly.mailbox.common.configuration.Messages;
-import net.sabafly.mailbox.paper.mail.attachments.MessageAttachment;
+import net.sabafly.mailbox.api.attachment.AttachmentIcon;
+import net.sabafly.mailbox.api.paper.PaperMailItems;
+import net.sabafly.mailbox.common.mail.attachments.CommonMessageAttachment;
 import net.sabafly.mailbox.paper.ui.core.ScreenNavigator;
 import net.sabafly.mailbox.paper.ui.dialog.DialogBuilderHelper;
 import net.sabafly.mailbox.paper.ui.dialog.DialogScreen;
@@ -32,7 +34,7 @@ import static net.sabafly.mailbox.paper.MailBoxPaper.messages;
 @NullMarked
 public class MessageAttachmentDialogScreen extends DialogScreen {
 
-        private final Consumer<MessageAttachment> onCreate;
+        private final Consumer<CommonMessageAttachment> onCreate;
         private String name = "";
         private String message = "";
         private ItemStack icon = ItemType.BOOK.createItemStack();
@@ -41,7 +43,7 @@ public class MessageAttachmentDialogScreen extends DialogScreen {
         public MessageAttachmentDialogScreen(
                         Player viewer,
                         ScreenNavigator navigator,
-                        Consumer<MessageAttachment> onCreate) {
+                        Consumer<CommonMessageAttachment> onCreate) {
                 super(viewer, navigator);
                 this.onCreate = Objects.requireNonNull(onCreate, "onCreate");
         }
@@ -101,10 +103,10 @@ public class MessageAttachmentDialogScreen extends DialogScreen {
                                                                 refresh();
                                                                 return;
                                                         }
-                                                        onCreate.accept(new MessageAttachment(
+                                                        onCreate.accept(new CommonMessageAttachment(
                                                                         name,
                                                                         false,
-                                                                        icon.clone(),
+                                                                        AttachmentIcon.of(PaperMailItems.fromItemStack(icon)),
                                                                         null,
                                                                         Duration.ZERO,
                                                                         miniMessage().deserialize(message)));

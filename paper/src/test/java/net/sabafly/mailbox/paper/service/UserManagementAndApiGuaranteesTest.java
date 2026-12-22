@@ -3,7 +3,8 @@ package net.sabafly.mailbox.paper.service;
 import net.sabafly.mailbox.common.service.MailServiceImpl;
 import net.sabafly.mailbox.common.service.TemplateServiceImpl;
 
-import net.sabafly.mailbox.paper.storage.PaperAttachmentCodec;
+import net.sabafly.mailbox.paper.TestStorageMappers;
+import net.sabafly.mailbox.api.attachment.AttachmentIcon;
 import net.sabafly.mailbox.common.service.UserServiceImpl;
 
 import net.sabafly.mailbox.common.concurrent.AsyncExecutor;
@@ -107,6 +108,7 @@ class UserManagementAndApiGuaranteesTest {
         previousServer = swapBukkitServer(mockServer);
         dummyIcon = mock(ItemStack.class);
         when(dummyIcon.clone()).thenReturn(dummyIcon);
+        when(dummyIcon.serializeAsBytes()).thenReturn("ITEM".getBytes(StandardCharsets.UTF_8));
         ItemCodec stubCodec = new ItemCodec() {
             @Override
             public byte[] serialize(ItemStack item) {
@@ -124,7 +126,7 @@ class UserManagementAndApiGuaranteesTest {
             }
         };
 
-        StorageMapper mapper = PaperAttachmentCodec.mapper(stubCodec);
+        StorageMapper mapper = TestStorageMappers.mapper(stubCodec);
         config = new Config();
         config.cod.enabled = true;
         config.cod.taxRate = 0.0;
@@ -174,7 +176,7 @@ class UserManagementAndApiGuaranteesTest {
                 playerRuntime,
                 Messages::new,
                 economyOps,
-                (amount, expireDuration) -> { var att = net.sabafly.mailbox.paper.mail.attachments.CurrencyAttachment.createNew(java.math.BigDecimal.valueOf(amount), null); att.setExpireDuration(expireDuration); return att; },
+                (amount, expireDuration) -> { var att = net.sabafly.mailbox.common.mail.attachments.CommonCurrencyAttachment.createNew(java.math.BigDecimal.valueOf(amount), null); att.setExpireDuration(expireDuration); return att; },
                 _ -> {});
         mailService.setLifecycleGuard(lifecycleGuard);
 
@@ -363,7 +365,7 @@ class UserManagementAndApiGuaranteesTest {
 
         // Create a pending COD mail from Alice to Bob
         ItemAttachment itemAttachment = new ItemAttachment(
-                UUID.randomUUID(), "Sword", false, dummyIcon, null, null, dummyIcon);
+                UUID.randomUUID(), "Sword", false, AttachmentIcon.defaultIcon(), null, null, dummyIcon);
         Mail codMail = mailService.send(MailDraft.builder()
                 .sender(alice)
                 .receiver(bob)
@@ -439,7 +441,7 @@ class UserManagementAndApiGuaranteesTest {
         MailException listAllEx = assertThrowsMailException(() -> slaveUsers.listAll().join());
         assertEquals(MailException.ErrorCode.UNSUPPORTED_OPERATION, listAllEx.errorCode());
 
-        TemplateServiceImpl slaveTemplates = new TemplateServiceImpl(slaveStore, PaperAttachmentCodec.DEFAULT_MAPPER, executor, mailService, () -> config, () -> true, _ -> {});
+        TemplateServiceImpl slaveTemplates = new TemplateServiceImpl(slaveStore, TestStorageMappers.DEFAULT_MAPPER, executor, mailService, () -> config, () -> true, _ -> {});
         MailException countEx = assertThrowsMailException(() -> slaveTemplates.countRegisteredPlayers().join());
         assertEquals(MailException.ErrorCode.UNSUPPORTED_OPERATION, countEx.errorCode());
     }
@@ -625,7 +627,7 @@ class UserManagementAndApiGuaranteesTest {
                 .receiver(selfUser)
                 .subject("Self COD")
                 .content("Self COD body")
-                .attachments(List.of(new ItemAttachment(UUID.randomUUID(), "Note", false, dummyIcon, null, null, dummyIcon)))
+                .attachments(List.of(new ItemAttachment(UUID.randomUUID(), "Note", false, AttachmentIcon.defaultIcon(), null, null, dummyIcon)))
                 .codPrice(10.0)
                 .build()).join();
         assertDoesNotThrow(() -> userService.unregisterUser(selfCodId, true).join());
@@ -754,7 +756,7 @@ class UserManagementAndApiGuaranteesTest {
                 .receiver(longReceiver)
                 .subject(longSubject)
                 .content("Long COD body")
-                .attachments(List.of(new ItemAttachment(UUID.randomUUID(), "Box", false, dummyIcon, null, null, dummyIcon)))
+                .attachments(List.of(new ItemAttachment(UUID.randomUUID(), "Box", false, AttachmentIcon.defaultIcon(), null, null, dummyIcon)))
                 .codPrice(25.0)
                 .build()).join();
         assertDoesNotThrow(() -> userService.unregisterUser(longReceiverId, true).join());
@@ -887,7 +889,7 @@ class UserManagementAndApiGuaranteesTest {
                 .receiver(codBuyer)
                 .subject("Guarded COD")
                 .content("Pay me")
-                .attachments(List.of(new ItemAttachment(UUID.randomUUID(), "Parcel", false, dummyIcon, null, null, dummyIcon)))
+                .attachments(List.of(new ItemAttachment(UUID.randomUUID(), "Parcel", false, AttachmentIcon.defaultIcon(), null, null, dummyIcon)))
                 .codPrice(15.0)
                 .build()).join();
         Player onlineBuyer = mock(Player.class);
@@ -914,7 +916,7 @@ class UserManagementAndApiGuaranteesTest {
                 .receiver(buyer)
                 .subject("Round4 COD")
                 .content("Pay me")
-                .attachments(List.of(new ItemAttachment(UUID.randomUUID(), "Parcel", false, dummyIcon, null, null, dummyIcon)))
+                .attachments(List.of(new ItemAttachment(UUID.randomUUID(), "Parcel", false, AttachmentIcon.defaultIcon(), null, null, dummyIcon)))
                 .codPrice(25.0)
                 .build()).join();
 

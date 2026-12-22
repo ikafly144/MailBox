@@ -6,7 +6,6 @@ import net.kyori.adventure.util.TriState;
 import net.sabafly.mailbox.paper.MailBoxPaper;
 import net.sabafly.mailbox.common.mail.CommonAttachment;
 import net.sabafly.mailbox.common.service.PlayerRuntime;
-import net.sabafly.mailbox.paper.mail.IAttachment;
 import net.sabafly.mailbox.paper.mail.attachments.ItemAttachment;
 import net.sabafly.mailbox.paper.utils.ThreadUtils;
 import org.bukkit.Bukkit;
@@ -124,9 +123,6 @@ public final class PaperPlayerRuntime implements PlayerRuntime {
         if (player == null) {
             return false;
         }
-        if (attachment instanceof IAttachment<?, ?> paper) {
-            return paper.checkRequirement(player);
-        }
         return attachment.checkRequirement(playerId);
     }
 
@@ -135,9 +131,6 @@ public final class PaperPlayerRuntime implements PlayerRuntime {
         Player player = findOnlinePlayer(playerId);
         if (player == null) {
             return false;
-        }
-        if (attachment instanceof IAttachment<?, ?> paper) {
-            return paper.consumeRequirement(player);
         }
         return attachment.consumeRequirement(playerId);
     }
@@ -148,11 +141,7 @@ public final class PaperPlayerRuntime implements PlayerRuntime {
         if (player == null) {
             throw new IllegalStateException("Player is not online: " + playerId);
         }
-        if (attachment instanceof IAttachment<?, ?> paper) {
-            paper.apply(player);
-        } else {
-            attachment.apply(playerId);
-        }
+        attachment.apply(playerId);
     }
 
     @Override

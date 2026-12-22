@@ -11,7 +11,7 @@ import net.sabafly.mailbox.paper.MailBoxPaper;
 import net.sabafly.mailbox.api.extension.ResolvedCurrency;
 import net.sabafly.mailbox.common.module.extension.CurrencyPermissions;
 import net.sabafly.mailbox.common.module.extension.ModuleExtensions;
-import net.sabafly.mailbox.paper.mail.attachments.CurrencyAttachment;
+import net.sabafly.mailbox.common.mail.attachments.CommonCurrencyAttachment;
 import java.util.regex.Matcher;
 import java.math.BigDecimal;
 import net.sabafly.mailbox.paper.module.extension.AttachmentUiContributor;
@@ -226,12 +226,12 @@ public class AttachmentListDialogScreen extends DialogScreen {
                                         try {
                                             BigDecimal amount = new BigDecimal(raw.trim());
                                             if (amount.compareTo(BigDecimal.ZERO) <= 0
-                                                    || !CurrencyAttachment.isValidPlainLength(amount)) {
+                                                    || !CommonCurrencyAttachment.isValidPlainLength(amount)) {
                                                 errorBanner = miniMessage().deserialize(msg.composeInvalidVaultAmount);
                                                 refresh();
                                                 return;
                                             }
-                                            addAttachment(CurrencyAttachment.createNew(amount, resolvedCurrency.id()), cfg);
+                                            addAttachment(CommonCurrencyAttachment.createNew(amount, resolvedCurrency.id()), cfg);
                                         } catch (NumberFormatException e) {
                                             errorBanner = miniMessage().deserialize(msg.composeInvalidVaultAmount);
                                             refresh();

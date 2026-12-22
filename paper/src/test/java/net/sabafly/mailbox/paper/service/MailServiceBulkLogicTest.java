@@ -2,17 +2,18 @@ package net.sabafly.mailbox.paper.service;
 
 import net.sabafly.mailbox.common.service.MailServiceImpl;
 
-import net.sabafly.mailbox.paper.storage.PaperAttachmentCodec;
+import net.sabafly.mailbox.paper.TestStorageMappers;
+import net.sabafly.mailbox.api.attachment.AttachmentIcon;
 import net.sabafly.mailbox.common.concurrent.AsyncExecutor;
 
 import net.sabafly.mailbox.common.configuration.Config;
 import net.sabafly.mailbox.paper.database.ItemCodec;
 import net.sabafly.mailbox.common.storage.h2.H2DataStore;
 import net.sabafly.mailbox.common.storage.StorageMapper;
-import net.sabafly.mailbox.paper.mail.IAttachment;
+import net.sabafly.mailbox.common.mail.CommonAttachment;
 import net.sabafly.mailbox.common.mail.MailImpl;
 import net.sabafly.mailbox.common.model.SystemMailUser;
-import net.sabafly.mailbox.paper.mail.attachments.CommandAttachment;
+import net.sabafly.mailbox.common.mail.attachments.CommonCommandAttachment;
 import net.sabafly.mailbox.api.event.MailDeleteEvent;
 import net.sabafly.mailbox.api.model.MailUser;
 import net.sabafly.mailbox.api.query.BulkOperationResult;
@@ -47,6 +48,7 @@ class MailServiceBulkLogicTest {
         playerRuntime = new TestPlayerRuntime();
         dummyIcon = Mockito.mock(ItemStack.class);
         when(dummyIcon.clone()).thenReturn(dummyIcon);
+        when(dummyIcon.serializeAsBytes()).thenReturn("ITEM".getBytes(StandardCharsets.UTF_8));
         ItemCodec stubCodec = new ItemCodec() {
             @Override
             public byte[] serialize(ItemStack item) {
@@ -64,7 +66,7 @@ class MailServiceBulkLogicTest {
             }
         };
 
-        mapper = PaperAttachmentCodec.mapper(stubCodec);
+        mapper = TestStorageMappers.mapper(stubCodec);
         database = new H2DataStore("jdbc:h2:mem:bulk_test_" + UUID.randomUUID() + ";mode=MySQL;DB_CLOSE_DELAY=-1", Runnable::run);
         database.initialize().join();
         executor = new AsyncExecutor("Test-Worker", 2);
@@ -83,7 +85,7 @@ class MailServiceBulkLogicTest {
                 playerRuntime,
                 net.sabafly.mailbox.common.configuration.Messages::new,
                 MailServiceImpl.EconomyOperations.defaultFromExtensions(),
-                (amount, expireDuration) -> { var att = net.sabafly.mailbox.paper.mail.attachments.CurrencyAttachment.createNew(java.math.BigDecimal.valueOf(amount), null); att.setExpireDuration(expireDuration); return att; },
+                (amount, expireDuration) -> { var att = net.sabafly.mailbox.common.mail.attachments.CommonCurrencyAttachment.createNew(java.math.BigDecimal.valueOf(amount), null); att.setExpireDuration(expireDuration); return att; },
                 _ -> {});
 
         receiver = SystemMailUser.createUser(UUID.randomUUID(), "Receiver", "receiver", null);
@@ -102,17 +104,17 @@ class MailServiceBulkLogicTest {
 
         MailImpl noAttachments = new MailImpl(UUID.randomUUID(), SystemMailUser.SYSTEM_USER, receiver, "NoAtt", "body",
                 List.of(), false, now);
-        IAttachment<?, ?> claimed = new CommandAttachment(UUID.randomUUID(), "Claimed", true, dummyIcon, now,
+        CommonAttachment<?> claimed = new CommonCommandAttachment(UUID.randomUUID(), "Claimed", true, AttachmentIcon.defaultIcon(), now,
                 Duration.ofDays(1), "say 1");
         MailImpl onlyClaimed = new MailImpl(UUID.randomUUID(), SystemMailUser.SYSTEM_USER, receiver, "Claimed", "body",
                 List.of(claimed), false, now);
 
-        IAttachment<?, ?> expired = new CommandAttachment(UUID.randomUUID(), "Expired", false, dummyIcon,
+        CommonAttachment<?> expired = new CommonCommandAttachment(UUID.randomUUID(), "Expired", false, AttachmentIcon.defaultIcon(),
                 now.minusHours(2), Duration.ofHours(1), "say 2");
         MailImpl onlyExpired = new MailImpl(UUID.randomUUID(), SystemMailUser.SYSTEM_USER, receiver, "Expired", "body",
                 List.of(expired), false, now.minusHours(2));
 
-        IAttachment<?, ?> active = new CommandAttachment(UUID.randomUUID(), "Active", false, dummyIcon, now,
+        CommonAttachment<?> active = new CommonCommandAttachment(UUID.randomUUID(), "Active", false, AttachmentIcon.defaultIcon(), now,
                 Duration.ofDays(1), "say 3");
         MailImpl withUnclaimed = new MailImpl(UUID.randomUUID(), SystemMailUser.SYSTEM_USER, receiver, "Active", "body",
                 List.of(active), false, now);
