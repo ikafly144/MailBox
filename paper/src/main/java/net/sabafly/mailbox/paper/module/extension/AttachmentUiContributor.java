@@ -4,7 +4,7 @@ import io.papermc.paper.registry.data.dialog.ActionButton;
 import net.kyori.adventure.text.Component;
 import net.sabafly.mailbox.common.configuration.Config;
 import net.sabafly.mailbox.common.configuration.Messages;
-import net.sabafly.mailbox.paper.mail.IAttachment;
+import net.sabafly.mailbox.common.mail.CommonAttachment;
 import net.sabafly.mailbox.paper.ui.core.ScreenNavigator;
 import org.bukkit.entity.Player;
 import org.jspecify.annotations.NullMarked;
@@ -44,7 +44,7 @@ public interface AttachmentUiContributor {
 
         boolean canAddMore();
 
-        void addAttachment(IAttachment<?, ?> attachment);
+        void addAttachment(CommonAttachment<?> attachment);
 
         void showError(Component message);
     }

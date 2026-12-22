@@ -8,7 +8,8 @@ import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.sabafly.mailbox.common.configuration.Messages;
 import net.sabafly.mailbox.common.mail.MailTemplateImpl;
-import net.sabafly.mailbox.paper.mail.IAttachment;
+import net.sabafly.mailbox.common.mail.CommonAttachment;
+import net.sabafly.mailbox.paper.mail.PaperAttachmentPreview;
 import net.sabafly.mailbox.common.service.TemplateServiceImpl;
 import net.sabafly.mailbox.paper.ui.compose.AttachmentListDialogScreen;
 import net.sabafly.mailbox.paper.ui.core.DialogClickScope;
@@ -126,13 +127,13 @@ public class TemplateDetailDialogScreen extends DialogScreen {
                         Placeholder.parsed("count", String.valueOf(loaded.activeAnnouncements()))),
                 BODY_WIDTH));
 
-        for (var attachment : IAttachment.asPaperList(template.attachmentsInternal())) {
+        for (CommonAttachment<?> attachment : template.attachmentsInternal()) {
             List<Component> lore = UiComponents.draftAttachmentLore(attachment, true, msg);
             Component desc = attachment.getName();
             if (!lore.isEmpty()) {
                 desc = desc.append(Component.newline()).append(lore.getFirst());
             }
-            body.add(DialogBody.item(attachment.getPreviewItem())
+            body.add(DialogBody.item(PaperAttachmentPreview.resolve(attachment))
                     .description(DialogBody.plainMessage(desc, ITEM_DESC_WIDTH))
                     .showDecorations(true)
                     .showTooltip(true)
@@ -161,7 +162,7 @@ public class TemplateDetailDialogScreen extends DialogScreen {
                         navigator.push(AttachmentListDialogScreen.withAsyncSave(
                                 viewer,
                                 navigator,
-                                IAttachment.asPaperList(template.attachmentsInternal()),
+                                template.attachmentsInternal(),
                                 true,
                                 template.codPrice() > 0.0,
                                 updated -> {

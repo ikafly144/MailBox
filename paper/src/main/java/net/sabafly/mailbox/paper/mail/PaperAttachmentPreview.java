@@ -3,6 +3,7 @@ package net.sabafly.mailbox.paper.mail;
 import net.kyori.adventure.key.Key;
 import net.sabafly.mailbox.api.attachment.AttachmentIcon;
 import net.sabafly.mailbox.api.attachment.AttachmentType;
+import net.sabafly.mailbox.api.attachment.MailAttachment;
 import net.sabafly.mailbox.api.attachment.MailItem;
 import net.sabafly.mailbox.api.paper.PaperMailItems;
 import net.sabafly.mailbox.common.mail.CommonAttachment;
@@ -14,13 +15,21 @@ import org.jspecify.annotations.NullMarked;
 import java.util.Objects;
 
 /**
- * Resolves platform-independent {@link AttachmentIcon} and {@link CommonAttachment}
- * instances into Paper {@link ItemStack} previews.
+ * Resolves platform-independent {@link AttachmentIcon}, {@link MailAttachment}, and
+ * {@link CommonAttachment} instances into Paper {@link ItemStack} previews.
  */
 @NullMarked
 public final class PaperAttachmentPreview {
 
     private PaperAttachmentPreview() {
+    }
+
+    public static ItemStack resolve(MailAttachment<?> attachment) {
+        Objects.requireNonNull(attachment, "attachment");
+        if (attachment instanceof CommonAttachment<?> common) {
+            return resolve(common);
+        }
+        return resolve(AttachmentIcon.fromNullable(attachment.icon()), attachment.type());
     }
 
     public static ItemStack resolve(CommonAttachment<?> attachment) {

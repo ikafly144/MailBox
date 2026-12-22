@@ -1,7 +1,7 @@
 package net.sabafly.mailbox.paper.ui.compose;
 
 import net.kyori.adventure.text.Component;
-import net.sabafly.mailbox.paper.mail.IAttachment;
+import net.sabafly.mailbox.common.mail.CommonAttachment;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 
@@ -17,7 +17,7 @@ public final class ComposeState {
     private String subject;
     private String content;
     private String codPriceInput;
-    private final List<IAttachment<?, ?>> attachments;
+    private final List<CommonAttachment<?>> attachments;
     private final boolean templateMode;
     private final boolean adminSystemMode;
     private final @Nullable UUID replyToMailId;
@@ -27,7 +27,7 @@ public final class ComposeState {
             String recipientInput,
             String subject,
             String content,
-            List<IAttachment<?, ?>> attachments,
+            List<CommonAttachment<?>> attachments,
             boolean templateMode) {
         this(recipientInput, subject, content, attachments, templateMode, null, false);
     }
@@ -36,7 +36,7 @@ public final class ComposeState {
             String recipientInput,
             String subject,
             String content,
-            List<IAttachment<?, ?>> attachments,
+            List<CommonAttachment<?>> attachments,
             boolean templateMode,
             @Nullable UUID replyToMailId) {
         this(recipientInput, subject, content, attachments, templateMode, replyToMailId, false);
@@ -46,7 +46,7 @@ public final class ComposeState {
             String recipientInput,
             String subject,
             String content,
-            List<IAttachment<?, ?>> attachments,
+            List<CommonAttachment<?>> attachments,
             boolean templateMode,
             @Nullable UUID replyToMailId,
             boolean adminSystemMode) {
@@ -92,7 +92,7 @@ public final class ComposeState {
         this.codPriceInput = Objects.requireNonNullElse(codPriceInput, "");
     }
 
-    public List<IAttachment<?, ?>> attachments() {
+    public List<CommonAttachment<?>> attachments() {
         return attachments;
     }
 

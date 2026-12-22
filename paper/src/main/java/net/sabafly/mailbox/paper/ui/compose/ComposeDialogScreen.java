@@ -15,7 +15,8 @@ import net.sabafly.mailbox.paper.MailBoxPaper;
 import net.sabafly.mailbox.paper.commands.arguments.MailUserArgumentType;
 import net.sabafly.mailbox.common.configuration.Config;
 import net.sabafly.mailbox.common.configuration.Messages;
-import net.sabafly.mailbox.paper.mail.IAttachment;
+import net.sabafly.mailbox.common.mail.CommonAttachment;
+import net.sabafly.mailbox.paper.mail.PaperAttachmentPreview;
 import net.sabafly.mailbox.common.model.SystemMailUser;
 import net.sabafly.mailbox.common.service.MailServiceImpl;
 import net.sabafly.mailbox.paper.service.PaperPlayerRuntime;
@@ -196,13 +197,13 @@ public class ComposeDialogScreen extends DialogScreen {
             }
         }
 
-        for (IAttachment<?, ?> attachment : state.attachments()) {
+        for (CommonAttachment<?> attachment : state.attachments()) {
             List<Component> lore = UiComponents.draftAttachmentLore(attachment, state.templateMode(), msg);
             Component desc = attachment.getName();
             if (!lore.isEmpty()) {
                 desc = desc.append(Component.newline()).append(lore.getFirst());
             }
-            body.add(DialogBody.item(attachment.getPreviewItem())
+            body.add(DialogBody.item(PaperAttachmentPreview.resolve(attachment))
                     .description(DialogBody.plainMessage(desc, 260))
                     .showDecorations(true)
                     .showTooltip(true)
