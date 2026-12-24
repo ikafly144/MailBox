@@ -226,7 +226,7 @@ class DataStoreModularizationTest {
         assertEquals("mailbox_prod", migrated.database);
         assertEquals("mb_user", migrated.username);
         assertEquals("secret", migrated.password);
-        assertTrue(migrated.useSsl);
+        assertEquals("REQUIRED", migrated.sslMode);
         assertEquals(16, migrated.pool.maximumPoolSize);
 
         CommentedConfigurationNode coreNode = YamlConfigurationLoader.builder()

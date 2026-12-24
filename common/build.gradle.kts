@@ -27,4 +27,5 @@ dependencies {
     testImplementation(libs.gson)
     testImplementation(libs.configurate.yaml)
     testImplementation(libs.h2)
+    testImplementation(libs.mysql)
 }
