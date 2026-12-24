@@ -103,6 +103,20 @@ class UserQueryTest {
         CompletionException ex = assertThrows(CompletionException.class,
                 () -> store.searchUserAddresses("a", 0).join());
         assertInstanceOf(IllegalArgumentException.class, ex.getCause());
+
+        // Cursor pagination default method
+        List<Key> page1 = store.searchUserAddresses("", 2, null).join();
+        assertEquals(2, page1.size());
+        assertEquals(page1, store.searchUserAddresses("", 2, "   ").join());
+        List<Key> page2 = store.searchUserAddresses("", 2, page1.getLast().asMinimalString()).join();
+        assertEquals(1, page2.size());
+        assertTrue(store.searchUserAddresses("", 2, page2.getLast().asMinimalString()).join().isEmpty());
+        assertEquals(store.searchUserAddresses("", 10).join(),
+                List.of(page1.get(0), page1.get(1), page2.get(0)));
+
+        CompletionException cursorLimitEx = assertThrows(CompletionException.class,
+                () -> store.searchUserAddresses("", 0, "a").join());
+        assertInstanceOf(IllegalArgumentException.class, cursorLimitEx.getCause());
     }
 
     private record StubPlayerUser(UUID id, String name, Key key, UserStatus status) implements PlayerUser {

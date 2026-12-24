@@ -224,6 +224,43 @@ class UserSearchTest {
     }
 
     @Test
+    void searchUserAddressesSupportsCursorPagination() {
+        List<Key> expectedAll = database.users().searchUserAddresses("", 20).join();
+        assertEquals(5, expectedAll.size());
+
+        // Null and blank cursors match first page
+        List<Key> page1 = database.users().searchUserAddresses("", 2, null).join();
+        assertEquals(expectedAll.subList(0, 2), page1);
+        assertEquals(page1, database.users().searchUserAddresses("", 2, "   ").join());
+
+        // Cursor advancement across pages and empty tail page
+        List<Key> page2 = database.users().searchUserAddresses("", 2, page1.getLast().asMinimalString()).join();
+        assertEquals(expectedAll.subList(2, 4), page2);
+
+        List<Key> page3 = database.users().searchUserAddresses("", 2, page2.getLast().asMinimalString()).join();
+        assertEquals(expectedAll.subList(4, 5), page3);
+
+        List<Key> emptyTail = database.users().searchUserAddresses("", 2, page3.getLast().asMinimalString()).join();
+        assertTrue(emptyTail.isEmpty());
+
+        // minecraft: prefix paging
+        List<Key> expectedMc = database.users().searchUserAddresses("minecraft:", 10).join();
+        assertEquals(2, expectedMc.size());
+        List<Key> mcPage1 = database.users().searchUserAddresses("minecraft:", 1, null).join();
+        assertEquals(List.of(expectedMc.get(0)), mcPage1);
+        List<Key> mcPage2 = database.users().searchUserAddresses(
+                "minecraft:", 1, mcPage1.getLast().asMinimalString()).join();
+        assertEquals(List.of(expectedMc.get(1)), mcPage2);
+        assertTrue(database.users().searchUserAddresses(
+                "minecraft:", 1, mcPage2.getLast().asMinimalString()).join().isEmpty());
+
+        // Invalid limit with cursor
+        CompletionException ex = assertThrows(CompletionException.class,
+                () -> database.users().searchUserAddresses("", 0, "a").join());
+        assertInstanceOf(IllegalArgumentException.class, ex.getCause());
+    }
+
+    @Test
     void updateUserSynchronizesDisplayNameForSubsequentSearch() {
         PlayerMailUser renamed = playerUser(steve.id(), "SteveRenamed", UserStatus.ACTIVE);
         assertTrue(database.users().updateUser(renamed).join());

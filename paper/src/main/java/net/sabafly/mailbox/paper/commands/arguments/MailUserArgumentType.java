@@ -114,21 +114,36 @@ public class MailUserArgumentType implements CustomArgumentType<MailUserRef, Key
             @Nullable String prefix,
             @Nullable Predicate<Key> filter) {
         if (store.capabilities().supportsGlobalUserEnumeration()) {
-            List<Key> firstBatch = await(store.users().searchUserAddresses(prefix, SUGGESTION_LIMIT));
             if (filter == null) {
-                return firstBatch;
+                return await(store.users().searchUserAddresses(prefix, SUGGESTION_LIMIT));
             }
-            List<Key> filtered = firstBatch.stream()
-                    .filter(filter)
-                    .limit(SUGGESTION_LIMIT)
-                    .toList();
-            if (firstBatch.size() < SUGGESTION_LIMIT || filtered.size() >= SUGGESTION_LIMIT) {
-                return filtered;
+            List<Key> filtered = new ArrayList<>(SUGGESTION_LIMIT);
+            String afterAddress = null;
+            while (filtered.size() < SUGGESTION_LIMIT) {
+                List<Key> batch = afterAddress == null
+                        ? await(store.users().searchUserAddresses(prefix, SUGGESTION_LIMIT))
+                        : await(store.users().searchUserAddresses(prefix, SUGGESTION_LIMIT, afterAddress));
+                if (batch.isEmpty()) {
+                    break;
+                }
+                String nextCursor = batch.getLast().asMinimalString();
+                if (afterAddress != null && nextCursor.compareTo(afterAddress) <= 0) {
+                    break;
+                }
+                for (Key key : batch) {
+                    if (filter.test(key)) {
+                        filtered.add(key);
+                        if (filtered.size() >= SUGGESTION_LIMIT) {
+                            break;
+                        }
+                    }
+                }
+                if (batch.size() < SUGGESTION_LIMIT || filtered.size() >= SUGGESTION_LIMIT) {
+                    break;
+                }
+                afterAddress = nextCursor;
             }
-            return await(store.users().searchUserAddresses(prefix, Integer.MAX_VALUE)).stream()
-                    .filter(filter)
-                    .limit(SUGGESTION_LIMIT)
-                    .toList();
+            return List.copyOf(filtered);
         }
         if (Bukkit.getServer() == null) {
             return List.of();
