@@ -44,12 +44,12 @@ import net.sabafly.mailbox.paper.commands.arguments.MailUserArgumentType;
 import net.sabafly.mailbox.paper.commands.arguments.MailUserRef;
 import net.sabafly.mailbox.common.configuration.Messages;
 import net.sabafly.mailbox.common.mail.CommonAttachment;
-import net.sabafly.mailbox.paper.mail.IAttachment;
 import net.sabafly.mailbox.common.mail.MailTemplateImpl;
 import net.sabafly.mailbox.api.model.PlayerUser;
 import net.sabafly.mailbox.common.model.SystemMailUser;
 import net.sabafly.mailbox.paper.mail.attachments.AttachmentFactoryImpl;
-import net.sabafly.mailbox.paper.mail.attachments.CurrencyAttachment;
+import net.sabafly.mailbox.api.attachment.CurrencyContent;
+import net.sabafly.mailbox.common.mail.attachments.CommonCurrencyAttachment;
 import net.sabafly.mailbox.common.service.MailServiceImpl;
 import net.sabafly.mailbox.paper.ui.core.UiComponents;
 import net.sabafly.mailbox.paper.ui.core.UiManager;
@@ -503,7 +503,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                 if (amount.compareTo(BigDecimal.ZERO) <= 0) {
                         throw new IllegalArgumentException("Currency amount must be positive: " + raw);
                 }
-                if (!CurrencyAttachment.isValidPlainLength(amount)) {
+                if (!CommonCurrencyAttachment.isValidPlainLength(amount)) {
                         throw new IllegalArgumentException("Currency amount exceeds maximum supported length: " + raw);
                 }
                 return amount;
@@ -564,9 +564,9 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                         var sender = context.getSource().getSender();
                         var templateRef = context.getArgument("template", MailTemplateRef.class);
                         var attachment = attachmentGetter.apply(context).build();
-                        IAttachment<?, ?> internal = IAttachment.templateFromApi(attachment);
-                        if (internal instanceof CurrencyAttachment currencyAttachment) {
-                                CurrencyId requestedId = currencyAttachment.content().currency();
+                        CommonAttachment<?> internal = PaperAttachmentCodec.DEFAULT_MAPPER.templateFromApiAttachment(attachment);
+                        if (internal.content() instanceof CurrencyContent currencyContent) {
+                                CurrencyId requestedId = currencyContent.currency();
                                 CurrencyId targetId = requestedId != null
                                                 ? requestedId
                                                 : EconomyUtils.resolve(null).map(ResolvedCurrency::id).orElse(null);
@@ -579,7 +579,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                                                         .create();
                                 }
                                 if (requestedId == null) {
-                                        internal = currencyAttachment.withCurrency(targetId);
+                                        internal = internal.withCurrency(targetId);
                                 }
                         }
                         executeTemplateAttachmentAddAsync(
@@ -1075,7 +1075,7 @@ public class MailCommands implements LifecycleEventHandler<ReloadableRegistrarEv
                         CommandSender sender,
                         MailTemplateRef templateRef,
                         Attachment<?> attachment,
-                        IAttachment<?, ?> internal,
+                        CommonAttachment<?> internal,
                         DataStore store,
                         StorageMapper mapper,
                         Messages msg,

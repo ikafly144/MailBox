@@ -10,7 +10,7 @@ import net.sabafly.mailbox.paper.commands.arguments.MailUserRef;
 import net.sabafly.mailbox.common.configuration.Messages;
 import net.sabafly.mailbox.paper.mail.PlayerMailUser;
 import net.sabafly.mailbox.common.model.SystemMailUser;
-import net.sabafly.mailbox.paper.mail.IAttachment;
+import net.sabafly.mailbox.common.mail.CommonAttachment;
 import net.sabafly.mailbox.common.service.MailServiceImpl;
 import net.sabafly.mailbox.common.storage.StorageFutures;
 import net.sabafly.mailbox.common.storage.StorageMapper;
@@ -290,7 +290,7 @@ class AsyncCommandsTest {
         StoredMailTemplate codTemplate = storedTemplate(templateId, "CodTpl", 50.0);
         when(templateStore.getTemplateBySubject("CodTpl", true))
                 .thenReturn(CompletableFuture.completedFuture(Optional.of(codTemplate)));
-        IAttachment<?, ?> currencyAttachment = mock(IAttachment.class);
+        CommonAttachment<?> currencyAttachment = mock(CommonAttachment.class);
         when(currencyAttachment.type()).thenReturn(AttachmentType.CURRENCY);
         MailCommands.executeTemplateAttachmentAddAsync(
                 sender, MailTemplateRef.of("CodTpl"), currencyAttachment, currencyAttachment,

@@ -18,7 +18,8 @@ import net.sabafly.mailbox.paper.module.extension.AttachmentUiContributor;
 import net.sabafly.mailbox.common.configuration.Config;
 import net.sabafly.mailbox.common.configuration.Messages;
 import net.sabafly.mailbox.common.configuration.type.Duration;
-import net.sabafly.mailbox.paper.mail.IAttachment;
+import net.sabafly.mailbox.common.mail.CommonAttachment;
+import net.sabafly.mailbox.paper.mail.PaperAttachmentPreview;
 import net.sabafly.mailbox.paper.mail.attachments.ItemAttachment;
 import net.sabafly.mailbox.paper.ui.core.DialogClickScope;
 import net.sabafly.mailbox.paper.ui.core.ScreenNavigator;
@@ -53,30 +54,30 @@ public class AttachmentListDialogScreen extends DialogScreen {
     private static final int BODY_WIDTH = DialogBuilderHelper.DEFAULT_BODY_WIDTH;
     private static final int ITEM_DESC_WIDTH = DialogBuilderHelper.DEFAULT_ITEM_DESC_WIDTH;
 
-    private final List<IAttachment<?, ?>> attachments;
+    private final List<CommonAttachment<?>> attachments;
     private final boolean templateMode;
     private final boolean codMode;
-    private final @Nullable Consumer<List<IAttachment<?, ?>>> onSave;
-    private final @Nullable Function<List<IAttachment<?, ?>>, CompletableFuture<Void>> onSaveAsync;
+    private final @Nullable Consumer<List<CommonAttachment<?>>> onSave;
+    private final @Nullable Function<List<CommonAttachment<?>>, CompletableFuture<Void>> onSaveAsync;
     private boolean saving;
     private @Nullable Component errorBanner;
 
     public AttachmentListDialogScreen(
             Player viewer,
             ScreenNavigator navigator,
-            List<IAttachment<?, ?>> initialAttachments,
+            List<CommonAttachment<?>> initialAttachments,
             boolean templateMode,
-            Consumer<List<IAttachment<?, ?>>> onSave) {
+            Consumer<List<CommonAttachment<?>>> onSave) {
         this(viewer, navigator, initialAttachments, templateMode, false, onSave);
     }
 
     public AttachmentListDialogScreen(
             Player viewer,
             ScreenNavigator navigator,
-            List<IAttachment<?, ?>> initialAttachments,
+            List<CommonAttachment<?>> initialAttachments,
             boolean templateMode,
             boolean codMode,
-            Consumer<List<IAttachment<?, ?>>> onSave) {
+            Consumer<List<CommonAttachment<?>>> onSave) {
         super(viewer, navigator);
         this.attachments = new ArrayList<>(Objects.requireNonNull(initialAttachments, "initialAttachments"));
         this.templateMode = templateMode;
@@ -88,10 +89,10 @@ public class AttachmentListDialogScreen extends DialogScreen {
     private AttachmentListDialogScreen(
             Player viewer,
             ScreenNavigator navigator,
-            List<IAttachment<?, ?>> initialAttachments,
+            List<CommonAttachment<?>> initialAttachments,
             boolean templateMode,
             boolean codMode,
-            Function<List<IAttachment<?, ?>>, CompletableFuture<Void>> onSaveAsync) {
+            Function<List<CommonAttachment<?>>, CompletableFuture<Void>> onSaveAsync) {
         super(viewer, navigator);
         this.attachments = new ArrayList<>(Objects.requireNonNull(initialAttachments, "initialAttachments"));
         this.templateMode = templateMode;
@@ -103,10 +104,10 @@ public class AttachmentListDialogScreen extends DialogScreen {
     public static AttachmentListDialogScreen withAsyncSave(
             Player viewer,
             ScreenNavigator navigator,
-            List<IAttachment<?, ?>> initialAttachments,
+            List<CommonAttachment<?>> initialAttachments,
             boolean templateMode,
             boolean codMode,
-            Function<List<IAttachment<?, ?>>, CompletableFuture<Void>> onSaveAsync) {
+            Function<List<CommonAttachment<?>>, CompletableFuture<Void>> onSaveAsync) {
         return new AttachmentListDialogScreen(
                 viewer, navigator, initialAttachments, templateMode, codMode, onSaveAsync);
     }
@@ -115,7 +116,7 @@ public class AttachmentListDialogScreen extends DialogScreen {
         return viewer.hasPermission("mailbox.attachment.admin") || attachments.size() < cfg.mail.maxAttachmentCount;
     }
 
-    private void addAttachment(IAttachment<?, ?> attachment, Config cfg) {
+    private void addAttachment(CommonAttachment<?> attachment, Config cfg) {
         if (!templateMode) {
             attachment.setExpireDuration(cfg.mail.getExpirationDuration());
         }
@@ -135,7 +136,7 @@ public class AttachmentListDialogScreen extends DialogScreen {
 
         for (int i = 0; i < attachments.size(); i++) {
             int idx = i;
-            IAttachment<?, ?> attachment = attachments.get(i);
+            CommonAttachment<?> attachment = attachments.get(i);
             List<Component> lore = UiComponents.draftAttachmentLore(attachment, templateMode, msg);
             List<Component> inlineBadges = new ArrayList<>();
             if (templateMode) {
@@ -163,7 +164,7 @@ public class AttachmentListDialogScreen extends DialogScreen {
                     .append(lore.getFirst())
                     .append(Component.newline())
                     .append(Component.join(JoinConfiguration.spaces(), inlineBadges));
-            body.add(DialogBody.item(attachment.getPreviewItem())
+            body.add(DialogBody.item(PaperAttachmentPreview.resolve(attachment))
                     .description(DialogBody.plainMessage(desc, ITEM_DESC_WIDTH))
                     .showDecorations(true)
                     .showTooltip(true)
@@ -277,7 +278,7 @@ public class AttachmentListDialogScreen extends DialogScreen {
             }
 
             @Override
-            public void addAttachment(IAttachment<?, ?> attachment) {
+            public void addAttachment(CommonAttachment<?> attachment) {
                 AttachmentListDialogScreen.this.addAttachment(attachment, cfg);
             }
 
@@ -342,7 +343,7 @@ public class AttachmentListDialogScreen extends DialogScreen {
     }
 
     private void handleExit() {
-        List<IAttachment<?, ?>> snapshot = List.copyOf(attachments);
+        List<CommonAttachment<?>> snapshot = List.copyOf(attachments);
         if (onSaveAsync != null) {
             if (saving) {
                 return;
@@ -369,7 +370,7 @@ public class AttachmentListDialogScreen extends DialogScreen {
         navigator.pop();
     }
 
-    private void openExpirationEditor(IAttachment<?, ?> att, Messages msg) {
+    private void openExpirationEditor(CommonAttachment<?> att, Messages msg) {
         navigator.push(new TextInputDialogScreen(
                 viewer,
                 navigator,

@@ -10,10 +10,9 @@ import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.sabafly.mailbox.paper.MailBoxPaper;
 import net.sabafly.mailbox.common.configuration.Config;
 import net.sabafly.mailbox.common.configuration.Messages;
-import net.sabafly.mailbox.paper.mail.IAttachment;
+import net.sabafly.mailbox.common.mail.CommonAttachment;
 import net.sabafly.mailbox.common.utils.DateUtils;
 import net.sabafly.mailbox.paper.utils.EconomyUtils;
-import net.sabafly.mailbox.paper.mail.attachments.UnknownAttachment;
 import net.sabafly.mailbox.api.attachment.MailAttachment;
 import net.sabafly.mailbox.api.model.CodStatus;
 import net.sabafly.mailbox.api.model.Mail;
@@ -186,7 +185,7 @@ public final class UiComponents {
             status = messages.codAttachmentLocked;
         } else if (codStatus == CodStatus.REJECTED || codStatus == CodStatus.EXPIRED) {
             status = messages.codAttachmentReturned;
-        } else if (attachment instanceof UnknownAttachment) {
+        } else if (attachment instanceof CommonAttachment<?> common && common.isUnknown()) {
             status = messages.unsupportedAttachment.replace("<type>", attachment.type().asString());
         } else {
             status = attachment.claimed()
@@ -206,7 +205,7 @@ public final class UiComponents {
         return attachment.displayName().append(Component.newline()).append(details);
     }
 
-    public static List<Component> draftAttachmentLore(IAttachment<?, ?> attachment, boolean isTemplate,
+    public static List<Component> draftAttachmentLore(CommonAttachment<?> attachment, boolean isTemplate,
             Messages messages) {
         String expirationStr = Optional.ofNullable(attachment.expireDuration())
                 .map(Duration::toMillis)
